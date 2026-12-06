@@ -1,0 +1,47 @@
+{
+  "name": "@agentrypoint/runner",
+  "version": "0.1.0",
+  "description": "Runs AgentryPoint journeys: one new browser process per run, with video, judging, diagnosis and a suggested fix.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "selftest": "node src/selftest.ts"
+  },
+  "dependencies": {
+    "@agentrypoint/diagnose": "workspace:*",
+    "@agentrypoint/fixer": "workspace:*",
+    "@agentrypoint/harness": "workspace:*",
+    "@agentrypoint/judge": "workspace:*",
+    "@agentrypoint/models": "workspace:*",
+    "@agentrypoint/spec": "workspace:*",
+    "playwright": "1.65.2"
+  },
+  "devDependencies": {
+    "@agentrypoint/demo-store": "workspace:*",
+    "@types/node": "^24.0.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "@agentrypoint/harness",
+  "version": "0.1.0",
+  "description": "Browser harness adapters for AgentryPoint: observe, decide, act, with the safety rules enforced in code.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@agentrypoint/spec": "workspace:*",
+    "playwright": "1.65.2"
+  },
+  "devDependencies": {
+    "@agentrypoint/demo-store": "workspace:*",
+    "@agentrypoint/models": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

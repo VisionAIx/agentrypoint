@@ -1,0 +1,28 @@
+node_modules/
+dist/
+.next/
+out/
+.wrangler/
+.turbo/
+coverage/
+*.tsbuildinfo
+*.log
+
+# secrets: never commit an environment file
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# run output and test artefacts
+runs/
+.agentrypoint/
+test-results/
+playwright-report/
+
+# tools
+.superpowers/
+supabase/.temp/
+supabase/.branches/
+.DS_Store
+Thumbs.db

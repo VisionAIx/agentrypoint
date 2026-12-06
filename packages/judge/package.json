@@ -1,0 +1,40 @@
+{
+  "name": "@agentrypoint/judge",
+  "version": "0.1.0",
+  "description": "Deterministic success checks for AgentryPoint runs.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@agentrypoint/spec": "workspace:*",
+    "playwright": "1.65.2"
+  },
+  "devDependencies": {
+    "@agentrypoint/demo-store": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
