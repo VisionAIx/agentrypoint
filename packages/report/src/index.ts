@@ -44,12 +44,19 @@ const MIME: Record<string, string> = {
   '.mp4': 'video/mp4',
 };
 
-/** A brand logo is trusted markup from the caller, but never anything that could run script. */
-function safeLogo(svg: string | undefined): string {
-  if (!svg) return DEFAULT_LOGO;
-  const unsafe =
-    /<\s*script|<\s*foreignObject|<\s*iframe|\son[a-z]+\s*=|javascript:|<!\[CDATA|<\s*image|href\s*=\s*["']?https?:/i;
-  return /^\s*<svg[\s>]/i.test(svg) && !unsafe.test(svg) ? svg : DEFAULT_LOGO;
+const MAX_LOGO_BYTES = 200 * 1024;
+
+/**
+ * A caller's logo is never inlined. It goes in an <img> as a data: address, where an SVG cannot run script or
+ * fetch anything. Not starting with <svg, or over 200 KB, falls back to the built-in logo (which stays inline).
+ */
+function logoHtml(svg: string | undefined): string {
+  if (!svg || !/^\s*<svg[\s>]/i.test(svg) || Buffer.byteLength(svg, 'utf8') > MAX_LOGO_BYTES)
+    return DEFAULT_LOGO;
+  const withNamespace = /^\s*<svg[^>]*\sxmlns\s*=/i.test(svg)
+    ? svg
+    : svg.replace(/^\s*<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `<img class="logo" src="data:image/svg+xml;base64,${Buffer.from(withNamespace, 'utf8').toString('base64')}" alt="">`;
 }
 
 function safeAccent(value: string | undefined): string {
@@ -303,7 +310,7 @@ function agentFacts(summary: AgentSummary, runs: RunResult[]): string {
 export async function renderReport(summary: CheckSummary, opts: ReportOptions): Promise<string> {
   const name = opts.brand?.name ?? 'AgentryPoint';
   const accent = safeAccent(opts.brand?.accent);
-  const logo = safeLogo(opts.brand?.logoSvg);
+  const logo = logoHtml(opts.brand?.logoSvg);
 
   const blocks: string[] = [];
   for (const agentSummary of summary.per_agent) {

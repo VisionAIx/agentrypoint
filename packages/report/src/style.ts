@@ -12,7 +12,7 @@ body{margin:0;background:var(--ivory);color:var(--ink);font:16px/1.55 var(--sans
 .mono{font-family:var(--mono)}
 header.top{background:var(--forest);color:var(--ivory);border-bottom:4px solid var(--accent)}
 header.top .inner{max-width:1080px;margin:0 auto;padding:16px;display:flex;align-items:center;gap:12px}
-header.top svg{height:36px;width:auto;flex:none}
+header.top svg,header.top img.logo{height:36px;width:auto;flex:none}
 header.top .brand{font-weight:700;font-size:18px;letter-spacing:.01em}
 header.top .kind{margin-left:auto;color:#cfd9d4;font-size:14px}
 h1{font-size:28px;line-height:1.2;margin:24px 0 8px;overflow-wrap:anywhere}

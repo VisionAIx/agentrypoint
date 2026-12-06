@@ -74,14 +74,29 @@ describe('renderReport', () => {
     });
     expect(html).toContain('Acme &lt;Checks&gt;');
     expect(html).toContain('--accent:#ff0066');
-    expect(html).toContain('id="mine"');
-    const bad = await renderReport(fiveRuns(), {
+    // A caller's logo is embedded as an image data address, never inlined.
+    expect(html).not.toContain('id="mine"');
+    const match = html.match(/<img class="logo" src="data:image\/svg\+xml;base64,([^"]+)"/);
+    expect(match).not.toBeNull();
+    const decoded = Buffer.from(match?.[1] ?? '', 'base64').toString('utf8');
+    expect(decoded).toContain('id="mine"');
+    expect(decoded).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(html).not.toContain('AgentryPoint logo');
+
+    const scripty = await renderReport(fiveRuns(), {
       evidenceDir: dir,
       brand: { name: 'X', accent: 'red;}</style><script>', logoSvg: '<svg><script>1</script></svg>' },
     });
-    expect(bad).not.toMatch(/<script/i);
-    expect(bad).toContain('--accent:#176B5B');
-    expect(bad).toContain('AgentryPoint logo');
+    // The script text is only ever inside base64 in an img, so it cannot run.
+    expect(scripty).not.toMatch(/<script/i);
+    expect(scripty).toContain('data:image/svg+xml;base64,');
+    expect(scripty).toContain('--accent:#176B5B');
+
+    for (const logoSvg of ['<div>not an svg</div>', `<svg>${'x'.repeat(200 * 1024)}</svg>`]) {
+      const fallback = await renderReport(fiveRuns(), { evidenceDir: dir, brand: { name: 'X', logoSvg } });
+      expect(fallback).toContain('AgentryPoint logo');
+      expect(fallback).not.toContain('data:image/svg+xml');
+    }
   });
 
   it('embeds screenshots as data addresses and skips missing ones quietly', async () => {
