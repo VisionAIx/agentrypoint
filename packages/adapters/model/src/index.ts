@@ -1,44 +1,64 @@
 import type { ModelClient } from '@agentrypoint/spec';
+import { createAnthropicClient, DEFAULT_ANTHROPIC_MODEL } from './anthropic.ts';
+import { createOpenAiClient, DEFAULT_TUNING, type Tuning } from './openai.ts';
+import { PROVIDERS, resolveEndpoint } from './providers.ts';
 
 export type { ModelClient, ModelMessage, ModelRequest, ModelResponse, ToolDef } from '@agentrypoint/spec';
+export { DEFAULT_ANTHROPIC_MODEL } from './anthropic.ts';
+export type { Tuning } from './openai.ts';
+export {
+  type Endpoint,
+  type Env,
+  listProviders,
+  ModelAuthError,
+  ModelRequestError,
+  PROVIDERS,
+  type ProviderPreset,
+  resolveEndpoint,
+} from './providers.ts';
+export { looksLikeDecline, toolCallFromText } from './reply.ts';
 
-export type Env = Record<string, string | undefined>;
-
-export interface ProviderPreset {
-  id: string;
-  label: string;
-  kind: 'openai-compatible' | 'anthropic';
-  /** Null when the address comes from the environment (custom, Ollama) or is built per account (Workers AI). */
-  baseUrl: string | null;
-  /** The environment name that holds this provider's key. Null when no key is needed. */
-  keyEnv: string | null;
-  extraEnv?: string[];
-  /** The provider documentation page the base address was confirmed from. */
-  docsUrl: string;
+/** Split `provider/model` at the first slash only: model ids may contain slashes (`workers-ai/@cf/zai-org/glm-5.3`). */
+export function parseRef(ref: string): { provider: string; model: string } {
+  const slash = ref.indexOf('/');
+  return slash === -1
+    ? { provider: ref, model: '' }
+    : { provider: ref.slice(0, slash), model: ref.slice(slash + 1) };
 }
 
-/** Raised when a provider rejects the key. Names the environment variable, never its value. */
-export class ModelAuthError extends Error {
-  readonly keyEnv: string | null;
-
-  constructor(provider: string, keyEnv: string | null) {
-    super(`The ${provider} provider rejected the key${keyEnv ? ` in ${keyEnv}` : ''}.`);
-    this.name = 'ModelAuthError';
-    this.keyEnv = keyEnv;
+/** Like `createModelClient`, with the timeout and retry wait adjustable (tests use short ones). */
+export function createModelClientWithTuning(
+  ref: string,
+  env: Record<string, string | undefined>,
+  override: { baseUrl: string; apiKey: string } | undefined,
+  tuning: Tuning,
+): ModelClient {
+  const { provider, model } = parseRef(ref);
+  const preset = PROVIDERS[provider];
+  if (!preset) {
+    throw new Error(
+      `Unknown model provider "${provider}". Known providers: ${Object.keys(PROVIDERS).join(', ')}.`,
+    );
   }
-}
-
-export const PROVIDERS: Record<string, ProviderPreset> = {};
-
-export function listProviders(_env: Env): { id: string; label: string; configured: boolean }[] {
-  throw new Error('not implemented');
+  const endpoint = resolveEndpoint(preset, env, override);
+  if (preset.kind === 'anthropic') {
+    return createAnthropicClient(
+      ref,
+      model || DEFAULT_ANTHROPIC_MODEL,
+      endpoint,
+      override !== undefined,
+      tuning,
+    );
+  }
+  if (model === '') throw new Error(`Model reference "${ref}" needs a model name after "${provider}/".`);
+  return createOpenAiClient(ref, provider, model, endpoint, tuning);
 }
 
 /** `ref` is `provider/model`. `override` is how the cloud points every call at its model proxy. */
 export function createModelClient(
-  _ref: string,
-  _env: Env,
-  _override?: { baseUrl: string; apiKey: string },
+  ref: string,
+  env: Record<string, string | undefined>,
+  override?: { baseUrl: string; apiKey: string },
 ): ModelClient {
-  throw new Error('not implemented');
+  return createModelClientWithTuning(ref, env, override, DEFAULT_TUNING);
 }
