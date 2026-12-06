@@ -4,6 +4,8 @@ import type { Page } from 'playwright';
 export interface BasketLine {
   /** Titles: product, variant and whatever else names the item. */
   titles: string[];
+  /** Variant titles such as "M / Blue" (Shopify). Their "/" segments may hold a size. */
+  variants?: string[];
   /** Option values such as "M" or "Blue". */
   options: string[];
   quantity: number;
@@ -11,7 +13,7 @@ export interface BasketLine {
 
 export type BasketRead =
   | { source: 'shopify' | 'woocommerce'; path: string; total: number; lines: BasketLine[] }
-  | { source: 'text'; text: string };
+  | { source: 'text'; text: string; urlPath: string; headings: string[]; regions: string[] };
 
 const CART_PATHS = [
   { source: 'shopify', path: '/cart.js' },
@@ -57,6 +59,7 @@ export function parseShopifyCart(json: unknown): { total: number; lines: BasketL
     const options = Array.isArray(item.variant_options) ? item.variant_options : [];
     return {
       titles: strings([item.title, item.product_title, item.variant_title]),
+      variants: strings([item.variant_title]),
       options: strings([...options, ...withValues.map((o) => asObject(o).value)]),
       quantity: qty(item.quantity),
     };
@@ -108,22 +111,52 @@ export async function readBasket(page: Page): Promise<BasketRead> {
     const parsed = source === 'shopify' ? parseShopifyCart(json) : parseWooCart(json);
     if (parsed) return { source, path, ...parsed };
   }
-  const text = await page.evaluate(() => document.body?.innerText ?? '').catch(() => '');
-  return { source: 'text', text };
+  const view = await page
+    .evaluate(() => {
+      const label = /(?:^|[^a-z])(?:cart|basket|bag)s?(?:$|[^a-z])/i;
+      const notBasket = /add[-_ ]?to|addto/i;
+      const regions: string[] = [];
+      for (const el of Array.from(document.querySelectorAll('[role],[aria-label],[id],[class]'))) {
+        if (el === document.body || el === document.documentElement || regions.length >= 20) continue;
+        const cls = typeof el.className === 'string' ? el.className : '';
+        const bits = [el.getAttribute('role'), el.getAttribute('aria-label'), el.id, cls]
+          .filter(Boolean)
+          .join(' ');
+        if (!label.test(bits) || notBasket.test(bits)) continue;
+        const text = (el as HTMLElement).innerText;
+        if (text && text.trim() !== '') regions.push(text.slice(0, 5000));
+      }
+      const headings = Array.from(document.querySelectorAll('h1,h2,h3,[role=heading]'))
+        .map((h) => (h as HTMLElement).innerText ?? '')
+        .slice(0, 30);
+      return { text: document.body?.innerText ?? '', urlPath: location.pathname, headings, regions };
+    })
+    .catch(() => ({ text: '', urlPath: '', headings: [] as string[], regions: [] as string[] }));
+  return { source: 'text', ...view };
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** A size such as "M" must match a whole value or a whole word, never a substring of "Premium". */
+const SEGMENT_SPLIT = /\s+[-–]\s+|\s*\/\s*/;
+
+function segments(value: string): string[] {
+  return value
+    .split(SEGMENT_SPLIT)
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * A size matches an option value exactly, or a "/"-separated segment of the variant title, or a trailing
+ * "- S" / "/ S" segment of the item title. It never matches a word inside a title: size "S" is not "Men's Jacket".
+ */
 export function sizeMatches(line: BasketLine, size: string): boolean {
   const wanted = size.trim().toLowerCase();
-  const word = new RegExp(`(^|[^a-z0-9])${escapeRegExp(wanted)}($|[^a-z0-9])`, 'i');
-  return (
-    line.options.some((o) => o.toLowerCase() === wanted || word.test(o)) ||
-    line.titles.some((t) => t.toLowerCase() === wanted || word.test(t))
-  );
+  if (line.options.some((o) => o.trim().toLowerCase() === wanted)) return true;
+  if ((line.variants ?? []).some((v) => segments(v).includes(wanted))) return true;
+  return line.titles.some((t) => segments(t).slice(1).includes(wanted));
 }
 
 export function textMatches(line: BasketLine, text: string): boolean {
@@ -156,19 +189,28 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
     return { passed, detail: `${via}: ${found} ${what}, needed at least ${minimum}.` };
   }
 
-  const via = 'Read from the visible text of the page (no cart data answered)';
+  const basketPage = /(?:^|[^a-z])(?:cart|basket|bag)s?(?:$|[^a-z])/i;
+  const hasContext = basketPage.test(read.urlPath) || read.headings.some((h) => basketPage.test(h));
+  const scope = hasContext ? [read.text] : read.regions;
   if (!want.text && !want.size) {
-    return { passed: false, detail: `${via}: the basket contents cannot be told from the page text.` };
-  }
-  const lower = read.text.toLowerCase();
-  const textOk = !want.text || lower.includes(want.text.trim().toLowerCase());
-  const sizeOk =
-    !want.size ||
-    new RegExp(`(^|[^a-z0-9])${escapeRegExp(want.size.trim().toLowerCase())}($|[^a-z0-9])`, 'i').test(lower);
-  if (!textOk || !sizeOk) {
     return {
       passed: false,
-      detail: `${via}: ${!textOk ? `"${want.text}"` : `size ${want.size}`} was not found.`,
+      detail: 'The basket could not be read: no cart data answered and no item was asked for.',
+    };
+  }
+  if (scope.length === 0) {
+    return {
+      passed: false,
+      detail:
+        "The basket could not be read: the store's cart data did not answer, and the page is not a basket page and has no basket region.",
+    };
+  }
+  const via = `Read from the visible page (${hasContext ? 'a basket page' : 'a basket region'}), not from the store's basket data`;
+  const found = scope.some((chunk) => textBlockMatches(chunk, want));
+  if (!found) {
+    return {
+      passed: false,
+      detail: `${via}: no basket line matching ${[want.text && `"${want.text}"`, want.size && `size ${want.size}`].filter(Boolean).join(' ')} was found.`,
     };
   }
   if (minimum > 1) {
@@ -178,4 +220,20 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
     };
   }
   return { passed: true, detail: `${via}: found.` };
+}
+
+/** The text must appear, and a size must be a standalone token on the same line or the next two (apostrophes belong to words). */
+function textBlockMatches(block: string, want: BasketWant): boolean {
+  const lines = block.split(/\r?\n/);
+  const token = want.size
+    ? new RegExp(`(?<![\\p{L}\\p{N}'’])${escapeRegExp(want.size.trim())}(?![\\p{L}\\p{N}'’])`, 'iu')
+    : null;
+  if (!want.text) return token ? token.test(block) : false;
+  const wanted = want.text.trim().toLowerCase();
+  for (let i = 0; i < lines.length; i++) {
+    if (!(lines[i] ?? '').toLowerCase().includes(wanted)) continue;
+    if (!token) return true;
+    if (token.test(lines.slice(i, i + 3).join('\n'))) return true;
+  }
+  return false;
 }

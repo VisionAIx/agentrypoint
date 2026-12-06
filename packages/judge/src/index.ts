@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import type { CheckOutcome, ModelClient, RunResult, SuccessCheck } from '@agentrypoint/spec';
 import type { Locator, Page } from 'playwright';
 import { judgeBasket, readBasket } from './basket.ts';
@@ -7,6 +8,38 @@ export { judgeBasket, parseShopifyCart, parseWooCart, sizeMatches, textMatches }
 const PAGE_TEXT_LIMIT = 8000;
 const CHECK_LIMIT_MS = 20_000;
 const JUDGE_LIMIT_MS = 90_000;
+
+const PATTERN_LIMIT_MS = 250;
+const URL_LIMIT_CHARS = 2000;
+const PATTERN_LIMIT_CHARS = 1000;
+
+/**
+ * Test a journey-supplied pattern against the address. The pattern runs in a separate V8 context with a
+ * time limit, because a catastrophic pattern would otherwise block the event loop where no timer can cut it off.
+ */
+function matchUrl(pattern: string, url: string): { passed: boolean; detail: string } {
+  const shown = url.slice(0, URL_LIMIT_CHARS);
+  if (pattern.length > PATTERN_LIMIT_CHARS) {
+    return { passed: false, detail: `The pattern is longer than ${PATTERN_LIMIT_CHARS} characters.` };
+  }
+  try {
+    const passed =
+      runInNewContext('new RegExp(p).test(u)', { p: pattern, u: shown }, { timeout: PATTERN_LIMIT_MS }) ===
+      true;
+    return { passed, detail: `The address is ${shown}.` };
+  } catch (error) {
+    if (
+      (error as { code?: string } | null)?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ||
+      /timed out/i.test(String((error as Error | null)?.message))
+    ) {
+      return {
+        passed: false,
+        detail: `The pattern took too long to evaluate (over ${PATTERN_LIMIT_MS} ms) and was stopped.`,
+      };
+    }
+    throw error;
+  }
+}
 
 /** True when at least one match is visible. Looks at the first few, since the first may be hidden. */
 async function anyVisible(locator: Locator): Promise<boolean> {
@@ -91,7 +124,7 @@ async function evaluateOne(
   }
   if ('url_matches' in check) {
     const url = page.url();
-    return { passed: new RegExp(check.url_matches).test(url), detail: `The address is ${url}.` };
+    return matchUrl(check.url_matches, url);
   }
   if ('element_visible' in check) {
     const { role, name } = check.element_visible;

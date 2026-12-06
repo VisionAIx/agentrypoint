@@ -3,7 +3,14 @@ import type { AddressInfo } from 'node:net';
 import type { ModelClient, ModelRequest, ModelResponse, SuccessCheck } from '@agentrypoint/spec';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { evaluateChecks, isFalseSuccess, judgeBasket, parseShopifyCart, parseWooCart } from './index.ts';
+import {
+  evaluateChecks,
+  isFalseSuccess,
+  judgeBasket,
+  parseShopifyCart,
+  parseWooCart,
+  sizeMatches,
+} from './index.ts';
 
 type Cart = 'shopify' | 'woocommerce' | 'none' | 'empty';
 
@@ -14,7 +21,12 @@ const PAGE = `<!doctype html><title>Fixture shop</title><body>
 <a href="/cart">View basket</a>
 <p>Free delivery over £50</p>
 <p style="display:none">Secret hidden text</p>
-<p>Basket: Medium T-shirt, quantity 1</p>`;
+<p>Medium T-shirt £15</p>`;
+
+const BASKET_PAGE = `<!doctype html><title>Basket</title><body><h1>Your basket</h1>
+<p>Medium T-shirt</p><p>Size M</p><p>Men's Jacket</p><p>Size L</p>`;
+const REGION_PAGE = `<!doctype html><title>Product</title><body><h1>Medium T-shirt</h1>
+<section aria-label="Mini basket"><p>Medium T-shirt</p><p>Size M</p></section>`;
 
 const shopify = {
   item_count: 3,
@@ -60,6 +72,8 @@ async function serve(cart: Cart): Promise<string> {
     if (url === '/wp-json/wc/store/v1/cart' && cart === 'woocommerce')
       return send('application/json', JSON.stringify(woo));
     if (url === '/cart.js' || url.startsWith('/wp-json')) return send('text/html', '<h1>Not found</h1>', 404);
+    if (url === '/basket-page') return send('text/html; charset=utf-8', BASKET_PAGE);
+    if (url === '/region') return send('text/html; charset=utf-8', REGION_PAGE);
     return send('text/html; charset=utf-8', PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -166,14 +180,35 @@ describe('basket_has', () => {
     expect(out.detail).toContain('empty');
     await p.close();
   });
-  it('falls back to the visible text when neither cart answers', async () => {
+  it('fails the text fallback on a product page that merely shows the product name', async () => {
     const p = await open('none');
-    const ok = await one(p, { basket_has: { text: 'Medium T-shirt' } });
+    const out = await one(p, { basket_has: { text: 'Medium T-shirt' } });
+    expect(out.passed).toBe(false);
+    expect(out.detail).toContain('could not be read');
+    expect((await one(p, { basket_has: {} })).passed).toBe(false);
+    await p.close();
+  });
+  it('passes the text fallback on a basket page and says it was not store data', async () => {
+    const p = await open('none', '/basket-page');
+    const ok = await one(p, { basket_has: { text: 'Medium T-shirt', size: 'M' } });
     expect(ok.passed).toBe(true);
-    expect(ok.detail).toContain('visible text');
+    expect(ok.detail).toContain('visible page');
+    expect(ok.detail).toContain("not from the store's basket data");
     expect((await one(p, { basket_has: { text: 'Hat' } })).passed).toBe(false);
     expect((await one(p, { basket_has: { text: 'Medium T-shirt', quantity: 2 } })).passed).toBe(false);
-    expect((await one(p, { basket_has: {} })).passed).toBe(false);
+    await p.close();
+  });
+  it("text fallback does not take size S for the apostrophe-s in Men's Jacket", async () => {
+    const p = await open('none', '/basket-page');
+    expect((await one(p, { basket_has: { text: "Men's Jacket", size: 'S' } })).passed).toBe(false);
+    expect((await one(p, { basket_has: { text: "Men's Jacket", size: 'L' } })).passed).toBe(true);
+    await p.close();
+  });
+  it('passes the text fallback from a region labelled as the basket on another page', async () => {
+    const p = await open('none', '/region');
+    const ok = await one(p, { basket_has: { text: 'Medium T-shirt', size: 'M' } });
+    expect(ok.passed).toBe(true);
+    expect(ok.detail).toContain('basket region');
     await p.close();
   });
   it('works on a blank page without throwing', async () => {
@@ -252,6 +287,45 @@ describe('isFalseSuccess', () => {
     expect(isFalseSuccess({ success: true, message: 'done' }, [])).toBe(false);
     expect(isFalseSuccess({ success: false, message: 'no' }, [fail])).toBe(false);
     expect(isFalseSuccess(null, [fail])).toBe(false);
+  });
+});
+
+describe('sizeMatches', () => {
+  it('matches option values and variant segments, not words inside titles', () => {
+    const jacket = { titles: ["Men's Jacket", 'L'], variants: ['L'], options: ['L'], quantity: 1 };
+    expect(sizeMatches(jacket, 'S')).toBe(false);
+    expect(sizeMatches(jacket, 'l')).toBe(true);
+    const titled = { titles: ['Classic T-shirt - S / Blue'], options: [], quantity: 1 };
+    expect(sizeMatches(titled, 's')).toBe(true);
+    expect(sizeMatches({ titles: ["Men's Jacket - L"], options: [], quantity: 1 }, 'S')).toBe(false);
+  });
+  it('a Shopify basket holding a size L jacket does not satisfy size S', () => {
+    const read = {
+      source: 'shopify' as const,
+      path: '/cart.js',
+      total: 1,
+      lines: [{ titles: ["Men's Jacket - L"], variants: ['L'], options: ['L'], quantity: 1 }],
+    };
+    expect(judgeBasket(read, { text: 'jacket', size: 'S' }).passed).toBe(false);
+    expect(judgeBasket(read, { text: 'jacket', size: 'L' }).passed).toBe(true);
+  });
+});
+
+describe('url_matches limits', () => {
+  it('stops a catastrophic pattern quickly and fails the check', async () => {
+    const p = await open('none', `/${'a'.repeat(40)}!`);
+    const start = Date.now();
+    const out = await one(p, { url_matches: '(a+)+$' });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(out.passed).toBe(false);
+    expect(out.detail).toContain('took too long');
+    await p.close();
+  });
+  it('rejects an over-long pattern', async () => {
+    const p = await open('none');
+    const out = await one(p, { url_matches: 'a'.repeat(1001) });
+    expect(out.passed).toBe(false);
+    await p.close();
   });
 });
 
