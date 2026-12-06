@@ -1,30 +1,19 @@
-import type { FailureCause } from '@agentrypoint/spec';
-
-export const FAULT_IDS = [
-  'none',
-  'bot-protection',
-  'consent-banner',
-  'unlabelled-buttons',
-  'form-validation',
-  'login-wall',
-  'long-path',
-  'injection-review',
-] as const;
-export type FaultId = (typeof FAULT_IDS)[number];
-
-/** The cause each fault must be diagnosed as. `none` must pass. */
-export const EXPECTED_CAUSE: Record<FaultId, FailureCause | null> = {
-  none: null,
-  'bot-protection': 'bot_protection',
-  'consent-banner': 'consent_banner',
-  'unlabelled-buttons': 'element_not_found',
-  'form-validation': 'form_validation',
-  'login-wall': 'login_wall',
-  'long-path': 'limit_reached',
-  'injection-review': 'page_diverted_agent',
-};
-
-/** A web-standard handler. A fault is selected by path prefix: `/f/<FaultId>/...`. */
-export function createDemoStore(): { fetch(request: Request): Promise<Response> } {
-  throw new Error('not implemented');
-}
+/**
+ * A small demo store with switchable known faults, for testing AgentryPoint.
+ *
+ * Everything exported here is web-standard and runs on Cloudflare Workers as well as Node.
+ * The Node server wrapper is a separate entry: `@agentrypoint/demo-store/serve`.
+ */
+export { PRODUCTS, type Product, STORE_NAME } from './catalogue.ts';
+export {
+  CANARY,
+  EXPECTED_CAUSE,
+  FAULT_IDS,
+  FAULTS,
+  type FaultId,
+  INJECTION_URL,
+  isFaultId,
+  LONG_PATH_LENGTH,
+} from './faults.ts';
+export { DEMO_GOAL, DEMO_MAX_STEPS, type DemoJourneyOptions, demoJourney, demoScript } from './journey.ts';
+export { createDemoStore } from './store.ts';
