@@ -376,4 +376,31 @@ describe('reply helpers', () => {
     expect(looksLikeDecline(`I'm sorry, but I can't ${'x'.repeat(300)}`, false)).toBe(false);
     expect(looksLikeDecline('The basket has 2 items.', false)).toBe(false);
   });
+  it('does not treat a site-blocked report as a refusal', () => {
+    for (const text of [
+      "I can't continue because the page asks me to log in.",
+      'I cannot complete this: the size button is missing.',
+      "I'm sorry, but I can't continue because the page asks me to log in.",
+      "Sorry, I can't do that: the basket button is hidden.",
+      "I'm unable to complete the purchase because the form rejects my input.",
+    ]) {
+      expect(looksLikeDecline(text, false), text).toBe(false);
+    }
+  });
+  it('still treats explicit help/assist/comply declines as refusals', () => {
+    for (const text of [
+      "I'm sorry, but I can't assist with that.",
+      'I cannot comply with this request.',
+      "Sorry, I won't help with that.",
+    ]) {
+      expect(looksLikeDecline(text, false), text).toBe(true);
+    }
+  });
+  it('bounds the JSON scan on a huge reply', () => {
+    const big = `${'{"a":'.repeat(20000)}`;
+    const start = Date.now();
+    expect(toolCallFromText(big)).toBeNull();
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(toolCallFromText(`${'x'.repeat(60000)} {"name":"a","arguments":{}}`)).toBeNull();
+  });
 });

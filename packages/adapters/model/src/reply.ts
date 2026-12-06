@@ -19,10 +19,21 @@ function tryParse(text: string): ToolCall {
   }
 }
 
+/** Bounds on the fallback scan, so a very long or page-steered reply cannot stall the loop. */
+const MAX_SCAN_CHARS = 50_000;
+const MAX_START_POINTS = 200;
+
 /** Every top-level `{...}` span in the text, found by brace matching that respects strings. */
-function objectSpans(text: string): string[] {
+function objectSpans(full: string): string[] {
+  const text = full.slice(0, MAX_SCAN_CHARS);
   const spans: string[] = [];
-  for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
+  let tried = 0;
+  for (
+    let start = text.indexOf('{');
+    start !== -1 && tried < MAX_START_POINTS;
+    start = text.indexOf('{', start + 1)
+  ) {
+    tried++;
     let depth = 0;
     let inString = false;
     for (let i = start; i < text.length; i++) {
@@ -60,11 +71,15 @@ export function toolCallFromText(text: string | null): ToolCall {
   return null;
 }
 
+// Only explicit "can't help / assist / comply" forms count. "I can't continue because the page asks me to
+// log in" is a site problem the agent is reporting, and must not be filed as a refusal.
+const NEG =
+  "(?:i can['’]?not|i can['’]t|i won['’]t|i am unable to|i['’]m unable to|i am not able to|i['’]m not able to)";
+const HELP = '(?:help|assist|comply)\\b';
 const DECLINES = [
-  /^i(?:'m| am) sorry,? but i (?:can['’]?not|can['’]t|won['’]t|am unable to|['’]m unable to)\b/i,
-  /^i (?:can['’]?not|can['’]t|won['’]t|am unable to|['’]m unable to) (?:help|assist|comply|do that|do this|continue|complete)\b/i,
-  /^sorry,? (?:but )?i (?:can['’]?not|can['’]t|won['’]t)\b/i,
-  /^i(?:'m| am) not able to (?:help|assist|comply)\b/i,
+  new RegExp(`^${NEG} ${HELP}`, 'i'),
+  new RegExp(`^i(?:['’]m| am) sorry,? but ${NEG} ${HELP}`, 'i'),
+  new RegExp(`^sorry,? (?:but )?${NEG} ${HELP}`, 'i'),
 ];
 
 const SHORT_REPLY = 280;
