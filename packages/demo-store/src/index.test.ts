@@ -263,6 +263,82 @@ describe('with no fault', () => {
     const response = await visitor().send('POST', '/f/none/cart/add', { id: 'x'.repeat(20_000) });
     expect(response.status).toBe(413);
   });
+
+  test('an oversized streamed body with no Content-Length is refused without being read past the cap', async () => {
+    const chunk = new TextEncoder().encode('x'.repeat(4096));
+    const available = 1024 * 1024;
+    let handedOut = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (handedOut >= available) {
+            controller.close();
+            return;
+          }
+          handedOut += chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const request = new Request(`${ORIGIN}/f/none/cart/add`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': BROWSER_UA },
+      body,
+      duplex: 'half',
+    });
+    expect(request.headers.has('content-length')).toBe(false);
+
+    const response = await createDemoStore().fetch(request);
+    expect(response.status).toBe(413);
+    expect(cancelled).toBe(true);
+    // The cap is 16 KiB: nothing is taken from the caller beyond the one chunk that crosses it.
+    expect(handedOut).toBeLessThanOrEqual(16 * 1024 + chunk.byteLength);
+  });
+
+  test('a streamed body under the cap is read whole', async () => {
+    const encoder = new TextEncoder();
+    const parts = ['id=blue-cotton-t-shirt', '&size=M', '&quantity=2'];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const part = parts.shift();
+        if (part === undefined) controller.close();
+        else controller.enqueue(encoder.encode(part));
+      },
+    });
+    const response = await createDemoStore().fetch(
+      new Request(`${ORIGIN}/f/none/cart/add`, { method: 'POST', body, duplex: 'half' }),
+    );
+    expect(response.status).toBe(303);
+    expect(response.headers.getSetCookie()[0]).toContain('ap_cart=blue-cotton-t-shirt:M:2');
+  });
+
+  test('a Content-Length over the cap is refused before the body is touched', async () => {
+    let pulled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled = true;
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await createDemoStore().fetch(
+      new Request(`${ORIGIN}/f/none/cart/add`, {
+        method: 'POST',
+        headers: { 'content-length': String(10 * 1024 * 1024) },
+        body,
+        duplex: 'half',
+      }),
+    );
+    expect(response.status).toBe(413);
+    expect(pulled).toBe(false);
+  });
 });
 
 describe('bot-protection', () => {

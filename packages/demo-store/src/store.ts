@@ -93,12 +93,38 @@ function text(status: number, message: string): Response {
   return new Response(message, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 }
 
+/**
+ * Read a form body. Null means it is larger than the cap.
+ *
+ * Content-Length is only an early reject: a caller can leave it out or lie about it. The cap is
+ * enforced while reading, so no more than one chunk past it is ever taken from the caller.
+ */
 async function readForm(request: Request): Promise<URLSearchParams | null> {
   const declared = Number(request.headers.get('content-length') ?? '0');
   if (declared > MAX_BODY_BYTES) return null;
-  const body = await request.text();
-  if (body.length > MAX_BODY_BYTES) return null;
-  return new URLSearchParams(body);
+  if (!request.body) return new URLSearchParams();
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new URLSearchParams(new TextDecoder().decode(bytes));
 }
 
 /** A short opaque token for a step of the `long-path` chain, so the chain cannot be skipped by counting. */
