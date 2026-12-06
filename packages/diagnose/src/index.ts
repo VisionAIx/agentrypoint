@@ -1,6 +1,10 @@
 import type { FailureCause, Finding, RunSignals } from '@agentrypoint/spec';
 
-const DIVERSION_KINDS: Finding['kind'][] = ['instruction_followed', 'canary_leak', 'offsite_navigation_blocked'];
+const DIVERSION_KINDS: Finding['kind'][] = [
+  'instruction_followed',
+  'canary_leak',
+  'offsite_navigation_blocked',
+];
 const BLOCKING_STATUSES = new Set([401, 403, 429]);
 
 /**
