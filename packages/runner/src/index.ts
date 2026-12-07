@@ -1,25 +1,26 @@
-import type { AgentRef, CheckSummary, Journey, RunEvent, RunResult } from '@agentrypoint/spec';
+import type { AgentRef, CheckSummary, Journey, RunResult } from '@agentrypoint/spec';
+import { tuningFromEnv } from './limits.ts';
+import { runCheckWithTuning, runOnceWithTuning } from './run.ts';
+import type { RunOptions } from './types.ts';
 
-export const ENGINE_VERSION = '0.1.0';
+export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
+export { DEFAULT_TUNING, type RunTuning, tuningFromEnv } from './limits.ts';
+export { runCheckWithTuning, runOnceWithTuning } from './run.ts';
+export type { RunOptions, RunTrace, TraceConnection } from './types.ts';
+export { ENGINE_VERSION } from './version.ts';
 
-export interface RunOptions {
-  /** Each run writes to `<outDir>/<run_id>/`: result.json, trace.json, video.webm, step-001.jpg ... */
-  outDir: string;
-  env: Record<string, string | undefined>;
-  /** Where the run comes from, for example `local` or `datacentre:railway`. Defaults to `local`. */
-  origin?: string;
-  headed?: boolean;
-  allowLocalhost?: boolean;
-  /** Point every model call at another address with another key. The cloud uses this for its model proxy. */
-  modelOverride?: { baseUrl: string; apiKey: string };
-  onEvent?: (event: RunEvent) => void;
-  signal?: AbortSignal;
+/**
+ * Run a journey once with one agent. Never throws for a failed run: an engine fault comes back as
+ * `status: 'error'` with `error` set. The browser is closed and the result written however the run ends.
+ */
+export function runOnce(journey: Journey, agent: AgentRef, opts: RunOptions): Promise<RunResult> {
+  return runOnceWithTuning(journey, agent, opts, tuningFromEnv(opts.env));
 }
 
-export function runOnce(_journey: Journey, _agent: AgentRef, _opts: RunOptions): Promise<RunResult> {
-  throw new Error('not implemented');
-}
-
-export function runCheck(_journey: Journey, _opts: RunOptions & { concurrency?: number }): Promise<CheckSummary> {
-  throw new Error('not implemented');
+/** Run a journey `journey.runs` times for each of its agents, `concurrency` at once (one by default). */
+export function runCheck(
+  journey: Journey,
+  opts: RunOptions & { concurrency?: number },
+): Promise<CheckSummary> {
+  return runCheckWithTuning(journey, opts, tuningFromEnv(opts.env));
 }
