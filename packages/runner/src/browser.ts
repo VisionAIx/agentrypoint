@@ -3,22 +3,11 @@
  * video recording. Nothing is shared between runs.
  */
 import { bindEgress, type EgressProxy, egressLaunchOptions } from '@agentrypoint/harness';
-import { USER_AGENT } from '@agentrypoint/spec';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
+import { applyIdentity, browserIdentity } from './identity.ts';
 
 export const VIEWPORT = { width: 1280, height: 800 } as const;
 export const VIDEO_SIZE = { width: 960, height: 600 } as const;
-
-/** Chromium's own user-agent with the AgentryPoint marker appended, so a store can see who is visiting. */
-export async function browserUserAgent(browser: Browser): Promise<string> {
-  const session = await browser.newBrowserCDPSession();
-  try {
-    const version = (await session.send('Browser.getVersion')) as { userAgent: string };
-    return `${version.userAgent} ${USER_AGENT}`;
-  } finally {
-    await session.detach().catch(() => undefined);
-  }
-}
 
 /** A new Chromium process whose every connection goes through the egress proxy. */
 export function launchRunBrowser(proxy: EgressProxy, headed: boolean): Promise<Browser> {
@@ -31,10 +20,10 @@ export async function openRunPage(
   proxy: EgressProxy,
   runDir: string,
 ): Promise<{ context: BrowserContext; page: Page }> {
-  const userAgent = await browserUserAgent(browser);
+  const identity = await browserIdentity(browser);
   const context = await browser.newContext({
     viewport: { ...VIEWPORT },
-    userAgent,
+    userAgent: identity.userAgent,
     recordVideo: { dir: runDir, size: { ...VIDEO_SIZE } },
     // A service worker's requests are invisible to request interception, and nothing is ever downloaded.
     serviceWorkers: 'block',
@@ -42,6 +31,7 @@ export async function openRunPage(
   });
   bindEgress(context, proxy);
   const page = await context.newPage();
+  await applyIdentity(context, page, identity);
   return { context, page };
 }
 

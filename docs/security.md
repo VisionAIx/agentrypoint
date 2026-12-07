@@ -178,6 +178,13 @@ AgentryPointBot/0.1 (+https://agentrypoint.com/bot)
 
 A store can use it to recognise a test, to allow it through bot protection, or to refuse it.
 
+One word of Chromium's own description is changed. A browser running without a window calls itself
+`HeadlessChrome`. The engine writes that as `Chrome`, in the user-agent, in the `Sec-CH-UA` headers
+and in what a page's script is told, so that all three agree. The version and the platform are left
+as they are. The reason is accuracy: no real agent announces a headless test browser, so a store
+that blocks on that word alone would be reported as blocking agents when it does not. The engine
+still announces itself, by the marker above, on every request.
+
 ## Reporting a problem
 
 If you find a way round any rule on this page, please report it privately to the maintainers before

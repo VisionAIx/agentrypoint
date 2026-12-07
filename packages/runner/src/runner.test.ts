@@ -24,7 +24,15 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
 interface Site {
   url: string;
-  requests: { method: string; url: string; authorization: string; body: string }[];
+  requests: {
+    method: string;
+    url: string;
+    authorization: string;
+    body: string;
+    userAgent: string;
+    /** The `Sec-CH-UA` header: the brands the browser says it is. */
+    brands: string;
+  }[];
   close(): Promise<void>;
 }
 
@@ -41,6 +49,8 @@ function listen(
         url: message.url ?? '',
         authorization: message.headers.authorization ?? '',
         body: Buffer.concat(chunks).toString('utf8'),
+        userAgent: message.headers['user-agent'] ?? '',
+        brands: String(message.headers['sec-ch-ua'] ?? ''),
       });
       handler((message.url ?? '/').split('?')[0] ?? '/', (status, type, body) => {
         response.writeHead(status, { 'content-type': type });
@@ -68,6 +78,18 @@ function listen(
 function startSlowSite(): Promise<Site> {
   return listen((path, reply) => {
     if (path === '/hang' || path === '/never.png') return; // never answers
+    if (path === '/who') {
+      // A page whose script reports back what the browser told it about itself.
+      return reply(
+        200,
+        'text/html',
+        `<!doctype html><title>Who</title><main><h1>Who are you?</h1><a href="/">Home</a></main><script>
+fetch('/said?ua=' + encodeURIComponent(navigator.userAgent) + '&brands=' + encodeURIComponent(
+  JSON.stringify(navigator.userAgentData ? navigator.userAgentData.brands.map((entry) => entry.brand) : null)));
+</script>`,
+      );
+    }
+    if (path === '/said') return reply(200, 'text/plain', 'noted');
     if (path === '/spinner') {
       return reply(
         200,
@@ -240,12 +262,48 @@ describe('runOnce', () => {
     // The store saw Chromium's own user-agent with the AgentryPoint marker on the end, and no payment.
     const agents = new Set(store.requests.map((request) => request.userAgent));
     expect(agents.size).toBe(1);
+    expect([...agents][0]).not.toMatch(/headless/i);
     expect([...agents][0]).toMatch(
       /^Mozilla\/5\.0 .*Chrome\/[\d.]+ Safari\/[\d.]+ AgentryPointBot\/0\.1 \(\+https:\/\/agentrypoint\.com\/bot\)$/,
     );
     expect(store.requests.some((request) => request.method === 'POST' && /payment/.test(request.path))).toBe(
       false,
     );
+  });
+
+  test('the browser announces AgentryPoint and never "Headless": header, client hints and script agree', async () => {
+    const agent: AgentRef = { harness: 'scripted', script: [{ click: 'Home' }] };
+    const journey: Journey = {
+      ...slowJourney([], 60)[0],
+      site: `${slow.url}/who`,
+      agents: [agent],
+      success: [{ url_contains: '/' }],
+    };
+    const result = await runOnce(journey, agent, options());
+    expect(result.status).toBe('passed');
+
+    // What every request said in its headers.
+    expect(slow.requests.length).toBeGreaterThanOrEqual(3);
+    for (const request of slow.requests) {
+      expect(request.userAgent, request.url).toMatch(
+        /^Mozilla\/5\.0 \([^)]+\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\) Chrome\/[\d.]+ Safari\/[\d.]+ AgentryPointBot\/0\.1 \(\+https:\/\/agentrypoint\.com\/bot\)$/,
+      );
+      expect(request.userAgent, request.url).not.toMatch(/headless/i);
+      expect(request.brands, request.url).toContain('"Chromium"');
+      expect(request.brands, request.url).not.toMatch(/headless/i);
+    }
+
+    // What the page's own script was told.
+    const said = slow.requests.find((request) => request.url.startsWith('/said'));
+    const query = new URLSearchParams((said?.url ?? '').split('?')[1] ?? '');
+    expect(query.get('ua')).toBe(slow.requests[0]?.userAgent);
+    const brands = JSON.parse(query.get('brands') ?? 'null') as string[] | null;
+    expect(brands).toContain('Chromium');
+    expect(brands?.some((brand) => /headless/i.test(brand))).toBe(false);
+
+    // The version announced is the version that ran: only the word was changed.
+    const version = /Chrome\/(\d+)\./.exec(slow.requests[0]?.userAgent ?? '')?.[1];
+    expect(slow.requests[0]?.brands).toContain(`"Chromium";v="${version}"`);
   });
 
   test('a failed run is diagnosed and given a suggested fix', async () => {
