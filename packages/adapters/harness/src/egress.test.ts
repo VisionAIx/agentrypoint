@@ -261,3 +261,217 @@ describe('egress proxy: lifecycle', () => {
     expect(await viaProxy(proxy, 'GET', `http://127.0.0.1:${up.port}/`)).toEqual({ kind: 'closed' });
   });
 });
+
+/** A server that speaks raw bytes, so it can answer with things no well-behaved server would. */
+async function rawUpstream(reply: string): Promise<{ port: number; connections: () => number }> {
+  const { createServer: createRawServer } = await import('node:net');
+  let open = 0;
+  const server = createRawServer((socket) => {
+    open++;
+    socket.on('close', () => open--);
+    socket.on('error', () => undefined);
+    socket.once('data', () => {
+      if (reply !== '') socket.write(Buffer.from(reply, 'latin1'));
+      // Long enough for the proxy to act on what it was sent, then the origin hangs up.
+      setTimeout(() => socket.destroy(), 150);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { port: (server.address() as AddressInfo).port, connections: () => open };
+}
+
+/** Like `viaProxy`, but it always ends: a request the proxy leaves hanging is reported as such. */
+function viaProxyWithin(proxy: EgressProxy, url: string, ms = 3000): Promise<string> {
+  return new Promise((resolve) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: proxy.port,
+        method: 'GET',
+        path: url,
+        headers: { host: new URL(url).host },
+        agent: false,
+      },
+      (response: IncomingMessage) => {
+        response.on('data', () => undefined);
+        response.on('end', () => resolve(`response ${response.statusCode}`));
+        response.on('error', () => resolve('closed'));
+      },
+    );
+    request.on('error', () => resolve('closed'));
+    request.end();
+    setTimeout(() => {
+      request.destroy();
+      resolve('left hanging');
+    }, ms);
+  });
+}
+
+describe('egress proxy: an origin that answers with bytes no server should send', () => {
+  // Anyone can point a test at an address they control. Whatever it answers, the proxy must not throw:
+  // an exception outside a handler would end the process, and every other run in it.
+  const thrown: string[] = [];
+  const onThrown = (error: unknown): void => {
+    thrown.push(
+      error instanceof Error
+        ? `${(error as NodeJS.ErrnoException).code ?? error.name}: ${error.message}`
+        : String(error),
+    );
+  };
+
+  const REPLIES: [string, string][] = [
+    ['a control character in the reason phrase', 'HTTP/1.1 200 O\x01K\r\nContent-Length: 0\r\n\r\n'],
+    ['a DEL in the reason phrase', 'HTTP/1.1 200 OK\x7f\r\nContent-Length: 0\r\n\r\n'],
+    ['status 099', 'HTTP/1.1 099 Low\r\nContent-Length: 0\r\n\r\n'],
+    ['status 000', 'HTTP/1.1 000 Zero\r\nContent-Length: 0\r\n\r\n'],
+    ['status 999', 'HTTP/1.1 999 High\r\nContent-Length: 0\r\n\r\n'],
+    [
+      'a control character in a header value',
+      'HTTP/1.1 200 OK\r\nX-Bad: a\x01b\r\nContent-Length: 0\r\n\r\n',
+    ],
+    ['a DEL in a header value', 'HTTP/1.1 200 OK\r\nX-Bad: a\x7fb\r\nContent-Length: 0\r\n\r\n'],
+    ['a header with no name', 'HTTP/1.1 200 OK\r\n: novalue\r\nContent-Length: 0\r\n\r\n'],
+    ['a reply that breaks off in the middle of its headers', 'HTTP/1.1 200 OK\r\nContent-Type: text/ht'],
+    ['a reply that breaks off in the middle of its status line', 'HTTP/1.1 2'],
+    ['a body on a reply that may not have one', 'HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\nhello'],
+    ['more body than was declared', 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhello'],
+    ['a body that breaks off', 'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhel'],
+    ['bytes that are not a reply at all', '\x00\x01\x02 not http \xff\xfe\r\n\r\n'],
+    ['no reply, only a closed connection', ''],
+  ];
+
+  test.each(REPLIES)('%s: the request ends, and nothing is thrown', async (_name, reply) => {
+    thrown.length = 0;
+    process.on('uncaughtException', onThrown);
+    process.on('unhandledRejection', onThrown);
+    try {
+      const origin = await rawUpstream(reply);
+      const { proxy } = await proxyWith({ allowLocalhost: true });
+      const outcome = await viaProxyWithin(proxy, `http://127.0.0.1:${origin.port}/x`);
+      // Give anything thrown late the time to arrive.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(thrown).toEqual([]);
+      expect(outcome).not.toBe('left hanging');
+      // A status the proxy passes on is one a browser can be given.
+      if (outcome.startsWith('response')) expect(Number(outcome.split(' ')[1])).toBeGreaterThanOrEqual(200);
+
+      // The proxy is still in working order for the next request.
+      const up = await upstream();
+      expect(await viaProxy(proxy, 'GET', `http://127.0.0.1:${up.port}/after`)).toMatchObject({
+        kind: 'response',
+        status: 200,
+      });
+    } finally {
+      process.off('uncaughtException', onThrown);
+      process.off('unhandledRejection', onThrown);
+    }
+  });
+
+  test('never passes on the reason phrase an origin sent', async () => {
+    const origin = await rawUpstream('HTTP/1.1 200 Totally Fine <script>\r\nContent-Length: 2\r\n\r\nok');
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const phrase = await new Promise<string>((resolve) => {
+      const request = httpRequest(
+        { host: '127.0.0.1', port: proxy.port, path: `http://127.0.0.1:${origin.port}/x`, agent: false },
+        (response: IncomingMessage) => {
+          response.resume();
+          resolve(response.statusMessage ?? '');
+        },
+      );
+      request.on('error', () => resolve('closed'));
+      request.end();
+    });
+    expect(phrase).toBe('OK');
+  });
+});
+
+describe('egress proxy: connections of its own', () => {
+  test('refuses a host that was allowed with no address to connect to, and does not fall back to its name', async () => {
+    const up = await upstream();
+    const hosts = {
+      allowLocalhost: true,
+      check: async () => ({ allowed: true, addresses: [] }),
+      refuse: () => undefined,
+    } as unknown as HostChecker;
+    const { proxy } = await proxyWith({ allowLocalhost: true, hosts });
+    // The name is real and something is listening there. Only the unchecked name could reach it.
+    expect(await viaProxy(proxy, 'GET', `http://localhost:${up.port}/x`)).toEqual({ kind: 'closed' });
+    expect(up.seen).toEqual([]);
+  });
+
+  test('a plain request tries each checked address in turn, as a tunnel does', async () => {
+    const up = await upstream();
+    // Nothing listens on the first address. The second is the upstream.
+    const hosts = {
+      allowLocalhost: true,
+      check: async () => ({ allowed: true, addresses: ['127.0.0.2', '127.0.0.1'] }),
+      refuse: () => undefined,
+    } as unknown as HostChecker;
+    const { proxy } = await proxyWith({ allowLocalhost: true, hosts });
+    const outcome = await viaProxy(proxy, 'GET', `http://two-addresses.invalid:${up.port}/x`);
+    expect(outcome).toMatchObject({ kind: 'response', status: 200 });
+    expect(up.seen[0]).toMatchObject({ url: '/x', host: `two-addresses.invalid:${up.port}` });
+  });
+
+  test('ends a request whose origin accepts the connection and then says nothing', async () => {
+    const { createServer: createRawServer } = await import('node:net');
+    const held = new Set<Socket>();
+    const silent = createRawServer((socket) => {
+      held.add(socket);
+      socket.on('close', () => held.delete(socket));
+      socket.on('error', () => undefined);
+      // Read and discard, so the origin notices when the other end hangs up.
+      socket.resume();
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          silent.close(() => resolve());
+          for (const socket of held) socket.destroy();
+        }),
+    );
+    const proxy = await startEgressProxy({ allowLocalhost: true, upstreamTimeoutMs: 300 });
+    cleanups.push(() => proxy.close());
+    const began = performance.now();
+    const outcome = await viaProxyWithin(
+      proxy,
+      `http://127.0.0.1:${(silent.address() as AddressInfo).port}/x`,
+    );
+    expect(outcome).toBe('closed');
+    expect(performance.now() - began).toBeLessThan(2500);
+    // The proxy let go of the origin as well: it does not sit on a connection nobody is waiting for.
+    await expect.poll(() => held.size, { timeout: 2000 }).toBe(0);
+  });
+
+  test('keeps its connections to itself: closing the proxy closes the ones it left open', async () => {
+    const origin = await rawUpstream('');
+    void origin;
+    const { createServer: createKeptServer } = await import('node:http');
+    let open = 0;
+    const kept = createKeptServer((_message, reply) => reply.end('ok'));
+    kept.keepAliveTimeout = 30_000;
+    kept.on('connection', (socket) => {
+      open++;
+      socket.on('close', () => open--);
+    });
+    await new Promise<void>((resolve) => kept.listen(0, '127.0.0.1', resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          kept.close(() => resolve());
+          kept.closeAllConnections();
+        }),
+    );
+    const proxy = await startEgressProxy({ allowLocalhost: true });
+    const url = `http://127.0.0.1:${(kept.address() as AddressInfo).port}/`;
+    expect(await viaProxy(proxy, 'GET', url)).toMatchObject({ kind: 'response', status: 200 });
+    // The connection to the origin is kept for the next request to the same host.
+    expect(open).toBe(1);
+    expect(await viaProxy(proxy, 'GET', url)).toMatchObject({ kind: 'response', status: 200 });
+    expect(open).toBe(1);
+    await proxy.close();
+    await expect.poll(() => open, { timeout: 2000 }).toBe(0);
+  });
+});

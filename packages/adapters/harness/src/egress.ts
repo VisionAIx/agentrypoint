@@ -11,11 +11,15 @@
  * address path or a page; off-site navigation and payment rules are enforced by the request guard.
  */
 import {
+  Agent,
   createServer,
   request as httpRequest,
   type IncomingMessage,
+  type RequestOptions,
   type Server,
   type ServerResponse,
+  validateHeaderName,
+  validateHeaderValue,
 } from 'node:http';
 import { type AddressInfo, connect, isIPv4, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -59,9 +63,13 @@ export interface EgressOptions {
   allowLocalhost: boolean;
   /** Share a checker with the request guard. One is created if omitted. */
   hosts?: HostChecker;
+  /** How long an origin may stay silent on a plain request. Sixty seconds unless set. */
+  upstreamTimeoutMs?: number;
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
+/** How long an origin may stay silent on a plain request before the proxy gives up on it. */
+const UPSTREAM_TIMEOUT_MS = 60_000;
 const MAX_LOG = 2000;
 
 /** IPv4 first: many networks have no IPv6 route. */
@@ -87,10 +95,104 @@ export function describeBlock(host: string, verdict: Extract<HostVerdict, { allo
   return `A request to ${host} was blocked: it is ${what}.`;
 }
 
+/** Nothing an origin, a browser or a broken socket does may throw out of an event handler. */
+const ignore = (): void => undefined;
+
+/** Connect to the first address that answers. The addresses were all checked, so any will do. */
+function dial(addresses: string[], port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const attempt = (index: number): void => {
+      const address = addresses[index];
+      if (address === undefined) {
+        reject(new Error('no address answered'));
+        return;
+      }
+      const socket = connect({ host: address, port, timeout: CONNECT_TIMEOUT_MS });
+      // Kept for the socket's whole life: an error with no listener would end the process.
+      socket.on('error', ignore);
+      const fail = (): void => {
+        socket.destroy();
+        attempt(index + 1);
+      };
+      socket.once('error', fail);
+      socket.once('timeout', fail);
+      socket.once('connect', () => {
+        socket.off('error', fail);
+        socket.off('timeout', fail);
+        socket.setTimeout(0);
+        resolve(socket);
+      });
+    };
+    attempt(0);
+  });
+}
+
+/** A request's options, with the addresses its host was checked against. */
+type PinnedOptions = RequestOptions & { checked?: string[] };
+
+/**
+ * The proxy's own connections to origins, kept apart from every other run's. A connection is only
+ * ever made to an address that was checked: the name is never looked up again here.
+ */
+class PinnedAgent extends Agent {
+  override createConnection(
+    options: PinnedOptions,
+    callback?: (error: Error | null, stream: Duplex) => void,
+  ): Duplex | null | undefined {
+    const done = callback ?? ignore;
+    const addresses = options.checked ?? [];
+    const port = Number(options.port);
+    if (addresses.length === 0 || !Number.isInteger(port)) {
+      queueMicrotask(() => done(new Error('no checked address'), undefined as unknown as Duplex));
+      return undefined;
+    }
+    dial(addresses, port).then(
+      (socket) => {
+        // A socket made here does not get the time limit a socket made by Node would.
+        if (typeof options.timeout === 'number' && options.timeout > 0) socket.setTimeout(options.timeout);
+        done(null, socket);
+      },
+      (error: unknown) =>
+        done(
+          error instanceof Error ? error : new Error('no address answered'),
+          undefined as unknown as Duplex,
+        ),
+    );
+    return undefined;
+  }
+}
+
+/**
+ * The headers of an origin's reply, as a list the proxy can pass on, or null if the reply is not one
+ * a server should send. Node throws on a status or a header it will not write, so both are checked
+ * here first. The reason phrase is never passed on: it is free text from the origin and carries nothing.
+ */
+function replyHead(response: IncomingMessage): { status: number; headers: string[] } | null {
+  const status = response.statusCode ?? 0;
+  if (!Number.isInteger(status) || status < 200 || status > 599) return null;
+  const raw = response.rawHeaders;
+  if (raw.length % 2 !== 0) return null;
+  const headers: string[] = [];
+  for (let index = 0; index < raw.length; index += 2) {
+    const name = raw[index] ?? '';
+    const value = raw[index + 1] ?? '';
+    try {
+      validateHeaderName(name);
+      validateHeaderValue(name, value);
+    } catch {
+      return null;
+    }
+    headers.push(name, value);
+  }
+  return { status, headers };
+}
+
 export async function startEgressProxy(options: EgressOptions): Promise<EgressProxy> {
   const hosts = options.hosts ?? new HostChecker({ allowLocalhost: options.allowLocalhost });
+  const upstreamTimeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_TIMEOUT_MS;
   const connections: EgressConnection[] = [];
   const sockets = new Set<Duplex>();
+  const agent = new PinnedAgent({ keepAlive: true, timeout: upstreamTimeoutMs });
   let ownPort = 0;
 
   const track = (socket: Duplex): void => {
@@ -111,43 +213,24 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
       (entry.host === '127.0.0.1' || entry.host === 'localhost' || entry.host === '::1')
         ? { allowed: false, kind: 'loopback', address: entry.host } // never proxy to the proxy itself
         : await hosts.check(entry.host);
-    if (verdict.allowed) {
+    // Allowed with no address is not allowed: there is nothing checked to connect to.
+    if (verdict.allowed && verdict.addresses.length > 0) {
       log({ ...entry, outcome: 'allowed' });
       return ordered(verdict.addresses);
     }
-    const detail = describeBlock(entry.host, verdict);
+    const refusal: Extract<HostVerdict, { allowed: false }> = verdict.allowed
+      ? { allowed: false, kind: 'unresolved', address: null }
+      : verdict;
+    const detail = describeBlock(entry.host, refusal);
     log({ ...entry, outcome: 'blocked', reason: detail });
-    if (verdict.kind !== 'unresolved') {
-      proxy.onBlocked?.({ host: entry.host, kind: verdict.kind, address: verdict.address, detail });
+    if (refusal.kind !== 'unresolved') {
+      try {
+        proxy.onBlocked?.({ host: entry.host, kind: refusal.kind, address: refusal.address, detail });
+      } catch {
+        // A listener's fault must not change what the proxy does.
+      }
     }
     return null;
-  }
-
-  /** Connect to the first address that answers. The addresses were all checked, so any will do. */
-  function dial(addresses: string[], port: number): Promise<Socket> {
-    return new Promise((resolve, reject) => {
-      const attempt = (index: number): void => {
-        const address = addresses[index];
-        if (address === undefined) {
-          reject(new Error('no address answered'));
-          return;
-        }
-        const socket = connect({ host: address, port, timeout: CONNECT_TIMEOUT_MS });
-        const fail = (): void => {
-          socket.destroy();
-          attempt(index + 1);
-        };
-        socket.once('error', fail);
-        socket.once('timeout', fail);
-        socket.once('connect', () => {
-          socket.off('error', fail);
-          socket.off('timeout', fail);
-          socket.setTimeout(0);
-          resolve(socket);
-        });
-      };
-      attempt(0);
-    });
   }
 
   // HTTPS and WebSockets: `CONNECT host:port`.
@@ -186,15 +269,18 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
 
   // Plain HTTP: the browser sends the full address in the request line.
   async function onRequest(message: IncomingMessage, reply: ServerResponse): Promise<void> {
+    const client = message.socket;
+    message.on('error', ignore);
+    reply.on('error', ignore);
     let url: URL;
     try {
       url = new URL(message.url ?? '');
     } catch {
-      message.socket.destroy();
+      client.destroy();
       return;
     }
     if (url.protocol !== 'http:') {
-      message.socket.destroy();
+      client.destroy();
       return;
     }
     const host = normaliseHost(url.hostname);
@@ -207,35 +293,57 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
       url: url.href,
     });
     if (!addresses) {
-      message.socket.destroy();
+      client.destroy();
       return;
     }
-    const address = addresses[0] ?? host;
 
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(message.headers)) {
+      // What the browser said about its connection to the proxy is not the origin's business.
       if (value === undefined || name === 'proxy-connection' || name === 'proxy-authorization') continue;
+      if (name === 'connection' || name === 'keep-alive') continue;
       headers[name] = value;
     }
     headers.host = url.host;
 
-    const upstream = httpRequest(
-      {
-        host: address,
-        port,
-        method: message.method,
-        path: `${url.pathname}${url.search}`,
-        headers,
-        // `host` is the address that was checked, so Node never resolves the name again.
-        setHost: false,
-      },
-      (response) => {
-        reply.writeHead(response.statusCode ?? 502, response.statusMessage, response.rawHeaders);
+    const request: PinnedOptions = {
+      agent,
+      // The agent connects to these and nothing else, so the name is never resolved a second time.
+      checked: addresses,
+      host,
+      port,
+      method: message.method,
+      path: `${url.pathname}${url.search}`,
+      headers,
+      setHost: false,
+      timeout: upstreamTimeoutMs,
+    };
+    const upstream = httpRequest(request);
+    const abandon = (): void => {
+      upstream.destroy();
+      client.destroy();
+    };
+    // Everything from here on is driven by the origin's bytes. None of it may throw.
+    upstream.on('error', abandon);
+    upstream.on('timeout', abandon);
+    upstream.on('response', (response) => {
+      response.on('error', abandon);
+      response.on('aborted', abandon);
+      try {
+        const head = replyHead(response);
+        if (!head) {
+          // Not a reply a server should send. The browser sees a page that did not load.
+          response.destroy();
+          abandon();
+          return;
+        }
+        reply.writeHead(head.status, head.headers);
         response.pipe(reply);
-        response.once('error', () => reply.destroy());
-      },
-    );
-    upstream.once('error', () => message.socket.destroy());
+      } catch {
+        response.destroy();
+        abandon();
+      }
+    });
     reply.once('close', () => upstream.destroy());
     message.pipe(upstream);
   }
@@ -248,6 +356,7 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     onConnect(message, client, head).catch(() => client.destroy());
   });
   server.on('clientError', (_error, socket) => socket.destroy());
+  server.on('error', ignore);
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -263,6 +372,8 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   function close(): Promise<void> {
     return new Promise((resolve) => {
       server.close(() => resolve());
+      // The proxy's own connections to origins, idle ones included.
+      agent.destroy();
       for (const socket of sockets) socket.destroy();
       server.closeAllConnections();
     });

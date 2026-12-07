@@ -842,3 +842,62 @@ describe('createAdapter', () => {
     await expect(createAdapter('scripted').start(journey, ctx)).rejects.toThrow(/needs a script/);
   });
 });
+
+describe('a hostile origin', () => {
+  test('a site that answers with bytes no server should send is a page that did not load, not a crash', async () => {
+    const { createServer: createRawServer } = await import('node:net');
+    const thrown: unknown[] = [];
+    const onThrown = (error: unknown): void => {
+      thrown.push(error);
+    };
+    process.on('uncaughtException', onThrown);
+    process.on('unhandledRejection', onThrown);
+    try {
+      // The first reply is usable once its reason phrase is dropped. The others are not replies at all.
+      const replies: [string, RegExp][] = [
+        ['HTTP/1.1 200 O\x01K\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi', /^opened$/],
+        ['HTTP/1.1 099 Low\r\nContent-Length: 0\r\n\r\n', /The site could not be opened/],
+        ['HTTP/1.1 200 OK\r\nX-Bad: a\x01b\r\nContent-Length: 0\r\n\r\n', /The site could not be opened/],
+        ['HTTP/1.1 200 OK\r\nContent-Type: text/ht', /The site could not be opened/],
+      ];
+      for (const [reply, expected] of replies) {
+        const origin = createRawServer((socket) => {
+          socket.on('error', () => undefined);
+          socket.once('data', () => {
+            socket.write(Buffer.from(reply, 'latin1'));
+            setTimeout(() => socket.destroy(), 150);
+          });
+        });
+        await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+        try {
+          const { port } = origin.address() as AddressInfo;
+          const agent: AgentRef = { harness: 'scripted', script: [{ click: 'Anything' }] };
+          const journey: Journey = {
+            ...labJourney([])[0],
+            site: `http://127.0.0.1:${port}/`,
+            agents: [agent],
+          };
+          const page = await newPage();
+          const adapter = createAdapter('scripted');
+          const ctx: AdapterContext = { page, journey, agent, model: null, runDir: '', allowLocalhost: true };
+          const outcome = await adapter.start(journey, ctx).then(
+            () => 'opened',
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          );
+          expect(outcome, JSON.stringify(reply)).toMatch(expected);
+          await adapter.stop();
+          await context?.close();
+        } finally {
+          await new Promise<void>((resolve) => origin.close(() => resolve()));
+        }
+      }
+      // The same proxy and browser still serve the next run.
+      const { done } = await run(...demo('none', { stop_before: 'basket' }));
+      expect(done).toEqual({ ended_by: 'stop_point', claim: null });
+      expect(thrown).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onThrown);
+      process.off('unhandledRejection', onThrown);
+    }
+  });
+});
