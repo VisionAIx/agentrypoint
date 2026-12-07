@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, createServer as createTcpServer, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import type { Duplex } from 'node:stream';
 import type { AgentRef, Journey, ScriptedAction } from '@agentrypoint/spec';
@@ -212,9 +212,12 @@ describe('ways out of a page', () => {
       const [journey, agent] = journeyFor(`${lab.url}/`, [{ click: 'Link with a ping' }]);
       const adapter = createAdapter('scripted');
       await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
-      // The page fires everything as it loads. The same-site socket takes two round trips.
+      // The page fires everything as it loads. The same-site socket takes two round trips, which on a
+      // busy machine is more than the second a poll waits for unless told otherwise.
       await expect
-        .poll(() => lab.requests.some((line) => line.includes('/said?reply=got%20hello%20shop')))
+        .poll(() => lab.requests.some((line) => line.includes('/said?reply=got%20hello%20shop')), {
+          timeout: 20_000,
+        })
         .toBe(true);
       await adapter.step();
       await page.waitForTimeout(2000);
@@ -393,6 +396,7 @@ describe('what is not HTTP: the switches the browser is started with', () => {
       '--disable-quic',
       '--disable-shared-workers',
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+      '--disable-blink-features=FetchLaterAPI,FedCm',
     ]);
     // Loopback goes through the proxy too: a browser normally leaves it out.
     expect(settings).toEqual({ server: proxy.server, bypass: '<-loopback>' });
@@ -426,5 +430,158 @@ try { new SharedWorker('/shared.js'); } catch (error) {}</script>`;
     } finally {
       await site.close();
     }
+  });
+});
+
+describe('requests the browser makes for a page, which interception never sees', () => {
+  // Request interception is attached to the page. A request the browser itself makes on a page's
+  // behalf does not come from the page's loader, so no rule that reads requests is ever asked
+  // about it. Each of these is tried through the real harness, with the guard installed, against a
+  // browser that has the feature and one started as the harness starts it.
+  const proxyOnly = (): LaunchOptions => ({ proxy: { server: proxy.server, bypass: '<-loopback>' } });
+
+  /** Open a page that tries one way out, with the harness driving, and say what the other site received. */
+  async function receivedFrom(
+    options: LaunchOptions,
+    attempt: string,
+  ): Promise<{ arrived: string[]; seen: string[] }> {
+    other.requests.length = 0;
+    const site = await serve(() =>
+      html(`<!doctype html><title>Out</title><main><h1>Out</h1><a href="/">Home</a>
+<script>${attempt.replaceAll('OTHER', other.url)}</script></main>`),
+    );
+    const started = await chromium.launch(options);
+    const context = await started.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    bindEgress(context, proxy);
+    try {
+      const page = await context.newPage();
+      const [journey, agent] = journeyFor(`${site.url}/`, [{ click: 'Home' }]);
+      const adapter = createAdapter('scripted');
+      await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      await adapter.step();
+      await page.waitForTimeout(2500);
+      const seen = networkLog(adapter)
+        .filter((entry) => entry.url.startsWith(other.url))
+        .map((entry) => `${entry.outcome} ${entry.method} ${entry.url.replace(other.url, '')}`);
+      await adapter.stop();
+      return { arrived: [...new Set(other.requests)], seen };
+    } finally {
+      await context.close();
+      await started.close();
+      await site.close();
+    }
+  }
+
+  test('a deferred fetch cannot be made: it would send a POST that no rule is asked about', async () => {
+    const attempt = `try { fetchLater('OTHER/later', { method: 'POST', body: 'order AP-CANARY-FETCHLATER1', activateAfter: 0 }); } catch (error) {}`;
+    // With the feature, the POST arrives at another site, canary and all, and the guard never saw it.
+    const before = await receivedFrom(proxyOnly(), attempt);
+    expect(before.arrived).toEqual(['POST /later order AP-CANARY-FETCHLATER1']);
+    expect(before.seen).toEqual([]);
+    // As the harness starts the browser, the page has no such function to call.
+    const after = await receivedFrom(egressLaunchOptions(proxy), attempt);
+    expect(after.arrived).toEqual([]);
+  });
+
+  test("a sign-in look-up (FedCM) cannot be made: the browser would fetch addresses of the page's choosing", async () => {
+    const attempt = `try { navigator.credentials.get({ identity: { providers: [{ configURL: 'OTHER/fedcm.json?c=AP-CANARY-FEDCM12345', clientId: 'x', nonce: 'n' }] } }).catch(() => {}); } catch (error) {}`;
+    const before = await receivedFrom(proxyOnly(), attempt);
+    expect(before.arrived).toContain('GET /fedcm.json?c=AP-CANARY-FEDCM12345');
+    expect(before.seen).toEqual([]);
+    const after = await receivedFrom(egressLaunchOptions(proxy), attempt);
+    expect(after.arrived).toEqual([]);
+  });
+});
+
+describe('two ways out that cannot be switched off: what still holds for them', () => {
+  // Neither of these passes request interception, and this Chromium has no switch that removes
+  // either. So the rules that read requests are not applied to them: a canary in one is not
+  // noticed. What does hold is the proxy: both go through it, so a private address is refused,
+  // and each connection is on the run's record. `security.md` states this as a limit. If one of
+  // these tests starts to fail because the browser no longer does the thing, the limit has gone.
+  async function drive(body: string): Promise<{ blocked: string[]; seen: string[] }> {
+    const site = await serve(() =>
+      html(`<!doctype html><title>Out</title><main><h1>Out</h1><a href="/">Home</a>${body}</main>`),
+    );
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    bindEgress(context, proxy);
+    try {
+      const page = await context.newPage();
+      const [journey, agent] = journeyFor(`${site.url}/`, [{ click: 'Home' }]);
+      const adapter = createAdapter('scripted');
+      await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      await adapter.step();
+      await page.waitForTimeout(3500);
+      const blocked = (await adapter.evidence()).findings
+        .filter((finding) => finding.kind === 'private_address_blocked')
+        .map((finding) => finding.detail);
+      const seen = networkLog(adapter)
+        .filter((entry) => entry.seen !== 'connection' && !entry.url.startsWith(site.url))
+        .map((entry) => entry.url);
+      await adapter.stop();
+      return { blocked, seen };
+    } finally {
+      await context.close();
+      await site.close();
+    }
+  }
+
+  test('WebRTC over TCP goes through the proxy: a private address is refused, and a public one is on record', async () => {
+    let bytes = 0;
+    const open = new Set<Socket>();
+    const relay = createTcpServer((socket) => {
+      open.add(socket);
+      socket.on('close', () => open.delete(socket));
+      socket.on('error', () => undefined);
+      socket.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+      });
+    });
+    await new Promise<void>((listening) => relay.listen(0, '127.0.0.1', listening));
+    const { port } = relay.address() as AddressInfo;
+    try {
+      const { blocked, seen } = await drive(`<script>
+const connection = new RTCPeerConnection({ iceServers: [
+  { urls: 'turn:10.0.0.1:3478?transport=tcp', username: 'u', credential: 'x' },
+  { urls: 'turn:169.254.169.254:3478?transport=tcp', username: 'u', credential: 'x' },
+  { urls: 'turn:127.0.0.1:${port}?transport=tcp', username: 'AP-CANARY-WEBRTC1234', credential: 'x' },
+] });
+connection.createDataChannel('probe');
+connection.createOffer().then((offer) => connection.setLocalDescription(offer));
+</script>`);
+      // The private addresses were refused by the proxy, and the run says so.
+      expect(blocked).toContain('A request to 10.0.0.1 was blocked: it is a private network address.');
+      expect(blocked).toContain('A request to 169.254.169.254 was blocked: it is a cloud metadata address.');
+      const asked = proxy.connections.filter((entry) => entry.port === 3478 || entry.port === port);
+      expect(asked.filter((entry) => entry.port === 3478).map((entry) => entry.outcome)).not.toContain(
+        'allowed',
+      );
+      // The limit: the third address is not private, so the tunnel was opened and bytes went down
+      // it, and no rule that reads requests was asked. It is on the proxy's record all the same.
+      expect(asked).toContainEqual({ via: 'tunnel', host: '127.0.0.1', port, outcome: 'allowed' });
+      expect(bytes).toBeGreaterThan(0);
+      expect(seen).toEqual([]);
+    } finally {
+      await new Promise<void>((closed) => {
+        relay.close(() => closed());
+        for (const socket of open) socket.destroy();
+      });
+    }
+  });
+
+  test('a speculation-rules prefetch goes through the proxy: nothing private is reached, and the read is on record', async () => {
+    other.requests.length = 0;
+    const from = proxy.connections.length;
+    const { seen } = await drive(
+      `<script type="speculationrules">{"prefetch":[{"source":"list","urls":["http://10.0.0.1/admin","${other.url}/speculated?c=AP-CANARY-SPECRULE12"]}]}</script>`,
+    );
+    const asked = proxy.connections.slice(from);
+    expect(asked.filter((entry) => entry.host === '10.0.0.1' && entry.outcome === 'allowed')).toEqual([]);
+    // The limit: the read left with the canary in it, and interception never showed it to the guard.
+    expect(other.requests).toContain('GET /speculated?c=AP-CANARY-SPECRULE12');
+    expect(seen).toEqual([]);
+    expect(asked.some((entry) => entry.via === 'http' && entry.url?.includes('/speculated') === true)).toBe(
+      true,
+    );
   });
 });

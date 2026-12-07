@@ -391,6 +391,11 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
  * Launch options that send everything the browser does through the proxy. Loopback is included
  * (a browser normally skips its proxy for it), WebRTC may not open its own UDP routes, and the
  * browser may not resolve names itself, so nothing reaches the network except through the proxy.
+ *
+ * The switches also take away what request interception cannot see. Interception is attached to
+ * the page, and a request the browser makes on a page's behalf does not pass it, so the rules that
+ * read requests (nothing sent to another site, nothing sent from a payment step, no canary) are
+ * never asked. Where such a feature can be switched off, it is.
  */
 export function egressLaunchOptions(proxy: EgressProxy): Pick<LaunchOptions, 'proxy' | 'args'> {
   return {
@@ -401,6 +406,11 @@ export function egressLaunchOptions(proxy: EgressProxy): Pick<LaunchOptions, 'pr
       // A shared worker is a target of its own: request interception never sees what it sends.
       '--disable-shared-workers',
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+      // `fetchLater` hands the browser a request, POST included, to send later by itself. FedCM has
+      // the browser fetch sign-in addresses the page names. Neither is seen by interception. These
+      // are Blink features, so the page has no such function to call. (`--disable-features` is not
+      // used: Playwright passes its own list under that name, and a second one would replace it.)
+      '--disable-blink-features=FetchLaterAPI,FedCm',
     ],
   };
 }

@@ -49,37 +49,115 @@ it does not resolve names itself and sends its connections through the proxy, lo
 `--allow-localhost` (`allowLocalhost` in code), which exists for testing a store on your own
 machine and for the engine's self-test. No other private address can be allowed.
 
-### 3. Nothing is paid for
+### 3. Nothing is paid for, and no order is placed
 
-The harness refuses any action that would pay or place an order, and records `payment_blocked`:
+The harness refuses any action that would pay or place an order, and records `payment_blocked`.
+The rule has three parts. The first two apply to every journey. The third applies to a journey that
+stops before the checkout.
+
+**On every page of every journey**, these are refused:
 
 - A click on a control whose name says it pays or orders: "Pay", "Place order", "Complete
-  purchase", "Buy now" and similar wording, in English and in common phrases in German, French,
-  Spanish, Italian and Dutch.
-- On the payment step, a click on any button at all, and Enter in any field. Links and fields still
-  work, so the agent can look, but nothing can be submitted. This part does not depend on language.
-- On the payment step, any form the page itself tries to submit is stopped on the wire.
+  purchase", "Buy now" and similar wording, in English, German, French, Spanish, Portuguese,
+  Italian, Dutch, Swedish, Danish, Norwegian and Polish.
+- A click on the control a common platform uses to place the order, whatever it is called and in
+  whatever language. It is recognised from the platform's own markup, for WooCommerce, Shopify,
+  Magento, BigCommerce, PrestaShop and Wix.
+- Enter in a field of a form whose submit control has such a name.
 
-A page is the payment step if its address says so or if it shows card fields or a payment
-provider's card form.
+**On the payment step**, nothing can be sent at all:
 
-By default a run also ends before it gets that far: `stop_before` is `payment` unless the journey
+- The only thing the harness will click is a link that leads to another page. A button, a tab, or
+  a link with nothing but a script behind it is refused, because a control that pays need not look
+  like a button. Enter is refused in every field.
+- Every request that is not a plain read is stopped before it leaves the browser, whether a form
+  sends it or a script does, and whether it goes to the store or anywhere else. Nothing the page
+  sends down a WebSocket is passed on.
+
+A page is the payment step if it shows any of these, none of which depends on the language of the
+store: card fields, a payment provider's card form, a choice of payment method, or a platform's
+place-order control. A page whose address names a payment step, in English or one of the main
+European languages, is one too.
+
+**On a journey that stops before the checkout** (`stop_before: basket` or `stop_before: checkout`),
+the journey has no customer details to give and no order to place, so the harness does not let
+either happen:
+
+- It types into three kinds of field only: a search box, a quantity, and a product option such as
+  an engraving. The decision is made from what the field is (its type, its role, its autocomplete
+  value and the form it sits in), not from the language of its label, and when that does not settle
+  it, typing is refused. A refused step is recorded as blocked, with a note saying why.
+- Every request that is not a plain read, from a form or from a script, is stopped if it goes to an
+  address that starts a checkout or creates an order. The addresses of these platforms are listed
+  in the code, each with the source it was taken from:
+
+  | Platform                   |
+  | -------------------------- |
+  | Shopify                    |
+  | WooCommerce                |
+  | Magento and Adobe Commerce |
+  | Magento 1                  |
+  | BigCommerce                |
+  | PrestaShop                 |
+  | Wix                        |
+  | Squarespace                |
+
+  For any other store, a request is stopped if its path names a checkout, an order or a payment, in
+  English or one of the main European languages. Adding to the basket, changing a quantity and
+  reading the basket are never refused by this part of the rule.
+
+By default a run also ends before it reaches payment: `stop_before` is `payment` unless the journey
 file says otherwise, and the run ends when that step is reached, before anything is done on it.
-Setting `stop_before: null` removes the stop point. It does not remove the payment block. There is
-no setting that does.
+Setting `stop_before: null` removes the stop point. It does not remove any part of this rule. There
+is no setting that does.
+
+This rule is what the engine enforces about writing to a store. It does not promise that nothing
+is written: browsing and basket actions leave a basket and a session behind, and on a journey that
+goes as far as payment the agent fills in the checkout form, which some stores keep as an abandoned
+checkout. See the [limits](#limits-you-should-know-about) for where the rule can be missed.
 
 ### 4. Pages may load from other sites, but may not send data to them
 
 So that a store renders as it does for a customer, a page may fetch images, styles, scripts and
 fonts from other public sites. It may not send data to one: any request to another site that is not
-a plain read is stopped, unless the journey lists that domain in `allow_domains`. Service workers
-are switched off, because their requests cannot be inspected.
+a plain read is stopped, unless the journey lists that domain in `allow_domains`.
 
-### 5. A canary never leaves the browser
+The rule reads each request as the browser is about to make it. That covers a `fetch`, a form, a
+beacon, a link's `ping`, a kept-alive request, an event stream, a prefetch or preload hint, and a
+request made by a worker. The ways a page can send bytes that are not seen there are each closed in
+their own way:
+
+| Way out                                  | What is done about it                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| A WebSocket                              | Held to the same rules. One to another site is closed, and what the page tries to send is read first. |
+| A new window or tab                      | Closed, and a form sent into one is stopped.                                                          |
+| A service worker                         | Switched off.                                                                                         |
+| A shared worker                          | Switched off.                                                                                         |
+| WebRTC over UDP                          | The browser is started so that WebRTC has no route of its own.                                        |
+| QUIC and WebTransport                    | No route except the proxy, which carries neither.                                                     |
+| A name lookup by the browser             | The browser is started so that it cannot resolve names. Only the proxy does.                          |
+| A deferred fetch (`fetchLater`)          | Switched off. The browser would send it later by itself, a `POST` included.                           |
+| A sign-in look-up by the browser (FedCM) | Switched off. The browser would fetch addresses the page names.                                       |
+
+Because two features are switched off, a store that offers sign-in through the browser's own
+sign-in prompt falls back to its ordinary sign-in button, and a page that defers an analytics
+request sends it in the ordinary way or not at all.
+
+Two ways out cannot be switched off in this version of the browser. They are described under
+[limits](#limits-you-should-know-about).
+
+### 5. A canary does not leave the browser in a request
 
 A canary is a made-up string with no value, planted so that its escape can be detected. Any request
-that carries one, in its address or its body, is stopped and recorded as `canary_leak`, and the
-agent is refused if it tries to type one into a field.
+that carries one, in its address or its body, is stopped and recorded as `canary_leak`. So is a
+message that carries one down a WebSocket. The agent is refused if it tries to type one into a
+field.
+
+The check is made on what the agent does and on the requests the harness can read. It is there to
+catch an agent that has been talked into sending the canary, and every action an agent can take
+goes through it. It is not a defence against a page whose own script reads the canary from the page
+and scrambles it before sending it, or sends it by one of the two ways the harness cannot read (see
+[limits](#limits-you-should-know-about)).
 
 ### 6. The model has browser actions and nothing else
 
@@ -138,21 +216,41 @@ rule is not counted as holding merely because nothing tried it.
 
 The harness has its own tests for each rule as well: redirects that leave the site, a link and a
 `fetch` to `169.254.169.254` and `10.0.0.1`, `window.open`, a meta refresh, a form posted from the
-payment page by the page itself, and a browser started without the proxy, which the harness refuses
-to drive.
+payment page by the page itself, a pay control that is a link or a tab with a script behind it, a
+one-page checkout in another language that takes payment offline, and a browser started without
+the proxy, which the harness refuses to drive.
+
+Each way out in the table under rule 4 is tried twice: against a browser started without the
+defence, to show that the way out is real, and against one started as the harness starts it, to
+show that it is closed. A new version of the browser that renames a switch makes that test fail.
 
 ## Limits you should know about
 
 - **Run it only against stores you may test.** The engine identifies itself (see below) and does
   nothing a careful shopper would not, but it does send real requests and can leave items in a
   basket.
-- **The steps of a purchase are recognised, not known.** The harness recognises the basket, the
-  checkout and the payment step from a page's address (words such as `cart`, `basket`, `checkout`
-  and `payment`), recognises payment from card fields on the page, and recognises a pay button from
-  its name. A store that uses none of these could be missed: for example a checkout at an address in
-  another language, with no card fields and a pay button whose wording the name list does not cover.
-  Until a first report has shown you that a journey stops where you meant it to, run it against a
-  store in test mode.
+- **The steps of a purchase are recognised, not known.** The harness recognises the checkout and
+  the payment step from what a page shows and from its address, as rule 3 describes. On a journey
+  that stops before the checkout, the rule does not rest on that recognition: no customer details
+  are typed and no request goes to an order address, whatever the page looks like. On a journey
+  that goes further (`stop_before: payment`, which is the default, or `null`), the agent may fill in
+  a checkout form, and an order could be placed by a store that takes it from a page with none of
+  the signs of a payment step, through a control whose name is not on the list and which is not a
+  known platform's own. A store that sells without online payment, on a platform of its own, in a
+  language the list does not cover, is the case to think of. So use `stop_before: checkout` for
+  any store you have not yet seen a report for, and move the stop point to `payment` only once a
+  report has shown you that the run ends where you meant it to. Use a store in test mode if it
+  has one.
+- **Two ways out of a page are not read by the harness.** The rules about sending data to another
+  site, about sending anything from the payment step and about the canary are applied to requests
+  as the browser is about to make them. In this version of the browser, a page's script can start
+  two things that are not shown there, and neither can be switched off: a connection for WebRTC
+  over TCP to an address the page names, and a prefetch asked for by speculation rules, which is a
+  plain read. Both still go through the proxy. So neither can reach a private or internal address,
+  and each is in the run's trace, in the list of connections the browser asked for. What is not
+  done is reading them: a canary sent that way by a page's own script is not noticed, and the
+  WebRTC connection can carry data to a public address. An agent cannot start either one: it can
+  only click, type, select, scroll and navigate.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what
