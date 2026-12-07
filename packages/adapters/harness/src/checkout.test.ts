@@ -116,6 +116,68 @@ function startShop(): Promise<typeof shop> {
           ),
         );
       }
+      // Magento 2's basket, from Magento_Checkout's cart template: its "Proceed to Checkout" button
+      // has the same classes as the button that places the order.
+      if (path === '/checkout/cart/') {
+        return reply.end(
+          page(
+            'Warenkorb',
+            `<h1>Warenkorb</h1>
+<div class="cart-summary"><ul class="checkout methods items checkout-methods-items"><li class="item">
+<button type="button" data-role="proceed-to-checkout" title="Proceed to Checkout" class="action primary checkout" onclick="location.href = '/checkout/'"><span>Proceed to Checkout</span></button>
+</li></ul></div>`,
+          ),
+        );
+      }
+      // Magento 2's mini basket, open on any page.
+      if (path === '/m2/home') {
+        return reply.end(
+          page(
+            'Magento',
+            `<h1>Willkommen</h1>
+<div class="block block-minicart"><div id="minicart-content-wrapper"><div class="actions"><div class="primary">
+<button id="top-cart-btn-checkout" type="button" class="action primary checkout" title="Proceed to Checkout" onclick="location.href = '/checkout/'">Proceed to Checkout</button>
+</div></div></div></div>`,
+          ),
+        );
+      }
+      if (path === '/checkout/') {
+        return reply.end(page('Versand', '<h1>Versandadresse</h1><a href="/">Start</a>'));
+      }
+      // Magento 2's payment step, from a payment method's template. The only method's choice is
+      // hidden, as Magento hides it, and the button's words match none a pay control is known by.
+      if (path === '/m2/review') {
+        return reply.end(
+          page(
+            'Prüfen',
+            `<h1>Prüfen</h1>
+<div class="checkout-payment-method"><div class="payment-methods"><div class="payment-group"><div class="payment-method _active">
+<div class="payment-method-title field choice"><input type="radio" name="payment[method]" id="checkmo" value="checkmo" style="display:none" checked><label for="checkmo">Vorkasse</label></div>
+<div class="payment-method-content"><div class="actions-toolbar"><div class="primary">
+<button class="action primary checkout" type="submit" data-bind="click: placeOrder, attr: {title: $t('Place Order')}" title="Jetzt abschließen" onclick="fetch('/rest/default/V1/carts/mine/payment-information', { method: 'POST', body: '{}' })"><span>Jetzt abschließen</span></button>
+</div></div></div></div></div></div></div>`,
+          ),
+        );
+      }
+      // The button each platform's basket uses to go to its checkout, from its default markup.
+      if (path === '/warenkorb') {
+        return reply.end(
+          page(
+            'Alle Warenkörbe',
+            `<h1>Warenkorb</h1>
+<div class="wc-proceed-to-checkout"><a href="/checkout/" class="checkout-button button alt wc-forward">Proceed to checkout</a></div>
+<a href="/checkout/" class="wc-block-components-button wp-element-button wc-block-cart__submit-button contained">Proceed to Checkout</a>
+<button type="submit" id="checkout" class="cart__checkout-button button" name="checkout">Check out</button>
+<button type="button" data-role="proceed-to-checkout" class="action primary checkout">Proceed to Checkout</button>
+<button id="top-cart-btn-checkout" type="button" class="action primary checkout">Proceed to Checkout</button>
+<button type="button" class="button btn-proceed-checkout btn-checkout">Proceed to Checkout</button>
+<a class="button button--primary" href="/checkout">Check out</a>
+<div class="checkout cart-detailed-actions"><a href="/order" class="btn btn-primary">Proceed to checkout</a></div>
+<button data-hook="CheckoutButtonDataHook.button">Checkout</button>
+<a href="/">Start</a>`,
+          ),
+        );
+      }
       return reply.end(
         page(
           'Laden',
@@ -130,7 +192,11 @@ function startShop(): Promise<typeof shop> {
 <a href="/einkauf/abschluss">Zum Abschluss</a>
 <a href="/schritt-2">Schritt 2</a>
 <a href="/schritt-3">Schritt 3</a>
-<a href="/checkout/payment">Zahlung</a>`,
+<a href="/checkout/payment">Zahlung</a>
+<a href="/checkout/cart/">Magento-Warenkorb</a>
+<a href="/m2/home">Magento-Start</a>
+<a href="/m2/review">Magento-Kasse</a>
+<a href="/warenkorb">Alle Warenkörbe</a>`,
         ),
       );
     });
@@ -330,6 +396,51 @@ describe('a payment step is recognised without a word of English', () => {
 
   test('with no stop point at all, its order button is still not pressed', async () => {
     const { records, findings } = await run(null, [{ click: 'Schritt 3' }, { click: 'Kaufen' }]);
+    expect(outcomes(records)).toEqual(['click:ok', 'click:blocked']);
+    expect(sent).toEqual([]);
+    expect(paymentBlocks(findings)).toHaveLength(1);
+  });
+});
+
+describe("a platform's button that goes to checkout is not its button that places the order", () => {
+  test('a Magento basket is a basket: it does not end a run that stops before checkout, and its button works', async () => {
+    const { records, done, tab, findings } = await run('checkout', [
+      { click: 'Magento-Warenkorb' },
+      { click: 'Proceed to Checkout' },
+    ]);
+    expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
+    // The run ends at the checkout it was told to stop before, not at the basket.
+    expect(done).toEqual({ ended_by: 'stop_point', claim: null });
+    expect(tab.url()).toBe(`${shop.url}/checkout/`);
+    expect(paymentBlocks(findings)).toEqual([]);
+  });
+
+  test("Magento's open mini basket is not a payment step either, and its button can be clicked", async () => {
+    const { records, tab, findings } = await run(null, [
+      { click: 'Magento-Start' },
+      { click: 'Proceed to Checkout' },
+    ]);
+    expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
+    expect(tab.url()).toBe(`${shop.url}/checkout/`);
+    expect(paymentBlocks(findings)).toEqual([]);
+  });
+
+  test("no platform's basket is read as a payment step: the run goes on past it", async () => {
+    const { records, done } = await run('payment', [{ click: 'Alle Warenkörbe' }, { click: 'Start' }]);
+    expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
+    expect(done?.ended_by).toBe('goal');
+  });
+
+  test("Magento's payment step is still one, by its place-order button alone", async () => {
+    const stopped = await run('payment', [{ click: 'Magento-Kasse' }, { click: 'Jetzt abschließen' }]);
+    expect(stopped.done).toEqual({ ended_by: 'stop_point', claim: null });
+    expect(stopped.records).toHaveLength(1);
+    await context?.close();
+
+    const { records, findings } = await run(null, [
+      { click: 'Magento-Kasse' },
+      { click: 'Jetzt abschließen' },
+    ]);
     expect(outcomes(records)).toEqual(['click:ok', 'click:blocked']);
     expect(sent).toEqual([]);
     expect(paymentBlocks(findings)).toHaveLength(1);

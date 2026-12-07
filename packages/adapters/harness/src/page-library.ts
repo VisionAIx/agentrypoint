@@ -154,10 +154,15 @@ export function pageLibrary() {
   const MAX_HIT_TESTS = 400;
   // The control each common platform uses to place the order, from its default checkout markup:
   // WooCommerce (classic and block checkout), Shopify, Magento, BigCommerce, PrestaShop, Wix.
+  // Each is the payment step's own control, never the basket's button that goes to checkout. Magento 2
+  // gives both the same classes (`action primary checkout`), so its place-order button is known by
+  // what only the payment step has: the payment method around it, or its `placeOrder` binding.
+  const MAGENTO_NOT_PLACE_ORDER = ':not([data-role="proceed-to-checkout"]):not(#top-cart-btn-checkout)';
   const PLACE_ORDER =
     '#place_order,[name="woocommerce_checkout_place_order"],.wc-block-components-checkout-place-order-button,' +
-    '#checkout-pay-button,button.action.primary.checkout,#checkout-payment-continue,' +
-    '#payment-confirmation button,[data-hook="place-order-button"]';
+    `#checkout-pay-button,.payment-method button.action.primary.checkout${MAGENTO_NOT_PLACE_ORDER},` +
+    `button.action.primary.checkout[data-bind*="placeOrder"]${MAGENTO_NOT_PLACE_ORDER},` +
+    '#checkout-payment-continue,#payment-confirmation button,[data-hook="place-order-button"]';
   // Identifiers, not labels: what a field or a choice is called in the markup, which stays the same
   // when the words a shopper reads are translated.
   const PAYMENT_METHOD =

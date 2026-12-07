@@ -62,7 +62,9 @@ stops before the checkout.
   Italian, Dutch, Swedish, Danish, Norwegian and Polish.
 - A click on the control a common platform uses to place the order, whatever it is called and in
   whatever language. It is recognised from the platform's own markup, for WooCommerce, Shopify,
-  Magento, BigCommerce, PrestaShop and Wix.
+  Magento, BigCommerce, PrestaShop and Wix. Only the payment step's own control counts: the
+  basket's button that goes to the checkout is not one, even where a platform gives the two the
+  same look, as Magento 2 does.
 - Enter in a field of a form whose submit control has such a name.
 
 **On the payment step**, nothing can be sent at all:
