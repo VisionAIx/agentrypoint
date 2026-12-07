@@ -396,7 +396,7 @@ describe('the documents', () => {
     for (const name of describing) {
       const text = flat(doc(name));
       expect(text, name).toMatch(/model (?:is|was) still answering|waiting for the model/);
-      expect(text, name).toMatch(/`judge` checks?\b[^]{0,120}?still answering/);
+      expect(text, name).toMatch(/`judge` checks?\b.{0,120}?still answering/);
     }
 
     const limits = flat(section(raw('journey-format.md'), '## Limits', '## '));
