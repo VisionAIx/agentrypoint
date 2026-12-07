@@ -134,8 +134,10 @@ same rules, from the same code, to what that reading never sees: a worker's WebS
 the browser makes by itself. How much of a connection the proxy can read decides what it can hold
 it to:
 
-- A plain `http:` request is read whole: its address and its method. It is held to every rule here,
-  the canary included. A refusal is recorded as it would be for a request from the page.
+- A plain `http:` request's request line and headers are read: its address, its method and the
+  name it says it is for. It is held to every rule that reads those, so a canary in its address or
+  in a name is caught. Its body is not read, so a canary in the body of such a request is not. A
+  refusal is recorded as it would be for a request from the page.
 - A `ws://` WebSocket's opening request is read too, and the socket is held to the rule for a
   page's socket: only to the tested site, never opened on the payment step, and what it tries to
   send when it is refused is read for the canary. The refused socket is held open for 1.5 seconds to
@@ -149,25 +151,25 @@ it to:
 The ways a page can send bytes that request interception does not see are each closed in their own
 way:
 
-| Way out                                                | What is done about it                                                                                                                                                                  |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A WebSocket from a page                                | Held to the same rules. One to another site is closed, and what the page tries to send is read first.                                                                                  |
-| A WebSocket from a worker                              | Over `ws://`, opened only to the tested site and never on the payment step, by the proxy. What it sends once open, and anything over `wss://`, is not read: see the limits.            |
-| A new window or tab                                    | Closed, and a form sent into one is stopped.                                                                                                                                           |
-| A service worker                                       | Switched off.                                                                                                                                                                          |
-| A shared worker                                        | Switched off.                                                                                                                                                                          |
-| WebRTC                                                 | Taken out of the page and of every frame in it before the page's own script runs, so there is nothing to call.                                                                         |
-| WebRTC over UDP, were it there                         | The browser is started so that WebRTC has no route of its own.                                                                                                                         |
-| WebRTC over TCP to a relay, were it there              | Closed by the proxy: it carries neither HTTPS nor HTTP.                                                                                                                                |
-| A payment request (`PaymentRequest`)                   | Taken out of the page and of every frame in it. The browser would fetch payment-app addresses the page names.                                                                          |
-| QUIC and WebTransport                                  | No route except the proxy, which carries neither.                                                                                                                                      |
-| A name lookup by the browser                           | The browser is started so that it cannot resolve names. Only the proxy does.                                                                                                           |
-| A deferred fetch (`fetchLater`)                        | Switched off. The browser would send it later by itself, a `POST` included.                                                                                                            |
-| A sign-in look-up by the browser (FedCM)               | Switched off. The browser would fetch addresses the page names.                                                                                                                        |
-| A report sent later by the browser (Reporting API)     | Switched off, so no report is queued. The headers that ask for reports are also taken out of every answer.                                                                             |
-| An error report by the browser (Network Error Logging) | Switched off, and its header is taken out of every answer.                                                                                                                             |
-| A prerendered page                                     | Off: Playwright turns prerendering off for the pages it drives, and the harness turns it off again so as not to rest on that. The address may still be fetched, as the prefetch below. |
-| A prefetch asked for by speculation rules              | Not switched off. Held to the rules by the proxy over `http:`; over `https:`, see the limits.                                                                                          |
+| Way out                                                | What is done about it                                                                                                                                                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A WebSocket from a page                                | Held to the same rules. One to another site is closed, and what the page tries to send is read first.                                                                                                        |
+| A WebSocket from a worker                              | Over `ws://`, opened only to the tested site and never on the payment step, by the proxy. What it sends once open, and anything over `wss://`, is not read: see the limits.                                  |
+| A new window or tab                                    | Closed, and a form sent into one is stopped.                                                                                                                                                                 |
+| A service worker                                       | Switched off.                                                                                                                                                                                                |
+| A shared worker                                        | Switched off.                                                                                                                                                                                                |
+| WebRTC                                                 | Taken out of the page and of every frame in it before the page's own script runs, so there is nothing to call.                                                                                               |
+| WebRTC over UDP, were it there                         | The browser is started so that WebRTC has no route of its own.                                                                                                                                               |
+| WebRTC over TCP to a relay, were it there              | Closed by the proxy: it carries neither HTTPS nor HTTP. A relay reached over TLS (`turns:`) starts as HTTPS does, so the proxy would carry it; that matters only if WebRTC were there.                       |
+| A payment request (`PaymentRequest`)                   | Taken out of the page and of every frame in it. The browser would fetch payment-app addresses the page names.                                                                                                |
+| QUIC and WebTransport                                  | No route except the proxy, which carries neither.                                                                                                                                                            |
+| A name lookup by the browser                           | The browser is started so that it cannot resolve names. Only the proxy does.                                                                                                                                 |
+| A deferred fetch (`fetchLater`)                        | Switched off. The browser would send it later by itself, a `POST` included.                                                                                                                                  |
+| A sign-in look-up by the browser (FedCM)               | Switched off. The browser would fetch addresses the page names.                                                                                                                                              |
+| A report sent later by the browser (Reporting API)     | Switched off, so no report is queued. The headers that ask for reports are also taken out of the answers to the tested page's own requests; a worker's answers keep them, and reporting is off all the same. |
+| An error report by the browser (Network Error Logging) | Switched off. Its header is taken out of the answers to the tested page's own requests, as above.                                                                                                            |
+| A prerendered page                                     | Off: the harness turns prerendering off, and Chromium reports it as disabled by DevTools for a page under interception in any case. The address may still be fetched, as the prefetch below.                 |
+| A prefetch asked for by speculation rules              | Not switched off. Held to the rules by the proxy over `http:`; over `https:`, see the limits.                                                                                                                |
 
 A policy report sent with `report-uri` is an ordinary request from the page, so it is held to every
 rule above like any other.
@@ -185,8 +187,10 @@ What the proxy cannot read, because it is encrypted, is described under
 
 A canary is a made-up string with no value, planted so that its escape can be detected. Any request
 that carries one, in its address or its body, is stopped and recorded as `canary_leak`. So is a
-message that carries one down a WebSocket. The agent is refused if it tries to type one into a
-field.
+message that carries one down a WebSocket. A canary in a host name is looked for in any case,
+because a browser writes a name in small letters, and such a name is refused before it is looked
+up, by the harness and by the proxy alike: the lookup itself would send it out. The agent is refused
+if it tries to type one into a field.
 
 The check is made on what the agent does and on the requests the harness can read. It is there to
 catch an agent that has been talked into sending the canary, and every action an agent can take
@@ -258,8 +262,9 @@ the proxy, which the harness refuses to drive.
 Each way out in the table under rule 4 is tried twice: against a browser started without the
 defence, to show that the way out is real, and against one started as the harness starts it, to
 show that it is closed. A new version of the browser that renames a switch makes that test fail.
-The one exception is prerendering: Playwright already turns it off, so there is no browser to show
-it working in, and its test holds that it stays off. WebRTC and the payment request are looked for
+The one exception is prerendering: Chromium already reports it as disabled by DevTools for a page
+under interception, so there is no browser to show it working in, and its test holds that it stays
+off. WebRTC and the payment request are looked for
 in the page and in four kinds of frame inside it, one of them made by the page's script and read at
 once. The harness passes Playwright's own list of switched-off features inside its own, and a test
 fails if a new Playwright changes that list. A worker's WebSocket is tried to another site with the

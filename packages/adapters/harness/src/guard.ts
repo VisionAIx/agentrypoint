@@ -406,8 +406,9 @@ export class Guard {
     this.#cdp = cdp;
     const tree = (await cdp.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
     this.#mainFrameId = tree.frameTree.frame.id;
-    // A prerendered page runs out of sight of request interception. Playwright already turns
-    // prerendering off for the pages it drives; this says so again, so it does not rest on that.
+    // A prerendered page runs out of sight of request interception. Chromium already reports
+    // prerendering as disabled by DevTools for a page under interception; this turns it off
+    // explicitly, so that the rule does not rest on that.
     await cdp.send('Page.setPrerenderingAllowed', { isAllowed: false }).catch(() => undefined);
     cdp.on('Fetch.requestPaused', this.#onPaused);
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] });

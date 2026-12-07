@@ -513,6 +513,28 @@ describe('the documents', () => {
     expect(sentence.split(/, | and /)).toEqual(ACTION_TOOLS.map((tool) => words[tool.name]));
   });
 
+  test('security model: what the proxy reads, and no more than the code does', () => {
+    const ways = section(raw('security.md'), '### 4. ', '### 5. ').replace(/\s+/g, ' ');
+    // The proxy reads a plain request's line and headers, never its body.
+    expect(ways).not.toMatch(/read whole/);
+    expect(ways).toMatch(/request line and headers are read/);
+    expect(ways).toMatch(/Its body is not read, so a canary in the body of such a request is not\./);
+    // TURN over TLS starts as HTTPS does, and would be carried.
+    expect(ways).toMatch(/\(`turns:`\) starts as HTTPS does, so the proxy would carry it/);
+    // Prerendering: what the harness does, and what Chromium reports; Playwright does not choose it.
+    expect(ways).not.toMatch(/Playwright turns prerendering off/);
+    expect(ways).toMatch(
+      /the harness turns prerendering off, and Chromium reports it as disabled by DevTools/,
+    );
+    // Report headers are taken out only where the guard pauses answers: the tested page's own.
+    expect(ways).not.toMatch(/taken out of every answer/);
+    expect(ways).toMatch(/taken out of the answers to the tested page's own requests/);
+    // A canary in a name, in any case, before the lookup.
+    const canary = section(raw('security.md'), '### 5. ', '### 6. ').replace(/\s+/g, ' ');
+    expect(canary).toMatch(/A canary in a host name is looked for in any case/);
+    expect(canary).toMatch(/refused before it is looked up/);
+  });
+
   test('nothing in the documents reads as a measured result or names a customer', () => {
     for (const name of [...NAMES, '../README.md']) {
       const text = doc(name);
