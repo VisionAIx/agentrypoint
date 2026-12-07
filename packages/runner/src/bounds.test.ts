@@ -571,6 +571,11 @@ describe('what ran out of time decides what the run is', () => {
       "The journey's time limit of 6 seconds passed while the model was answering (openai/slow-model)",
     );
     expect(result.error).toContain('not a result about the site');
+    // True for a check run from a journey file and for one run from the web app, which has no file.
+    expect(result.error).toContain(
+      "A slower model needs more time: raise the journey's time limit (limits.timeout_seconds).",
+    );
+    expect(result.error).not.toContain('journey file');
     expect(written(result, 'result.json')).toBe(true);
   });
 

@@ -440,7 +440,7 @@ export async function runOnceWithTuning(
           throw new Error(
             outcome.kind === 'step_timeout'
               ? `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`
-              : `The journey's time limit of ${journey.limits.timeout_seconds} seconds passed while the model was answering (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer time limit for the journey: raise limits.timeout_seconds in the journey file.`,
+              : `The journey's time limit of ${journey.limits.timeout_seconds} seconds passed while the model was answering (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs more time: raise the journey's time limit (limits.timeout_seconds).`,
           );
         }
 
