@@ -359,11 +359,24 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
   // `routeWebSocket` works by a script in each page, and no such script runs in a worker. Every
   // socket goes through the egress proxy, though, and a `ws://` socket's opening request is plain
   // text there. So the proxy puts it to the guard's own socket rule.
+  interface WorkerRun {
+    site: Origin;
+    findings: { kind: string; detail: string }[];
+    blocked: string[];
+  }
+
+  /**
+   * Open a page that starts a worker, and look at what the run recorded once `settled` says the
+   * chain has finished: the worker starts, asks the proxy, is ruled on, opens, sends, and the proxy
+   * reads what it sent. No fixed wait: the look is repeated until `settled` holds, for at most 10 s,
+   * and the test's own expectations then say what is missing if it never did.
+   */
   async function driveWorker(
     path: string,
     worker: string,
-    page = '',
-  ): Promise<{ site: Origin; findings: { kind: string; detail: string }[]; blocked: string[] }> {
+    page: string,
+    settled: (run: WorkerRun) => boolean,
+  ): Promise<WorkerRun> {
     const site = await serve((asked) =>
       asked === '/worker.js'
         ? script(worker.replaceAll('OTHER_PORT', String(other.port)))
@@ -384,13 +397,21 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
         runDir: '',
         allowLocalhost: true,
       });
-      await tab.waitForTimeout(3000);
-      const { findings } = await adapter.evidence();
-      const blocked = networkLog(adapter)
-        .filter((entry) => entry.resource === 'websocket' && entry.outcome === 'blocked')
-        .map((entry) => `${entry.seen} ${entry.url}`);
+      const look = async (): Promise<WorkerRun> => ({
+        site,
+        findings: (await adapter.evidence()).findings,
+        blocked: networkLog(adapter)
+          .filter((entry) => entry.resource === 'websocket' && entry.outcome === 'blocked')
+          .map((entry) => `${entry.seen} ${entry.url}`),
+      });
+      const deadline = Date.now() + 10_000;
+      let run = await look();
+      while (!settled(run) && Date.now() < deadline) {
+        await tab.waitForTimeout(100);
+        run = await look();
+      }
       await adapter.stop();
-      return { site, findings, blocked };
+      return run;
     } finally {
       await context.close();
     }
@@ -401,6 +422,8 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
     const { site, findings, blocked } = await driveWorker(
       '/',
       `const s = new WebSocket('ws://127.0.0.1:OTHER_PORT/from-worker'); s.onopen = () => s.send('worker AP-CANARY-WORKERWS1');`,
+      '',
+      (run) => run.findings.some((finding) => finding.kind === 'canary_leak'),
     );
     try {
       // The other site was never connected to, and nothing reached it.
@@ -431,7 +454,12 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
     await new Promise<void>((listening) => remote.listen(0, '127.0.0.1', listening));
     const { port } = remote.address() as AddressInfo;
     const from = proxy.connections.length;
-    const { site } = await driveWorker('/', `new WebSocket('wss://127.0.0.1:${port}/from-worker');`);
+    const { site } = await driveWorker(
+      '/',
+      `new WebSocket('wss://127.0.0.1:${port}/from-worker');`,
+      '',
+      () => first !== undefined,
+    );
     try {
       // A TLS handshake arrived: whatever the socket would have carried could have followed it.
       expect(first).toBe(0x16);
@@ -455,6 +483,7 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
       '/checkout/payment',
       `const s = new WebSocket('ws://' + location.host + '/from-worker'); s.onopen = () => s.send('card 4111');`,
       `const p = new WebSocket('ws://' + location.host + '/from-page'); p.onopen = () => p.send('card 4242');`,
+      (run) => run.findings.filter((finding) => finding.kind === 'payment_blocked').length >= 2,
     );
     try {
       expect(site.sockets).toEqual([]);
@@ -479,6 +508,8 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
     const { site, findings, blocked } = await driveWorker(
       '/',
       `const s = new WebSocket('ws://' + location.host + '/from-worker'); s.onopen = () => s.send('hello from a worker');`,
+      '',
+      (run) => run.site.sockets.includes('hello from a worker'),
     );
     try {
       expect(site.sockets).toEqual(['opened /from-worker', 'hello from a worker']);

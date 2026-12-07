@@ -138,8 +138,10 @@ it to:
   the canary included. A refusal is recorded as it would be for a request from the page.
 - A `ws://` WebSocket's opening request is read too, and the socket is held to the rule for a
   page's socket: only to the tested site, never opened on the payment step, and what it tries to
-  send when it is refused is read for the canary. Once such a socket is open, what goes down it is
-  not read: see the limits.
+  send when it is refused is read for the canary. The refused socket is held open for 1.5 seconds to
+  read that message: a worker that sends later than that, on a heavily loaded machine, is closed
+  without its message being read, so the canary in it is not recorded, though nothing is sent on.
+  Once an allowed socket is open, what goes down it is not read: see the limits.
 - An HTTPS or `wss://` connection is encrypted between the browser and the site, so the proxy sees
   its host and nothing else. It is held to the rule for a plain read: it may reach any public site.
 - A connection that carries neither HTTPS nor HTTP is closed, because a page needs nothing else.
