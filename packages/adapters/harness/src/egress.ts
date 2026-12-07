@@ -684,9 +684,14 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
  * read requests (nothing sent to another site, nothing sent from a payment step, no canary) are
  * never asked. Where such a feature can be switched off, it is.
  */
-export function egressLaunchOptions(proxy: EgressProxy): Pick<LaunchOptions, 'proxy' | 'args'> {
+export function egressLaunchOptions(
+  proxy: EgressProxy,
+): Pick<LaunchOptions, 'proxy' | 'args' | 'ignoreDefaultArgs'> {
   return {
     proxy: { server: proxy.server, bypass: '<-loopback>' },
+    // Playwright passes its own `--disable-features` list, and the browser keeps only one switch of
+    // that name. So Playwright's is taken out and passed again, inside the harness's own list.
+    ignoreDefaultArgs: [`--disable-features=${PLAYWRIGHT_DISABLED_FEATURES}`],
     args: [
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--disable-quic',
@@ -695,12 +700,27 @@ export function egressLaunchOptions(proxy: EgressProxy): Pick<LaunchOptions, 'pr
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
       // `fetchLater` hands the browser a request, POST included, to send later by itself. FedCM has
       // the browser fetch sign-in addresses the page names. Neither is seen by interception. These
-      // are Blink features, so the page has no such function to call. (`--disable-features` is not
-      // used: Playwright passes its own list under that name, and a second one would replace it.)
+      // are Blink features, so the page has no such function to call.
       '--disable-blink-features=FetchLaterAPI,FedCm',
+      // The Reporting API and Network Error Logging have the browser itself send reports, later, to
+      // addresses a site names. Interception never sees them. With these off, none is even queued.
+      `--disable-features=${PLAYWRIGHT_DISABLED_FEATURES},${HARNESS_DISABLED_FEATURES.join(',')}`,
     ],
   };
 }
+
+/**
+ * The features Playwright 1.65 switches off in every Chromium it starts, exactly as it passes them.
+ * A test compares this with what Playwright really passes, so an upgrade that changes it fails.
+ */
+export const PLAYWRIGHT_DISABLED_FEATURES =
+  'AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,' +
+  'HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,' +
+  'AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,' +
+  'AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion';
+
+/** The features the harness switches off as well. */
+const HARNESS_DISABLED_FEATURES = ['Reporting', 'NetworkErrorLogging'];
 
 const BOUND = new WeakMap<BrowserContext, EgressProxy>();
 

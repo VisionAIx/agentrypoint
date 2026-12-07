@@ -17,6 +17,8 @@ import {
   ORDER_ENDPOINTS,
   orderEndpoint,
   PLANNED_HARNESSES,
+  PLAYWRIGHT_DISABLED_FEATURES,
+  REMOVED_FROM_PAGES,
   stopsBeforeCheckout,
 } from '@agentrypoint/harness';
 import { PROVIDERS } from '@agentrypoint/models';
@@ -468,13 +470,30 @@ describe('the documents', () => {
         .find((arg) => arg.startsWith('--disable-blink-features='))
         ?.split('=')[1]
         ?.split(',') ?? [];
-    const named: Record<string, string> = { FetchLaterAPI: '`fetchLater`', FedCm: 'FedCM' };
-    expect(off.sort()).toEqual(Object.keys(named).sort());
+    // The browser features the harness adds to Playwright's own list.
+    const features =
+      args
+        .find((arg) => arg.startsWith('--disable-features='))
+        ?.slice(`--disable-features=${PLAYWRIGHT_DISABLED_FEATURES},`.length)
+        .split(',') ?? [];
+    const named: Record<string, string> = {
+      FetchLaterAPI: '`fetchLater`',
+      FedCm: 'FedCM',
+      Reporting: 'Reporting API',
+      NetworkErrorLogging: 'Network Error Logging',
+    };
+    expect([...off, ...features].sort()).toEqual(Object.keys(named).sort());
     const ways = section(text, '### 4. ', '### 5. ');
-    for (const feature of off)
+    for (const feature of [...off, ...features])
       expect(ways, feature).toMatch(new RegExp(`${named[feature]}\\)? +\\| Switched off`));
     expect(args).toContain('--disable-shared-workers');
     expect(ways).toMatch(/\| A shared worker +\| Switched off/);
+    // What the guard takes out of every frame is what the table says it takes out.
+    expect([...REMOVED_FROM_PAGES].sort()).toEqual(
+      ['PaymentRequest', 'RTCDataChannel', 'RTCPeerConnection', 'webkitRTCPeerConnection'].sort(),
+    );
+    expect(ways).toMatch(/\| WebRTC +\| Taken out of the page and of every frame in it/);
+    expect(ways).toMatch(/\(`PaymentRequest`\) +\| Taken out of the page and of every frame in it/);
 
     // The actions rule 6 lists are the tools the model is given: no more and no fewer.
     const words: Record<string, string> = {

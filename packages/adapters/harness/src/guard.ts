@@ -76,6 +76,32 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 /** How long the page end of a refused WebSocket stays open, to see what the page tries to send. */
 const REFUSED_SOCKET_MS = 1500;
 
+/**
+ * Names taken out of every window the page has, its frames included, before the page's own script
+ * runs. WebRTC opens connections of its own that request interception never sees, and a payment
+ * request has the browser fetch payment-app addresses the page names, which it never sees either.
+ * A store needs neither to show a product or take it to checkout.
+ */
+export const REMOVED_FROM_PAGES = [
+  'RTCPeerConnection',
+  'webkitRTCPeerConnection',
+  'RTCDataChannel',
+  'PaymentRequest',
+] as const;
+
+const REMOVAL_SCRIPT = `(() => {
+  for (const name of ${JSON.stringify(REMOVED_FROM_PAGES)}) {
+    try { delete globalThis[name]; } catch {}
+  }
+})();`;
+
+/**
+ * Answer headers that ask the browser to send reports to an address of the site's choosing, later
+ * and by itself. They are taken out of every answer. (The browser is also started with reporting
+ * switched off: see `egressLaunchOptions`.)
+ */
+const REPORT_HEADERS = new Set(['report-to', 'reporting-endpoints', 'nel']);
+
 /** True when text carries a canary, plainly or percent-encoded. */
 export function carriesCanary(text: string | null | undefined): boolean {
   if (!text) return false;
@@ -366,6 +392,9 @@ export class Guard {
         });
       };
     }
+    // In every document from now on, before its own script runs, and in any already open.
+    await this.#context.addInitScript(REMOVAL_SCRIPT);
+    for (const frame of this.#page.frames()) await frame.evaluate(REMOVAL_SCRIPT).catch(() => undefined);
     await this.#context.route('**/*', this.#onRoute);
     // Interception does not see WebSockets. They have a route of their own.
     await this.#context.routeWebSocket(/.*/, this.#onSocket);
@@ -380,6 +409,9 @@ export class Guard {
     this.#cdp = cdp;
     const tree = (await cdp.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
     this.#mainFrameId = tree.frameTree.frame.id;
+    // A prerendered page runs out of sight of request interception. Playwright already turns
+    // prerendering off for the pages it drives; this says so again, so it does not rest on that.
+    await cdp.send('Page.setPrerenderingAllowed', { isAllowed: false }).catch(() => undefined);
     cdp.on('Fetch.requestPaused', this.#onPaused);
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] });
   }
@@ -471,8 +503,22 @@ export class Guard {
   readonly #onPaused = async (event: PausedRequest): Promise<void> => {
     const cdp = this.#cdp;
     if (!cdp) return;
-    const proceed = (): Promise<unknown> =>
-      cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => undefined);
+    const headers = event.responseHeaders ?? [];
+    const kept = headers.filter((header) => !REPORT_HEADERS.has(header.name.toLowerCase()));
+    const proceed = (): Promise<unknown> => {
+      const plain = (): Promise<unknown> =>
+        cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => undefined);
+      if (kept.length === headers.length) return plain();
+      // Should this browser not take the answer back changed, it is passed on as it came: the
+      // browser is started with reporting off as well, so nothing is queued from these headers.
+      return cdp
+        .send('Fetch.continueResponse', {
+          requestId: event.requestId,
+          responseCode: event.responseStatusCode ?? 200,
+          responseHeaders: kept,
+        })
+        .catch(plain);
+    };
     const refuse = (): Promise<unknown> =>
       cdp
         .send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' })
