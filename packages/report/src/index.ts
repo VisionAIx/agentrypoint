@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import {
   type AgentAction,
+  type AgentIdentity,
   type AgentSummary,
   type CheckOutcome,
   type CheckSummary,
@@ -12,6 +13,7 @@ import {
   type RunResult,
   type StepRecord,
   type SuccessCheck,
+  summarise,
 } from '@agentrypoint/spec';
 import { esc } from './html.ts';
 import { stylesheet } from './style.ts';
@@ -134,13 +136,14 @@ const ENDED_BY: Record<RunResult['ended_by'], string> = {
   timeout: 'ran out of time',
   gave_up: 'gave up',
   refused: 'refused',
-  error: 'hit an error',
+  // The engine's doing, not the agent's and not the site's.
+  error: 'did not finish: engine fault',
 };
 
 function statusChip(status: RunResult['status']): string {
   if (status === 'passed') return '<span class="chip pass">Passed</span>';
   if (status === 'failed') return '<span class="chip fail">Failed</span>';
-  return '<span class="chip warn">Error</span>';
+  return '<span class="chip warn">Not completed</span>';
 }
 
 function number(n: number): string {
@@ -289,6 +292,41 @@ async function runHtml(run: RunResult, opts: ReportOptions): Promise<string> {
   );
 }
 
+/**
+ * One agent is a profile and a model, the way `summarise` groups runs: two models on one profile are
+ * two agents, each with its own rate and its own runs.
+ */
+function sameAgent(a: AgentIdentity, b: AgentIdentity): boolean {
+  return a.profile === b.profile && (a.model ?? null) === (b.model ?? null);
+}
+
+/**
+ * The numbers the report prints for each agent. A pass rate is over the runs that finished with a
+ * verdict, and a run the engine could not finish is counted beside it as not completed. A summary
+ * written before that rule has no such count and may carry those runs inside its total, so its
+ * numbers are worked out again from its runs by `summarise`, which is where the rule lives.
+ */
+function perAgent(summary: CheckSummary): AgentSummary[] {
+  const followsRule = summary.per_agent.every((entry) => entry.not_completed !== undefined);
+  if (followsRule || summary.runs.length === 0) return summary.per_agent;
+  return summarise({ name: summary.journey, site: summary.site, goal: summary.goal }, summary.runs).per_agent;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return count === 1 ? one : many;
+}
+
+/** "4 of 4 passed" with "1 not completed" beside it; "No run completed" when nothing reached a verdict. */
+function rateHtml(entry: AgentSummary): string {
+  const notCompleted = entry.not_completed ?? 0;
+  const beside = notCompleted > 0 ? `<span class="chip warn">${esc(notCompleted)} not completed</span> ` : '';
+  const basis =
+    entry.total > 0
+      ? `Pass rate across the ${entry.total} ${plural(entry.total, 'run', 'runs')} that finished with a verdict on this journey`
+      : 'No run finished with a verdict, so there is no pass rate for this agent on this journey';
+  return `<div class="rate">${esc(passRateText(entry.passed, entry.total))}<small>${beside}${esc(basis)}</small></div>`;
+}
+
 function agentFacts(summary: AgentSummary, runs: RunResult[]): string {
   const a = summary.agent;
   const origins = [...new Set(runs.map((r) => r.origin))];
@@ -299,6 +337,14 @@ function agentFacts(summary: AgentSummary, runs: RunResult[]): string {
     ['Fidelity', FIDELITY_LABELS[a.fidelity]],
     ['Origin', origins.length > 0 ? origins.join(', ') : 'Not recorded'],
   ];
+  const notCompleted = summary.not_completed ?? 0;
+  if (notCompleted > 0) {
+    const all = summary.total + notCompleted;
+    rows.push([
+      'Not completed',
+      `${notCompleted} of ${all} ${plural(all, 'run', 'runs')}. The engine could not finish ${plural(notCompleted, 'it', 'them')}; that is not a result about the site.`,
+    ]);
+  }
   if (summary.top_cause) rows.push(['Most common cause', FAILURE_CAUSES[summary.top_cause].label]);
   if (summary.false_successes > 0) {
     rows.push(['False successes', `${summary.false_successes} of ${summary.total}`]);
@@ -313,16 +359,20 @@ export async function renderReport(summary: CheckSummary, opts: ReportOptions): 
   const logo = logoHtml(opts.brand?.logoSvg);
 
   const blocks: string[] = [];
-  for (const agentSummary of summary.per_agent) {
-    const runs = summary.runs.filter((r) => r.agent.profile === agentSummary.agent.profile);
+  for (const agentSummary of perAgent(summary)) {
+    const runs = summary.runs.filter((r) => sameAgent(r.agent, agentSummary.agent));
     const runHtmls: string[] = [];
     for (const run of runs) runHtmls.push(await runHtml(run, opts));
+    const effort =
+      agentSummary.total > 0
+        ? `<div class="small">Median effort per completed run</div>${effortLine(agentSummary.median_effort)}`
+        : '<div class="small">No run was completed, so there is no median effort.</div>';
     blocks.push(
       `<article class="agent" aria-label="${esc(agentSummary.agent.label)}">` +
         `<div class="agent-head"><div><h2>${esc(agentSummary.agent.label)}</h2>` +
-        `<div class="rate">${esc(passRateText(agentSummary.passed, agentSummary.total))}<small>Pass rate across ${esc(agentSummary.total)} run${agentSummary.total === 1 ? '' : 's'} on this journey</small></div></div>` +
+        `${rateHtml(agentSummary)}</div>` +
         `${agentFacts(agentSummary, runs)}</div>` +
-        `<div class="small">Median effort per run</div>${effortLine(agentSummary.median_effort)}` +
+        effort +
         `${runHtmls.join('')}</article>`,
     );
   }
@@ -339,7 +389,8 @@ export async function renderReport(summary: CheckSummary, opts: ReportOptions): 
     `<dl class="meta"><dt>Site</dt><dd>${esc(summary.site)}</dd><dt>Goal</dt><dd>${esc(summary.goal)}</dd>` +
     `<dt>Generated</dt><dd class="mono">${esc(summary.generated_at)}</dd></dl>` +
     (blocks.length > 0 ? blocks.join('') : '<p>No runs were recorded for this journey.</p>') +
-    `<footer>Each result is a pass rate for one agent on this journey, with the model, fidelity and origin shown. It is not a score for the site.</footer>` +
+    `<footer>Each result is a pass rate for one agent on this journey, with the model, fidelity and origin shown. It is not a score for the site. ` +
+    `A pass rate counts the runs that finished with a verdict, passed or failed. A run the engine could not finish is shown as not completed and is in neither number.</footer>` +
     `</main></body></html>\n`
   );
 }

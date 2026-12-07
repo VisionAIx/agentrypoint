@@ -5,6 +5,8 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,7 +47,13 @@ const browserOk: CliDeps = {
 /** Run the command in-process, in its own folder with its own environment. */
 async function cli(
   argv: string[],
-  options: { cwd?: string; env?: Record<string, string | undefined>; deps?: CliDeps } = {},
+  options: {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    deps?: CliDeps;
+    /** Sees each line as the command prints it. */
+    onOut?: (line: string) => void;
+  } = {},
 ): Promise<Result> {
   const out: string[] = [];
   const err: string[] = [];
@@ -53,7 +61,10 @@ async function cli(
   const io: CliIo = {
     cwd: options.cwd ?? work,
     env,
-    out: (line) => out.push(line),
+    out: (line) => {
+      out.push(line);
+      options.onOut?.(line);
+    },
     err: (line) => err.push(line),
     // What `process.loadEnvFile` does, into this test's environment instead of the process's.
     loadEnvFile: (path) => {
@@ -277,10 +288,158 @@ describe('run', () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain('run 1 of 1  error');
     expect(result.out).toContain('AGENTRYPOINT_MODEL');
+    // The run reached no verdict, so there is no rate: not "0 of 1 passed", which would be about the site.
     expect(result.out).toContain(
-      '0 of 1 passed: agent generic, model none, fidelity "Generic agent", origin local',
+      'No run completed (1 not completed): agent generic, model none, fidelity "Generic agent", origin local',
     );
-    expect(result.out).toContain('Engine faults: 1. An engine fault is not a result about the site.');
+    expect(result.out).not.toMatch(/\d+ of \d+ passed/);
+    expect(result.out).toContain(
+      '1 run was not completed: the engine could not finish it. That is not a result about the site.',
+    );
+  });
+
+  test('a pass rate is over the runs that reached a verdict, and two models on one profile are two agents', async () => {
+    const store = await serveDemoStore({ port: 0 });
+    // How many runs the command has reported as finished. It runs them one at a time, alpha's five first.
+    let finished = 0;
+    const calls = { alpha: 0, beta: 0 };
+    const fail = JSON.stringify({ error: { message: 'bad request' } });
+    const finish = JSON.stringify({
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                type: 'function',
+                function: {
+                  name: 'finish',
+                  arguments: JSON.stringify({ success: true, message: 'The home page is open.' }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 100, completion_tokens: 10 },
+    });
+    // An OpenAI-compatible endpoint with two models. "alpha" answers, except during its third run;
+    // "beta" never does. A model that cannot be used is an engine fault, not a failure of the shop.
+    const model = createServer((message, response) => {
+      const chunks: Buffer[] = [];
+      message.on('data', (chunk: Buffer) => chunks.push(chunk));
+      message.on('end', () => {
+        const asked = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: string }).model;
+        const name = asked === 'alpha' ? 'alpha' : 'beta';
+        calls[name] += 1;
+        const works = name === 'alpha' && finished !== 2;
+        response.writeHead(works ? 200 : 400, { 'content-type': 'application/json' });
+        response.end(works ? finish : fail);
+      });
+    });
+    await new Promise<void>((listening) => model.listen(0, '127.0.0.1', listening));
+    try {
+      const journey = `name: two-models
+site: http://127.0.0.1:${store.port}/f/none/
+goal: Open the home page of the shop.
+stop_before: basket
+runs: 5
+agents:
+  - harness: playwright
+    model: custom/alpha
+  - harness: playwright
+    model: custom/beta
+success:
+  - url_contains: /f/none
+`;
+      const cwd = await folder('run-two-models', { 'journey.yaml': journey });
+      const result = await cli(['run', 'journey.yaml', '--allow-localhost', '--out', 'check'], {
+        cwd,
+        env: { MODEL_BASE_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1` },
+        onOut: (line) => {
+          if (/^ {2}run \d+ of 10 /.test(line)) finished += 1;
+        },
+      });
+      expect(calls.alpha).toBeGreaterThanOrEqual(5);
+      expect(calls.beta).toBeGreaterThanOrEqual(5);
+
+      // Each run says whose it was: the profile alone would not tell these two apart.
+      const lines = result.out.split('\n').filter((line) => /^ {2}run \d+ of 10 /.test(line));
+      expect(lines).toHaveLength(10);
+      expect(
+        lines.map((line) => line.replace(/^ {2}run \d+ of 10 {2}(\w+) +generic \((\S+)\).*$/, '$2 $1')),
+      ).toEqual([
+        'custom/alpha passed',
+        'custom/alpha passed',
+        'custom/alpha error',
+        'custom/alpha passed',
+        'custom/alpha passed',
+        'custom/beta error',
+        'custom/beta error',
+        'custom/beta error',
+        'custom/beta error',
+        'custom/beta error',
+      ]);
+
+      // Four passes and one engine fault: "4 of 4", with the one beside it and in neither number.
+      expect(result.out).toContain(
+        '  4 of 4 passed (1 not completed): agent generic, model custom/alpha, fidelity "Generic agent", origin local',
+      );
+      expect(result.out).toContain(
+        '      1 run was not completed: the engine could not finish it. That is not a result about the site.',
+      );
+      // Five engine faults: no rate at all.
+      expect(result.out).toContain(
+        '  No run completed (5 not completed): agent generic, model custom/beta, fidelity "Generic agent", origin local',
+      );
+      expect(result.out).toContain(
+        '      5 runs were not completed: the engine could not finish them. That is not a result about the site.',
+      );
+      expect(result.out).not.toMatch(/of 5 passed|of 10 passed|0 of \d+ passed/);
+      expect(result.out).not.toContain('6 runs were not completed');
+      // Not every run passed, so the command still exits 1.
+      expect(result.code).toBe(1);
+
+      const summary = JSON.parse(await readFile(join(cwd, 'check', 'summary.json'), 'utf8')) as CheckSummary;
+      expect(summary.runs).toHaveLength(10);
+      expect(
+        summary.per_agent.map((entry) => [
+          entry.agent.profile,
+          entry.agent.model,
+          entry.passed,
+          entry.total,
+          entry.not_completed,
+        ]),
+      ).toEqual([
+        ['generic', 'custom/alpha', 4, 4, 1],
+        ['generic', 'custom/beta', 0, 0, 5],
+      ]);
+
+      const html = await readFile(join(cwd, 'check', 'report.html'), 'utf8');
+      const blocks = html.split('<article class="agent"').slice(1);
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0]).toContain('<div class="rate">4 of 4 passed');
+      expect(blocks[0]).toContain('1 not completed');
+      expect(blocks[1]).toContain('<div class="rate">No run completed');
+      expect(blocks[1]).toContain('5 not completed');
+      for (const [index, block] of blocks.entries()) {
+        const own = summary.runs.filter(
+          (run) => run.agent.model === (index === 0 ? 'custom/alpha' : 'custom/beta'),
+        );
+        const others = summary.runs.filter((run) => !own.includes(run));
+        expect(own).toHaveLength(5);
+        expect(block.match(/<section class="run"/g)).toHaveLength(5);
+        for (const run of own) expect(block).toContain(`aria-label="Run ${run.run_id}"`);
+        for (const run of others) expect(block).not.toContain(run.run_id);
+      }
+    } finally {
+      await store.close();
+      await new Promise<void>((closed) => {
+        model.close(() => closed());
+        model.closeAllConnections();
+      });
+    }
   });
 
   test('a site on this machine is refused unless --allow-localhost is given', async () => {

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { summarise } from '@agentrypoint/spec';
+import { type CheckSummary, type RunResult, summarise } from '@agentrypoint/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fiveRuns, journey, makeRun } from './fixture.ts';
 import { renderReport } from './index.ts';
@@ -130,5 +130,131 @@ describe('renderReport', () => {
   it('handles a summary with no runs', async () => {
     const html = await renderReport(summarise(journey, []), { evidenceDir: dir });
     expect(html).toContain('<!doctype html>');
+  });
+});
+
+/** The part of the page that belongs to each agent, in order. */
+function agentBlocks(html: string): string[] {
+  return html.split('<article class="agent"').slice(1);
+}
+
+/** A run the engine could not finish. */
+function fault(id: string, over: Partial<RunResult> = {}): RunResult {
+  return makeRun({
+    run_id: id,
+    status: 'error',
+    ended_by: 'error',
+    agent_claim: null,
+    checks: [],
+    error: 'The model could not be reached.',
+    ...over,
+  });
+}
+
+describe('a pass rate is over the runs that finished with a verdict', () => {
+  it('gives no rate and five not completed for five engine faults', async () => {
+    const runs = [1, 2, 3, 4, 5].map((n) => fault(`run-${n}`));
+    const blocks = agentBlocks(await renderReport(summarise(journey, runs), { evidenceDir: dir }));
+    expect(blocks).toHaveLength(1);
+    const block = blocks[0] ?? '';
+    expect(block).toContain('<div class="rate">No run completed');
+    expect(block).toContain('5 not completed');
+    expect(block).not.toMatch(/\d+ of \d+ passed/);
+    expect(block).toMatch(/Not completed<\/dt><dd>5 of 5 runs/);
+    // A median of nothing is not a number about the site either.
+    expect(block).not.toContain('<div class="effort"><span><b>0</b> steps');
+    expect(block).toContain('No run was completed, so there is no median effort.');
+  });
+
+  it('gives "4 of 4 passed" and one not completed for four passes and one engine fault', async () => {
+    const runs = [1, 2, 3, 4].map((n) => makeRun({ run_id: `run-${n}` }));
+    runs.push(fault('run-5'));
+    const blocks = agentBlocks(await renderReport(summarise(journey, runs), { evidenceDir: dir }));
+    const block = blocks[0] ?? '';
+    expect(block).toContain('<div class="rate">4 of 4 passed');
+    expect(block).toContain('<span class="chip warn">1 not completed</span>');
+    expect(block).not.toContain('4 of 5 passed');
+    expect(block).toMatch(/Not completed<\/dt><dd>1 of 5 runs/);
+    expect(block).toContain('Pass rate across the 4 runs that finished with a verdict');
+  });
+
+  it('says nothing about uncompleted runs when every run was completed', async () => {
+    const html = await renderReport(fiveRuns(), { evidenceDir: dir });
+    const block = agentBlocks(html)[0] ?? '';
+    expect(block).toContain('<div class="rate">4 of 5 passed');
+    expect(block).not.toMatch(/\d+ not completed/);
+    expect(block).not.toContain('Not completed</dt>');
+    // The rule itself is on every report, so a reader of "4 of 4" knows what the 4 is.
+    expect(html).toContain('A run the engine could not finish is shown as not completed');
+  });
+
+  it('calls a run the engine could not finish "not completed", not a failure of the agent', async () => {
+    const html = await renderReport(summarise(journey, [fault('run-1')]), { evidenceDir: dir });
+    expect(html).toContain('<span class="chip warn">Not completed</span>');
+    expect(html).not.toContain('hit an error');
+  });
+
+  it('keeps two models on one profile apart: each agent lists and counts only its own runs', async () => {
+    const alpha = { ...makeRun().agent, model: 'custom/alpha' };
+    const beta = { ...makeRun().agent, model: 'custom/beta' };
+    const runs: RunResult[] = [];
+    for (const n of [1, 2, 3, 4, 5]) {
+      runs.push(
+        n === 3 ? fault(`alpha-${n}`, { agent: alpha }) : makeRun({ run_id: `alpha-${n}`, agent: alpha }),
+      );
+      runs.push(fault(`beta-${n}`, { agent: beta }));
+    }
+    const html = await renderReport(summarise(journey, runs), { evidenceDir: dir });
+    const blocks = agentBlocks(html);
+    expect(blocks).toHaveLength(2);
+    const [first, second] = [blocks[0] ?? '', blocks[1] ?? ''];
+
+    expect(first).toMatch(/Model<\/dt><dd>custom\/alpha/);
+    expect(first).toContain('<div class="rate">4 of 4 passed');
+    expect(first).toContain('1 not completed');
+    expect(second).toMatch(/Model<\/dt><dd>custom\/beta/);
+    expect(second).toContain('<div class="rate">No run completed');
+    expect(second).toContain('5 not completed');
+
+    for (const n of [1, 2, 3, 4, 5]) {
+      expect(first).toContain(`aria-label="Run alpha-${n}"`);
+      expect(first).not.toContain(`beta-${n}`);
+      expect(second).toContain(`aria-label="Run beta-${n}"`);
+      expect(second).not.toContain(`alpha-${n}`);
+    }
+    // Ten runs, each shown once.
+    expect(html.match(/<section class="run"/g)).toHaveLength(10);
+  });
+
+  it('keeps a scripted agent and a model on the same profile apart', async () => {
+    const scripted = { ...makeRun().agent, model: null };
+    const runs = [
+      makeRun({ run_id: 'scripted-1', agent: scripted }),
+      fault('model-1'),
+      makeRun({ run_id: 'model-2' }),
+    ];
+    const blocks = agentBlocks(await renderReport(summarise(journey, runs), { evidenceDir: dir }));
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toContain('aria-label="Run scripted-1"');
+    expect(blocks[0]).not.toContain('model-1');
+    expect(blocks[0]).toContain('<div class="rate">1 of 1 passed');
+    expect(blocks[1]).toContain('<div class="rate">1 of 1 passed');
+    expect(blocks[1]).toContain('1 not completed');
+    expect(blocks[1]).not.toContain('scripted-1');
+  });
+
+  it('applies the same rule to a summary written before the rule existed', async () => {
+    const runs = [1, 2, 3, 4].map((n) => makeRun({ run_id: `run-${n}` }));
+    runs.push(fault('run-5'));
+    const now = summarise(journey, runs);
+    // As an older engine wrote it: no count of uncompleted runs, and the fault inside the total.
+    const before: CheckSummary = {
+      ...now,
+      per_agent: now.per_agent.map(({ not_completed: _absent, ...entry }) => ({ ...entry, total: 5 })),
+    };
+    const block = agentBlocks(await renderReport(before, { evidenceDir: dir }))[0] ?? '';
+    expect(block).toContain('<div class="rate">4 of 4 passed');
+    expect(block).toContain('1 not completed');
+    expect(block).not.toContain('4 of 5 passed');
   });
 });

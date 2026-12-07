@@ -140,8 +140,11 @@ are made up:
 ```
 
 - **The pass rate.** Agents do not behave the same way twice, so a single pass or fail is never
-  reported.
-- **The agent and the model.** A different model is a different result.
+  reported. The rate is over the runs that finished with a verdict, passed or failed. A run the
+  engine could not finish is shown beside the rate as not completed and is in neither number, and
+  if no run finished with a verdict the result reads "No run completed".
+- **The agent and the model.** A different model is a different result. Two models on the same
+  profile are two agents, each with its own pass rate.
 - **The fidelity label.** Whether this was the real product or something standing in for it.
 - **The origin.** Where the run came from. A run from your own machine is `local`. A store may treat
   a visit from a data centre differently from one from a home connection, so the two are not the same

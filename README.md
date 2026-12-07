@@ -44,6 +44,8 @@ are. Only test a store you own or have permission to test.
 ## Results you can trust
 
 - A result is a pass rate, such as "4 of 5 passed", never a single pass or fail.
+- A pass rate is over the runs that finished with a verdict. A run the engine could not finish is
+  shown beside the rate as not completed, never inside it.
 - Every result names the agent, the model, whether it was the real product or a stand-in for it, and
   where the run came from.
 - A failed run is filed under one cause from a fixed list, chosen by fixed rules from what was

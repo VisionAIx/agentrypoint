@@ -120,7 +120,9 @@ agentrypoint run journey.yaml
 
 Each agent runs several times (five by default), because one run says little: a result is always a
 pass rate, shown with the agent, the model, whether it is the real product or a stand-in, and where
-the run came from.
+the run came from. The rate is over the runs that finished with a verdict. If the engine could not
+finish a run, for example because the model could not be reached, that run is shown beside the rate
+as not completed.
 
 ## What a run will and will not do
 

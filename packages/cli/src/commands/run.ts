@@ -62,7 +62,9 @@ function describeAgent(agent: AgentIdentity): string {
 }
 
 function runLine(result: RunResult, done: number, total: number): string {
-  const head = `  run ${done} of ${total}  ${result.status.padEnd(6)}  ${result.agent.profile}`;
+  // The profile and, when there is one, the model: two models on one profile are two agents.
+  const who = `${result.agent.profile}${result.agent.model ? ` (${result.agent.model})` : ''}`;
+  const head = `  run ${done} of ${total}  ${result.status.padEnd(6)}  ${who}`;
   const effort = `${result.effort.steps} ${result.effort.steps === 1 ? 'step' : 'steps'}, ${result.effort.seconds} s`;
   if (result.status === 'error') return `${head}  ${result.error ?? 'engine fault'}`;
   if (result.status === 'passed') return `${head}  ${effort}`;
@@ -70,16 +72,25 @@ function runLine(result: RunResult, done: number, total: number): string {
   return `${head}  ${effort}  ${cause}${result.false_success ? ' (the agent claimed success)' : ''}`;
 }
 
+/**
+ * A pass rate is over the runs that finished with a verdict, passed or failed. A run the engine
+ * could not finish is in neither number: it is counted beside the rate as not completed, and with
+ * no completed run there is no rate to print. The numbers are the summary's own, which is one entry
+ * for each profile and model.
+ */
 function printSummary(io: CliIo, summary: CheckSummary): void {
   io.out('');
   io.out('Results');
   for (const entry of summary.per_agent) {
-    io.out(`  ${passRateText(entry.passed, entry.total)}: ${describeAgent(entry.agent)}`);
-    const errors = summary.runs.filter(
-      (run) => run.status === 'error' && run.agent.profile === entry.agent.profile,
-    ).length;
-    if (errors > 0) {
-      io.out(`      Engine faults: ${errors}. An engine fault is not a result about the site.`);
+    const notCompleted = entry.not_completed ?? 0;
+    const beside = notCompleted > 0 ? ` (${notCompleted} not completed)` : '';
+    io.out(`  ${passRateText(entry.passed, entry.total)}${beside}: ${describeAgent(entry.agent)}`);
+    if (notCompleted > 0) {
+      io.out(
+        notCompleted === 1
+          ? '      1 run was not completed: the engine could not finish it. That is not a result about the site.'
+          : `      ${notCompleted} runs were not completed: the engine could not finish them. That is not a result about the site.`,
+      );
     }
     if (entry.top_cause) {
       const cause = FAILURE_CAUSES[entry.top_cause];

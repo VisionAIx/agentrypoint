@@ -27,7 +27,8 @@ In a copy of the repository the command is `node packages/cli/src/bin.ts`. It ru
 | `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                               |
 
 Because `run` exits with 1 when any run does not pass, it can be used as a step in an automated
-check.
+check. A run the engine could not finish is not a pass, so `run` exits with 1 for it too, although
+such a run is left out of the pass rate. A check that was stopped early also exits with 1.
 
 ## init
 
@@ -82,8 +83,8 @@ with the agent, the model, the fidelity label and the origin beside it, and the 
 failure with its typical fix. The lines below show the layout only; the figures are made up:
 
 ```
-  run 1 of 5  passed  generic  11 steps, 41.3 s
-  run 2 of 5  failed  generic  7 steps, 22.9 s  Cookie or consent banner covers the page
+  run 1 of 5  passed  generic (openai/<model name>)  11 steps, 41.3 s
+  run 2 of 5  failed  generic (openai/<model name>)  7 steps, 22.9 s  Cookie or consent banner covers the page
   ...
 
 Results
@@ -93,6 +94,31 @@ Results
 
 Report: .agentrypoint/add-to-basket-20261207-101500/report.html
 ```
+
+### What the pass rate counts
+
+A pass rate is over the runs that finished with a verdict: passed or failed. A run the engine could
+not finish, for example because the model could not be reached, says nothing about the store. Its
+line has the status `error`, and it is in neither number of the rate. It is counted beside the rate
+as not completed. With four passes and one such run, the result is "4 of 4", not "4 of 5":
+
+```
+Results
+  4 of 4 passed (1 not completed): agent generic, model openai/<model name>, fidelity "Generic agent", origin local
+      1 run was not completed: the engine could not finish it. That is not a result about the site.
+```
+
+If no run finished with a verdict there is no rate to give, and the line says so:
+
+```
+Results
+  No run completed (5 not completed): agent generic, model openai/<model name>, fidelity "Generic agent", origin local
+      5 runs were not completed: the engine could not finish them. That is not a result about the site.
+```
+
+Each agent has its own line. Two models on the same profile are two agents, each with its own rate.
+The command exits with 1 unless every run passed, so a run that was not completed makes it exit
+with 1 as well.
 
 Before it starts, `run` reads a file called `.env` in the current folder, if there is one. Settings
 already in the environment are kept. See [Agents and models](agents-and-models.md) for the settings.
