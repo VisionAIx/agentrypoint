@@ -478,3 +478,38 @@ describe('egress proxy: connections of its own', () => {
     await expect.poll(() => open, { timeout: 2000 }).toBe(0);
   });
 });
+
+describe('egress proxy: a kept connection and a slow reply', () => {
+  test('a reply that takes longer than the origin keeps idle connections for is still delivered, once', async () => {
+    // Node's server tells clients it keeps an idle connection for five seconds. A client that
+    // mistakes that for a limit on the next reply gives up after four and the browser asks again.
+    const seen: string[] = [];
+    const origin: Server = createServer((message, reply) => {
+      seen.push(`${message.method} ${message.url}`);
+      const send = (): void => {
+        reply.setHeader('content-type', 'text/plain');
+        reply.end('here at last');
+      };
+      if (message.url === '/slow') setTimeout(send, 4700);
+      else send();
+    });
+    await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          origin.close(() => resolve());
+          origin.closeAllConnections();
+        }),
+    );
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const base = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
+    // The first request leaves a connection behind for the second to use.
+    expect(await viaProxy(proxy, 'GET', `${base}/quick`)).toMatchObject({ kind: 'response', status: 200 });
+    expect(await viaProxy(proxy, 'POST', `${base}/slow`, 'order=1')).toMatchObject({
+      kind: 'response',
+      status: 200,
+      body: 'here at last',
+    });
+    expect(seen).toEqual(['GET /quick', 'POST /slow']);
+  });
+});

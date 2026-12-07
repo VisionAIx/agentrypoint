@@ -326,6 +326,11 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     // Everything from here on is driven by the origin's bytes. None of it may throw.
     upstream.on('error', abandon);
     upstream.on('timeout', abandon);
+    // A connection kept from an earlier request carries the short limit Node gives an idle one
+    // (a second less than the origin said it keeps them for), and Node does not reset it when the
+    // request's limit is the same as the agent's. Left alone, a reply slower than about four
+    // seconds on a reused connection is cut off. So the limit is set again for every request.
+    upstream.on('socket', (socket) => socket.setTimeout(upstreamTimeoutMs));
     upstream.on('response', (response) => {
       response.on('error', abandon);
       response.on('aborted', abandon);
