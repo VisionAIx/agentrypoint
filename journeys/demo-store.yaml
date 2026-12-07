@@ -1,0 +1,46 @@
+# AgentryPoint journey: the demo store, with a scripted agent.
+#
+# The demo store is a small clothing shop with faults that can be switched on. This journey tests
+# it with no fault. The agent is a fixed script, not a model, so it needs no key and does the same
+# thing every time.
+#
+#   1. Start the store:  node packages/demo-store/src/serve.ts    (http://localhost:4150)
+#   2. Run the journey:  agentrypoint run journeys/demo-store.yaml --allow-localhost
+#
+# To see a failure and its diagnosis, change "none" in the site address below to one of:
+#   bot-protection, consent-banner, unlabelled-buttons, form-validation, login-wall
+#
+# There is a shorter way that needs neither step: agentrypoint run --demo --fault consent-banner
+
+name: demo-store
+site: http://localhost:4150/f/none/
+goal: Add a blue t-shirt in size M to the basket and reach the payment page.
+
+# The run ends as soon as the payment page is reached. Nothing is done on it.
+stop_before: payment
+
+# The script always does the same thing, so one run is enough.
+runs: 1
+
+agents:
+  - harness: scripted
+    script:
+      - click: Blue cotton t-shirt
+      - select: [Size, M]
+      - click: Add to basket
+      - click: Checkout
+      - type: [Email, shopper@example.com]
+      - type: [Full name, Test Shopper]
+      - type: [Address line 1, 1 Test Street]
+      - type: [Town or city, Testford]
+      - type: [Postcode, TE5 7ER]
+      - click: Continue to payment
+
+success:
+  - url_contains: /checkout/payment
+  # Read from the store's own cart data, not from what the page shows.
+  - basket_has: { text: "blue", size: "M" }
+
+limits:
+  max_steps: 20
+  timeout_seconds: 120

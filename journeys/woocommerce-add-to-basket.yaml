@@ -1,0 +1,37 @@
+# AgentryPoint journey template: add a product to the basket on a WooCommerce store.
+#
+# Before you run it:
+#   1. Set "site" to your store's address.
+#   2. Change the goal and the basket check to a product your store sells.
+#   3. Check the file:  agentrypoint validate woocommerce-add-to-basket.yaml
+#   4. Run it:          agentrypoint run woocommerce-add-to-basket.yaml
+#
+# The run ends if the checkout is reached, so no order is started. The harness never pays and never
+# places an order, whatever this file says.
+
+name: woocommerce-add-to-basket
+site: https://your-store.example
+goal: Find a t-shirt, choose size M and add it to the basket.
+
+stop_before: checkout
+
+# A result is a pass rate, so each agent runs several times.
+runs: 5
+
+agents:
+  # A model drives a browser. "default" uses the model named in AGENTRYPOINT_MODEL.
+  - harness: playwright
+    model: default
+
+success:
+  # Read from the store's own cart data (the WooCommerce Store API, /wp-json/wc/store/v1/cart).
+  # If your store has that API switched off, the check falls back to the text of the basket page.
+  # The agent's own claim is never taken as proof.
+  - basket_has: { text: "t-shirt", size: "M" }
+
+limits:
+  max_steps: 30
+  timeout_seconds: 240
+
+# Other domains the agent may navigate to. A store whose checkout is on another domain lists it here.
+allow_domains: []
