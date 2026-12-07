@@ -9,6 +9,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import type { Browser } from 'playwright';
+import { within } from './limits.ts';
 
 const LIVE = new Set<number>();
 
@@ -17,9 +18,15 @@ export function liveBrowserPids(): number[] {
   return [...LIVE].filter(isAlive);
 }
 
-/** The process id of a browser, asked of the browser itself. Null if it would not say. */
-export async function browserPid(browser: Browser): Promise<number | null> {
-  try {
+/** How long a browser that has just started may take to say what its process id is. */
+const PID_MS = 3000;
+
+/**
+ * The process id of a browser, asked of the browser itself: Playwright does not hand over the
+ * process it starts. Null if the browser would not say, or did not say in time.
+ */
+export async function browserPid(browser: Browser, timeoutMs: number = PID_MS): Promise<number | null> {
+  const ask = async (): Promise<number | null> => {
     const session = await browser.newBrowserCDPSession();
     try {
       const info = (await session.send('SystemInfo.getProcessInfo')) as {
@@ -30,9 +37,8 @@ export async function browserPid(browser: Browser): Promise<number | null> {
     } finally {
       await session.detach().catch(() => undefined);
     }
-  } catch {
-    return null;
-  }
+  };
+  return within(ask(), timeoutMs, null);
 }
 
 export function trackBrowser(pid: number): void {
@@ -54,17 +60,20 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+/** How long the command that ends a browser may take, unless the caller says otherwise. */
+const KILL_MS = 1500;
+
 /**
  * End a browser and every process it started, now. It does not wait and does not ask: this is for
- * a browser that was asked to close and did not.
+ * a browser that was asked to close and did not. It returns within `timeoutMs`.
  */
-export function killBrowser(pid: number): void {
+export function killBrowser(pid: number, timeoutMs: number = KILL_MS): void {
   try {
     if (process.platform === 'win32') {
       // /T ends the whole tree, /F does not ask.
       spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
-        timeout: 5000,
+        timeout: timeoutMs,
         windowsHide: true,
       });
     } else {

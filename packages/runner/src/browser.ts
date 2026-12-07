@@ -9,11 +9,16 @@ import { applyIdentity, browserIdentity } from './identity.ts';
 export const VIEWPORT = { width: 1280, height: 800 } as const;
 export const VIDEO_SIZE = { width: 960, height: 600 } as const;
 
-/** A new Chromium process whose every connection goes through the egress proxy. */
-export function launchRunBrowser(proxy: EgressProxy, headed: boolean): Promise<Browser> {
+/**
+ * A new Chromium process whose every connection goes through the egress proxy. A start that takes
+ * longer than `timeoutMs` fails, and Playwright ends the process it had started.
+ */
+export function launchRunBrowser(proxy: EgressProxy, headed: boolean, timeoutMs: number): Promise<Browser> {
   return chromium.launch({
     headless: !headed,
     ...egressLaunchOptions(proxy),
+    // Zero would mean no limit at all.
+    timeout: Math.max(1, Math.round(timeoutMs)),
     // Left on, Playwright answers a signal by closing every browser and ending the process itself,
     // before the run has written anything. The caller decides what a signal means: it aborts the
     // run, which closes its own browser and still writes its result.

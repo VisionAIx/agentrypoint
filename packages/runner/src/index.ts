@@ -18,12 +18,37 @@ export { ENGINE_VERSION } from './version.ts';
 /**
  * Run a journey once with one agent. Never throws for a failed run: an engine fault comes back as
  * `status: 'error'` with `error` set. The browser is closed and the result written however the run ends.
+ *
+ * Two things hold for every run, however it ends, and they hold when `opts.signal` fires too:
+ *
+ * - **It settles inside a stated time.** The promise settles no later than
+ *   `runTimeBoundSeconds(journey)` seconds after the call: the journey's `timeout_seconds`, plus
+ *   `RUN_OVERRUN_LIMIT_SECONDS` for judging the result and closing the browser. A caller that
+ *   watches over runs can set its own limit from that: a run still going after it is stuck.
+ * - **Its browser is gone by then.** When the promise settles, the run's own browser process no
+ *   longer exists: it was closed, or killed, with every process it started, if it would not close.
+ *   A run that was still starting its browser when the signal fired waits for that start to end,
+ *   and closes what came of it, before it settles.
+ *
+ * `opts.onBrowser` is told the process id of the run's browser as soon as it is known, so that a
+ * caller can end one stuck run's browser without touching any other run's. A run whose browser is
+ * ended that way still settles, as an engine fault.
+ *
+ * The limit of the second promise: the process id is asked of the browser itself, straight after it
+ * starts. A browser that does not answer cannot be killed by id, and `onBrowser` is not called for
+ * it; it is closed in the ordinary way only.
  */
 export function runOnce(journey: Journey, agent: AgentRef, opts: RunOptions): Promise<RunResult> {
   return runOnceWithTuning(journey, agent, opts, tuningFromEnv(opts.env));
 }
 
-/** Run a journey `journey.runs` times for each of its agents, `concurrency` at once (one by default). */
+/**
+ * Run a journey `journey.runs` times for each of its agents, `concurrency` at once (one by default).
+ *
+ * Each run in it keeps both promises that `runOnce` makes, and `opts.onBrowser` is called once for
+ * each run that starts a browser. When `opts.signal` fires no further run is started, and the check
+ * settles once the runs in flight have: each inside its own time bound, with its own browser gone.
+ */
 export function runCheck(
   journey: Journey,
   opts: RunOptions & { concurrency?: number },

@@ -72,7 +72,16 @@ const WRAP_UP_MS = 3500;
 const LATE_FREE_MS = 700;
 const LATE_SCREENSHOT_MS = 1500;
 const LATE_JUDGE_MS = 2000;
-const LATE_STOP_MS = 1000;
+/**
+ * How long after its own limit a browser's start may take to end: Playwright ending a process that
+ * did not start in time, or a browser that did start saying what its process id is.
+ */
+const LAUNCH_SETTLE_MS = 4000;
+/**
+ * Playwright's own limit on a start is this much longer than the run's, so that the run's limit is
+ * always the one that is reported, and Playwright's is what ends a process that never came up.
+ */
+const LAUNCH_BACKSTOP_MS = 250;
 const MAX_CONCURRENCY = 8;
 const CANCELLED = 'The run was cancelled.';
 
@@ -258,10 +267,19 @@ export async function runOnceWithTuning(
   let connections: TraceConnection[] = [];
   /** Set once the run's time is up: how long each thing still to be tried may take. */
   let late: ((wantMs: number) => number) | null = null;
-  /** A start or a step was left running, so the page may be busy with it. */
-  let abandoned = false;
-  /** The run is over: a browser that turns up after this is ended on the spot. */
+  /** The run is over: a browser that turns up after this is not given a page. */
   let over = false;
+  /** The run has closed everything it had. A browser that turns up after this has nobody to close it. */
+  let closedUp = false;
+  /** Starting the browser, once it has been asked for, and the latest that can end. Never rejects. */
+  let opening: { ended: Promise<void>; by: number } | null = null;
+  const announce = (pid: number): void => {
+    try {
+      opts.onBrowser?.({ pid });
+    } catch {
+      // A listener's fault is not the run's.
+    }
+  };
 
   let proxy: EgressProxy | null = null;
   const held: {
@@ -299,26 +317,44 @@ export async function runOnceWithTuning(
       signal: opts.signal,
     });
 
-    // Starting the browser has a limit too, and can be cancelled. A browser that turns up after
-    // the run has given up on it is ended as soon as it does.
+    // Starting the browser has a limit too, and can be cancelled. The start itself cannot be
+    // interrupted, so a run that gives up on it waits, when it closes, for the start to end: the
+    // browser is then either in hand, to be closed like any other, or was never started.
     const egress = await startEgressProxy({ allowLocalhost: opts.allowLocalhost === true });
     proxy = egress;
-    const opening = (async (): Promise<Page> => {
-      const browser = await launchRunBrowser(egress, opts.headed === true);
+    const startMs = Math.max(1, Math.min(launchLimitMs, deadline - performance.now()));
+    const start = (async (): Promise<Page> => {
+      const browser = await launchRunBrowser(egress, opts.headed === true, startMs + LAUNCH_BACKSTOP_MS);
       held.browser = browser;
-      held.pid = await browserPid(browser);
-      if (held.pid !== null) trackBrowser(held.pid);
+      const pid = await browserPid(browser);
+      held.pid = pid;
+      if (pid !== null) {
+        trackBrowser(pid);
+        announce(pid);
+      }
       if (over) {
-        if (held.pid !== null) killBrowser(held.pid);
-        await browser.close().catch(() => undefined);
-        throw new Error('The run was over before the browser started.');
+        // The run gave up on this start and will close the browser itself. Only if it has already
+        // finished closing, having waited as long as it could, is the browser ended here.
+        if (closedUp) {
+          if (pid !== null) killBrowser(pid, CLOSE_LIMITS.killMs);
+          await within(browser.close(), CLOSE_LIMITS.browserMs, undefined);
+          if (pid !== null && !isAlive(pid)) forgetBrowser(pid);
+        }
+        throw new Error('The run was over before the browser had started.');
       }
       const opened = await openRunPage(browser, egress, runDir);
       held.context = opened.context;
       held.page = opened.page;
       return opened.page;
     })();
-    const launched = await bounded(opening, bounds(launchLimitMs));
+    opening = {
+      ended: start.then(
+        () => undefined,
+        () => undefined,
+      ),
+      by: performance.now() + startMs + LAUNCH_BACKSTOP_MS + LAUNCH_SETTLE_MS,
+    };
+    const launched = await bounded(start, bounds(launchLimitMs));
     if (launched.kind === 'failed') throw launched.error;
     if (launched.kind === 'aborted') throw new Error(CANCELLED);
     if (launched.kind !== 'done') {
@@ -335,7 +371,6 @@ export async function runOnceWithTuning(
     let answering = true;
     const outOfTime = async (): Promise<void> => {
       endedBy = 'timeout';
-      abandoned = true;
       late = allowance(WRAP_UP_MS);
       answering = await freePage(liveContext, live, late(LATE_FREE_MS));
     };
@@ -352,10 +387,7 @@ export async function runOnceWithTuning(
       bounds(tuning.stepTimeoutMs),
     );
     if (started.kind === 'failed') throw started.error;
-    if (started.kind === 'aborted') {
-      abandoned = true;
-      throw new Error(CANCELLED);
-    }
+    if (started.kind === 'aborted') throw new Error(CANCELLED);
 
     if (started.kind !== 'done') {
       // The site never finished opening.
@@ -375,10 +407,7 @@ export async function runOnceWithTuning(
         const began = performance.now();
         const outcome = await bounded(adapter.step(), bounds(tuning.stepTimeoutMs));
         if (outcome.kind === 'failed') throw outcome.error;
-        if (outcome.kind === 'aborted') {
-          abandoned = true;
-          throw new Error(CANCELLED);
-        }
+        if (outcome.kind === 'aborted') throw new Error(CANCELLED);
 
         if (outcome.kind === 'done') {
           const { record, done } = outcome.value;
@@ -401,7 +430,6 @@ export async function runOnceWithTuning(
         // that means. A step that was waiting for the model says nothing about the shop: the page
         // had loaded and the model had not answered. That is the engine's fault, not a result.
         if (outcome.kind === 'step_timeout' && model?.waiting()) {
-          abandoned = true;
           throw new Error(
             `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`,
           );
@@ -439,7 +467,7 @@ export async function runOnceWithTuning(
     elapsedMs = performance.now() - clock;
 
     // The judge. The harness is still on the page and its rules still apply: it is removed only
-    // when the run is closed, after the last check and the last screenshot.
+    // when the run is closed, after the last check and the last screenshot, once the browser has gone.
     const judge = judgeModel(journey, own, opts);
     const judging = (): Promise<CheckOutcome[]> =>
       evaluateChecks(live, journey.success, {
@@ -487,33 +515,37 @@ export async function runOnceWithTuning(
         // Evidence that cannot be read is left out; the run's outcome stands.
       }
     }
+    // A start that was given up on is still going. It is waited for, so that the browser it
+    // started, if it started one, is in hand and is closed below before the run returns.
+    const starting = opening as { ended: Promise<void>; by: number } | null;
+    if (starting) {
+      await within(starting.ended, Math.max(0, starting.by - performance.now()), undefined);
+    }
     const recording = held.page?.video() ?? null;
     const { context, browser, pid } = held;
-    const wait = late as ((wantMs: number) => number) | null;
-    await closeRun(
-      {
-        ...(usable ? { stop: () => usable.stop() } : {}),
-        ...(context ? { closeContext: () => context.close() } : {}),
-        // Closing the context is what finishes the video file.
-        afterContext: async () => {
-          if (!recording) return;
-          const from = await recording.path();
-          if ((await stat(from)).size > 0) {
-            await rename(from, join(runDir, 'video.webm'));
-            video = 'video.webm';
-          }
-        },
-        ...(browser ? { closeBrowser: () => browser.close() } : {}),
-        ...(proxy ? { closeProxy: () => (proxy as EgressProxy).close() } : {}),
-        alive: () => pid !== null && isAlive(pid),
-        kill: () => {
-          if (pid !== null) killBrowser(pid);
-        },
+    const closed = await closeRun({
+      ...(context ? { closeContext: () => context.close() } : {}),
+      // Closing the context is what finishes the video file.
+      afterContext: async () => {
+        if (!recording) return;
+        const from = await recording.path();
+        if ((await stat(from)).size > 0) {
+          await rename(from, join(runDir, 'video.webm'));
+          video = 'video.webm';
+        }
       },
-      // A run that has used up its time, or was cancelled, does not wait as long for the harness.
-      wait || abandoned ? { ...CLOSE_LIMITS, stopMs: LATE_STOP_MS } : CLOSE_LIMITS,
-    );
-    if (pid !== null) forgetBrowser(pid);
+      ...(browser ? { closeBrowser: () => browser.close() } : {}),
+      alive: () => pid !== null && isAlive(pid),
+      kill: () => {
+        if (pid !== null) killBrowser(pid, CLOSE_LIMITS.killMs);
+      },
+      ...(proxy ? { closeProxy: () => (proxy as EgressProxy).close() } : {}),
+      // Last: the harness holds the page to its rules until there is no page.
+      ...(usable ? { stop: () => usable.stop() } : {}),
+    });
+    closedUp = true;
+    // A browser that survived being killed stays on the list, so that it can still be seen and ended.
+    if (pid !== null && closed.gone) forgetBrowser(pid);
     if (usable) network = networkLog(usable);
     if (proxy) connections = traceConnections(proxy.connections);
   }

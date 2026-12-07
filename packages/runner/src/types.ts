@@ -12,6 +12,17 @@ export interface RunOptions {
   /** Point every model call at another address with another key. The cloud uses this for its model proxy. */
   modelOverride?: { baseUrl: string; apiKey: string };
   onEvent?: (event: RunEvent) => void;
+  /**
+   * Called once for each run, as soon as that run's browser process has started and its process id
+   * is known. A caller that watches over runs can use the id to end one stuck run's browser without
+   * touching any other's. It is not called for a run that starts no browser, nor on a platform
+   * where the browser does not say what its process id is. Whatever it throws is ignored.
+   */
+  onBrowser?: (info: { pid: number }) => void;
+  /**
+   * Ends the run when it fires. The run still settles with a result, inside the same time bound as
+   * any other, and by then its own browser process no longer exists.
+   */
   signal?: AbortSignal;
 }
 

@@ -46,19 +46,32 @@ async function finish<T>(work: Promise<T>): Promise<T> {
 describe('closeRun', () => {
   test('closes each part in order, and kills nothing that went when it was asked', async () => {
     const { closing, calls } = parts();
-    expect(await finish(closeRun(closing))).toEqual({ killed: false });
-    expect(calls).toEqual(['stop', 'context', 'video', 'browser', 'proxy']);
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
+    expect(calls).toEqual(['context', 'video', 'browser', 'proxy', 'stop']);
   });
 
-  test('a browser that will not close is killed, and the run still ends inside its limit', async () => {
+  test('the harness comes off last: after the browser has gone and its way out is closed', async () => {
+    // While the page exists its scripts run, and the harness is what stops a request from one of them.
+    const seen: string[] = [];
+    const { closing, state } = parts();
+    let proxyOpen = true;
+    closing.closeProxy = async () => {
+      proxyOpen = false;
+    };
+    closing.stop = async () => {
+      seen.push(`browser ${state.alive ? 'alive' : 'gone'}, way out ${proxyOpen ? 'open' : 'closed'}`);
+    };
+    await finish(closeRun(closing));
+    expect(seen).toEqual(['browser gone, way out closed']);
+  });
+
+  test('a browser that will not close is killed, and the harness stays on until it is dead', async () => {
     const { closing, calls, state } = parts({ closeContext: never, closeBrowser: never });
-    const began = performance.now();
     const closed = closeRun(closing);
     await vi.advanceTimersByTimeAsync(closeLimitMs());
-    expect(await closed).toEqual({ killed: true });
-    expect(calls).toEqual(['stop', 'video', 'kill', 'proxy']);
+    expect(await closed).toEqual({ killed: true, gone: true });
+    expect(calls).toEqual(['video', 'kill', 'proxy', 'stop']);
     expect(state.alive).toBe(false);
-    expect(performance.now() - began).toBeLessThanOrEqual(closeLimitMs());
   });
 
   test('a browser that says it closed but is still there is killed too', async () => {
@@ -67,8 +80,17 @@ describe('closeRun', () => {
         calls.push('browser');
       },
     });
-    expect(await finish(closeRun(closing))).toEqual({ killed: true });
-    expect(calls).toEqual(['stop', 'context', 'video', 'browser', 'kill', 'proxy']);
+    expect(await finish(closeRun(closing))).toEqual({ killed: true, gone: true });
+    expect(calls).toEqual(['context', 'video', 'browser', 'kill', 'proxy', 'stop']);
+  });
+
+  test('a browser that survives being killed is reported as still there, and its way out is closed all the same', async () => {
+    const { closing, calls } = parts({
+      closeBrowser: never,
+      kill: () => void calls.push('kill'),
+    });
+    expect(await finish(closeRun(closing))).toEqual({ killed: true, gone: false });
+    expect(calls).toEqual(['context', 'video', 'kill', 'proxy', 'stop']);
   });
 
   test('a part that throws does not stop the rest from being closed', async () => {
@@ -80,24 +102,60 @@ describe('closeRun', () => {
         throw new Error('already closed');
       },
     });
-    expect(await finish(closeRun(closing))).toEqual({ killed: false });
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
     expect(calls).toEqual(['video', 'browser', 'proxy']);
+  });
+
+  test('a kill that throws is not the end of it: the rest is still closed', async () => {
+    const { closing, calls } = parts({
+      closeBrowser: never,
+      kill: () => {
+        throw new Error('no such process');
+      },
+    });
+    expect(await finish(closeRun(closing))).toEqual({ killed: true, gone: false });
+    expect(calls).toEqual(['context', 'video', 'proxy', 'stop']);
   });
 
   test('a harness that never lets go is not waited for', async () => {
     const { closing, calls } = parts({ stop: never, closeProxy: never });
-    expect(await finish(closeRun(closing))).toEqual({ killed: false });
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
     expect(calls).toEqual(['context', 'video', 'browser']);
   });
 
   test('a run that never got a browser has nothing to kill', async () => {
     const calls: string[] = [];
     const closing: Closing = { alive: () => false, kill: () => void calls.push('kill') };
-    expect(await finish(closeRun(closing))).toEqual({ killed: false });
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
     expect(calls).toEqual([]);
   });
 
-  test('the whole of it fits in fifteen seconds', () => {
+  test('when nothing at all will finish, it still ends inside its stated limit', async () => {
+    // Every part hangs, and the kill does not work. The limit is the sum of every wait, no more.
+    const { closing } = parts({
+      stop: never,
+      closeContext: never,
+      afterContext: never,
+      closeBrowser: never,
+      closeProxy: never,
+      kill: () => undefined,
+    });
+    let done = false;
+    const closed = closeRun(closing).then((result) => {
+      done = true;
+      return result;
+    });
+    // The kill is the one part with no timer here: in a run it is a command with a limit of its own.
+    const waits = closeLimitMs() - CLOSE_LIMITS.killMs;
+    await vi.advanceTimersByTimeAsync(waits - 200);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(done).toBe(true);
+    expect(await closed).toEqual({ killed: true, gone: false });
+  });
+
+  test('the whole of it fits in fifteen seconds, and the limit is the sum of every wait', () => {
     expect(closeLimitMs(CLOSE_LIMITS)).toBeLessThanOrEqual(15_000);
+    expect(closeLimitMs()).toBe(Object.values(CLOSE_LIMITS).reduce((sum, ms) => sum + ms, 0));
   });
 });

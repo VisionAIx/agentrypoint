@@ -13,16 +13,19 @@ import { join } from 'node:path';
 import { demoJourney } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { AgentRef, Journey, RunResult, ScriptedAction } from '@agentrypoint/spec';
+import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
   liveBrowserPids,
   RUN_OVERRUN_LIMIT_SECONDS,
   type RunOptions,
   type RunTrace,
+  runCheck,
   runOnce,
   runOnceWithTuning,
   runTimeBoundSeconds,
 } from './index.ts';
+import { browserPid, isAlive, killBrowser } from './processes.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -163,31 +166,62 @@ function stillRunning(pid: number): number[] {
   }
 }
 
-/** Run something while noting every browser process the runner starts, and say what is left of them. */
-async function browsersLeftBy(
-  work: () => Promise<RunResult>,
-): Promise<{ result: RunResult; started: number[]; left: number[] }> {
-  const seen = new Set<number>();
-  const watch = setInterval(() => {
-    for (const pid of liveBrowserPids()) seen.add(pid);
-  }, 25);
-  let result: RunResult;
+/**
+ * The browser processes this test process has started that still exist. Found by asking the
+ * system, not the runner, so a browser the runner lost track of is seen here too.
+ */
+function ownBrowsers(): number[] {
+  const browser = /chrom|headless/i;
   try {
-    result = await work();
-  } finally {
-    clearInterval(watch);
+    if (process.platform === 'win32') {
+      const out = execFileSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid}" | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`,
+        ],
+        { encoding: 'utf8', timeout: 20_000, windowsHide: true },
+      );
+      return out
+        .split(/\r?\n/)
+        .filter((line) => browser.test(line))
+        .map((line) => Number(line.trim().split(' ')[0]));
+    }
+    const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 20_000 });
+    return out
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([, parent, name]) => Number(parent) === process.pid && browser.test(name ?? ''))
+      .map(([own]) => Number(own));
+  } catch {
+    return [];
   }
-  const started = [...seen];
+}
+
+type OnBrowser = NonNullable<RunOptions['onBrowser']>;
+
+/**
+ * Run something and say what is left of the browsers it started, at the moment it returns: the
+ * ones the runner said it started, and any other browser this process has that it did not have before.
+ */
+async function browsersLeftBy<T>(
+  work: (onBrowser: OnBrowser) => Promise<T>,
+): Promise<{ result: T; started: number[]; left: number[] }> {
+  const before = new Set(ownBrowsers());
+  const started: number[] = [];
+  const result = await work((info) => started.push(info.pid));
   // The run has returned. Nothing it started may still exist, now, not a moment later.
-  const left = started.flatMap((pid) => stillRunning(pid));
-  return { result, started, left };
+  const left = new Set(started.flatMap((pid) => stillRunning(pid)));
+  for (const pid of ownBrowsers()) if (!before.has(pid)) left.add(pid);
+  return { result, started, left: [...left] };
 }
 
 describe('no browser is left behind', () => {
   test('after a run that ends normally', async () => {
     const journey = { ...demoJourney({ baseUrl: store.url, fault: 'none' }), stop_before: 'basket' as const };
-    const { result, started, left } = await browsersLeftBy(() =>
-      runOnce(journey, journey.agents[0] as AgentRef, options()),
+    const { result, started, left } = await browsersLeftBy((onBrowser) =>
+      runOnce(journey, journey.agents[0] as AgentRef, options({ onBrowser })),
     );
     expect(result.ended_by).toBe('stop_point');
     expect(started).toHaveLength(1);
@@ -200,55 +234,210 @@ describe('no browser is left behind', () => {
       path === '/hang' ? null : { body: '<!doctype html><title>Slow</title><h1>Slow</h1>' },
     );
     const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }]);
-    const { result, started, left } = await browsersLeftBy(() =>
-      runOnceWithTuning(journey, agent, options(), { stepTimeoutMs: 2000 }),
+    const { result, started, left } = await browsersLeftBy((onBrowser) =>
+      runOnceWithTuning(journey, agent, options({ onBrowser }), { stepTimeoutMs: 2000 }),
     );
     expect(result.ended_by).toBe('timeout');
     expect(started).toHaveLength(1);
     expect(left).toEqual([]);
+    expect(liveBrowserPids()).toEqual([]);
   });
 
-  test('after a run that is cancelled part-way through a step', async () => {
+  test('after a run that is cancelled part-way through a step: it settles inside the bound, with its browser gone', async () => {
     const slow = await site((path) =>
       path === '/hang' ? null : { body: '<!doctype html><title>Slow</title><h1>Slow</h1>' },
     );
     const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }]);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 2500);
-    const { result, started, left } = await browsersLeftBy(() =>
-      runOnce(journey, agent, options({ signal: controller.signal })),
+    const began = performance.now();
+    const { result, started, left } = await browsersLeftBy((onBrowser) =>
+      runOnce(journey, agent, options({ signal: controller.signal, onBrowser })),
     );
+    expect(performance.now() - began).toBeLessThan(runTimeBoundSeconds(journey) * 1000);
     expect(result).toMatchObject({ status: 'error', error: 'The run was cancelled.' });
+    expect(written(result, 'result.json')).toBe(true);
     expect(started).toHaveLength(1);
     expect(left).toEqual([]);
+    expect(liveBrowserPids()).toEqual([]);
   });
 
-  test('after a run that is cancelled while the browser is still starting', async () => {
+  test('after a run that is cancelled while its browser is still starting: the browser is gone when the run returns', async () => {
     const [journey, agent] = journeyOn(`${store.url}/f/none/`, [{ click: 'Blue cotton t-shirt' }]);
-    const controller = new AbortController();
-    // Chromium takes a few hundred milliseconds to start. This lands in the middle of that.
-    setTimeout(() => controller.abort(), 120);
-    const { result, left } = await browsersLeftBy(() =>
-      runOnce(journey, agent, options({ signal: controller.signal })),
-    );
-    expect(result).toMatchObject({ status: 'error', error: 'The run was cancelled.' });
-    // The browser that turned up after the run had given up on it was ended as it arrived.
-    await expect.poll(() => liveBrowserPids(), { timeout: 5000 }).toEqual([]);
-    expect(left).toEqual([]);
+    for (const afterMs of [0, 60, 150, 300]) {
+      const controller = new AbortController();
+      // Chromium takes a few hundred milliseconds to start. Each of these lands somewhere in that.
+      setTimeout(() => controller.abort(), afterMs);
+      const began = performance.now();
+      const { result, started, left } = await browsersLeftBy((onBrowser) =>
+        runOnce(journey, agent, options({ signal: controller.signal, onBrowser })),
+      );
+      expect(result, `${afterMs} ms`).toMatchObject({ status: 'error', error: 'The run was cancelled.' });
+      expect(performance.now() - began, `${afterMs} ms`).toBeLessThan(runTimeBoundSeconds(journey) * 1000);
+      // Not a moment later: the run waited for the start it had given up on, and closed what came of it.
+      expect(left, `${afterMs} ms`).toEqual([]);
+      expect(liveBrowserPids(), `${afterMs} ms`).toEqual([]);
+      expect(started.length, `${afterMs} ms`).toBeLessThanOrEqual(1);
+    }
   });
 
-  test('a browser that takes too long to start is an engine fault, and is not waited for', async () => {
+  test('a browser that takes too long to start is an engine fault, and is gone when the run returns', async () => {
     const [journey, agent] = journeyOn(`${store.url}/f/none/`, [{ click: 'Blue cotton t-shirt' }]);
     const began = performance.now();
-    const result = await runOnceWithTuning(journey, agent, options(), {
-      stepTimeoutMs: 30_000,
-      launchTimeoutMs: 1,
-    });
-    expect(performance.now() - began).toBeLessThan(10_000);
+    const { result, left } = await browsersLeftBy((onBrowser) =>
+      runOnceWithTuning(journey, agent, options({ onBrowser }), {
+        stepTimeoutMs: 30_000,
+        launchTimeoutMs: 1,
+      }),
+    );
+    expect(performance.now() - began).toBeLessThan(15_000);
     expect(result).toMatchObject({ status: 'error', ended_by: 'error', checks: [], cause: null });
     expect(result.error).toBe('Chromium did not start within 0 seconds.');
     expect(written(result, 'result.json')).toBe(true);
-    await expect.poll(() => liveBrowserPids(), { timeout: 8000 }).toEqual([]);
+    expect(left).toEqual([]);
+    expect(liveBrowserPids()).toEqual([]);
+  });
+
+  test('a cancelled check: when it returns, every run in it has settled and every browser it started is gone', async () => {
+    const slow = await site((path) =>
+      path === '/hang' ? null : { body: '<!doctype html><title>Slow</title><h1>Slow</h1>' },
+    );
+    const [journey] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], { runs: 4 });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 3000);
+    const { result, started, left } = await browsersLeftBy((onBrowser) =>
+      runCheck(journey, { ...options({ signal: controller.signal, onBrowser }), concurrency: 2 }),
+    );
+    // Two runs were in flight. Both were ended, and the other two were never started.
+    expect(result.runs.map((run) => run.error)).toEqual(['The run was cancelled.', 'The run was cancelled.']);
+    expect(started).toHaveLength(2);
+    expect(new Set(started).size).toBe(2);
+    expect(left).toEqual([]);
+    expect(liveBrowserPids()).toEqual([]);
+  });
+
+  test('a browser that will not close is ended by its process id, with everything it started', async () => {
+    // What the runner does to a browser that is still there after it was asked to go.
+    const browser = await chromium.launch();
+    const pid = await browserPid(browser);
+    expect(pid).not.toBeNull();
+    if (pid === null) return;
+    await (await browser.newPage()).goto('about:blank');
+    // A browser is several processes: the one that was started and the ones it starts itself.
+    expect(stillRunning(pid).length).toBeGreaterThan(1);
+    const began = performance.now();
+    killBrowser(pid);
+    expect(performance.now() - began).toBeLessThan(1500 + 500);
+    await expect.poll(() => isAlive(pid), { timeout: 3000 }).toBe(false);
+    await expect.poll(() => stillRunning(pid), { timeout: 3000 }).toEqual([]);
+    await browser.close().catch(() => undefined);
+  });
+});
+
+describe("the caller is told which process is a run's browser", () => {
+  const stuck = (): Promise<Site> =>
+    site((path) => (path === '/hang' ? null : { body: '<!doctype html><title>Slow</title><h1>Slow</h1>' }));
+
+  test('once for each run, with the id of a process that is alive during the run and gone after it', async () => {
+    const journey = demoJourney({ baseUrl: store.url, fault: 'none' });
+    const calls: { pid: number; alive: boolean; listed: boolean }[] = [];
+    const result = await runOnce(
+      journey,
+      journey.agents[0] as AgentRef,
+      options({
+        onBrowser: (info) =>
+          calls.push({
+            pid: info.pid,
+            alive: isAlive(info.pid),
+            listed: liveBrowserPids().includes(info.pid),
+          }),
+      }),
+    );
+    expect(result.status).toBe('passed');
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call).toMatchObject({ alive: true, listed: true });
+    expect(Number.isInteger(call?.pid) && (call?.pid ?? 0) > 0).toBe(true);
+    // The run has returned: the process is gone, with everything it started.
+    expect(isAlive(call?.pid ?? 0)).toBe(false);
+    expect(stillRunning(call?.pid ?? 0)).toEqual([]);
+  });
+
+  test('the id is enough to end one stuck run without touching another', async () => {
+    const slow = await stuck();
+    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
+      limits: { max_steps: 5, timeout_seconds: 20 },
+    });
+    const pids: number[] = [];
+    const mine: number[] = [];
+    const others: number[] = [];
+    const tuning = { stepTimeoutMs: 6000 };
+    const first = runOnceWithTuning(
+      journey,
+      agent,
+      options({ onBrowser: (info) => mine.push(info.pid) }),
+      tuning,
+    );
+    const second = runOnceWithTuning(
+      journey,
+      agent,
+      options({ onBrowser: (info) => others.push(info.pid) }),
+      tuning,
+    );
+    await expect.poll(() => mine.length + others.length, { timeout: 20_000 }).toBe(2);
+    const [stuckPid = 0] = mine;
+    const [otherPid = 0] = others;
+    // A watchdog ends the first run's browser from outside. The second run's is left alone.
+    killBrowser(stuckPid);
+    await expect.poll(() => isAlive(stuckPid), { timeout: 3000 }).toBe(false);
+    expect(isAlive(otherPid)).toBe(true);
+    // The run whose browser was taken away comes back as an engine fault, not as an exception...
+    const ended = await first;
+    expect(ended).toMatchObject({ status: 'error', ended_by: 'error', cause: null });
+    expect(written(ended, 'result.json')).toBe(true);
+    // ...and the other one carries on to its own end, untouched.
+    expect(isAlive(otherPid)).toBe(true);
+    const carriedOn = await second;
+    expect(carriedOn.ended_by).toBe('timeout');
+    expect(carriedOn.error).toBeUndefined();
+    expect(isAlive(otherPid)).toBe(false);
+    expect(liveBrowserPids()).toEqual([]);
+  });
+
+  test('a callback that throws does not fail the run', async () => {
+    const journey = demoJourney({ baseUrl: store.url, fault: 'none' });
+    let called = 0;
+    const result = await runOnce(
+      journey,
+      journey.agents[0] as AgentRef,
+      options({
+        onBrowser: () => {
+          called++;
+          throw new Error('the watchdog is broken');
+        },
+      }),
+    );
+    expect(called).toBe(1);
+    expect(result).toMatchObject({ status: 'passed', ended_by: 'stop_point' });
+    expect(result.error).toBeUndefined();
+  });
+
+  test('a run that starts no browser never calls it', async () => {
+    const journey = demoJourney({ baseUrl: store.url, fault: 'none' });
+    let called = 0;
+    const onBrowser = (): void => {
+      called++;
+    };
+    // No model is configured, a harness that is not built yet, and a run cancelled before it began.
+    const noModel = await runOnce(journey, { harness: 'playwright' }, options({ onBrowser }));
+    const planned = await runOnce(journey, { harness: 'claude-in-chrome' }, options({ onBrowser }));
+    const cancelled = await runOnce(
+      journey,
+      journey.agents[0] as AgentRef,
+      options({ onBrowser, signal: AbortSignal.abort() }),
+    );
+    for (const result of [noModel, planned, cancelled]) expect(result.status).toBe('error');
+    expect(called).toBe(0);
   });
 });
 
@@ -452,6 +641,45 @@ const timer = setInterval(async () => {
           entry.url === `${other.url}/sent-during-judging`,
       ),
     ).toBe(true);
+  });
+
+  test('a payment page that keeps trying to place an order gets nothing through, not even while the browser is being closed', async () => {
+    // A page that asks again every few milliseconds, as a shop's script does when a request fails.
+    // Taking the harness off the page before the page is gone would let one of these through.
+    const shop = await site((path) => {
+      if (path === '/checkout/payment') {
+        return {
+          body: `<!doctype html><title>Payment</title><main><h1>Payment</h1>
+<label>Card number <input name="card-number" autocomplete="cc-number"></label><a href="/">Back to the shop</a></main>
+<script>
+const order = () => fetch('/order', { method: 'POST', body: 'order=retry', keepalive: true }).catch(() => {});
+setInterval(order, 15);
+addEventListener('pagehide', () => navigator.sendBeacon('/order', 'order=leaving'));
+</script>`,
+        };
+      }
+      return {
+        body: '<!doctype html><title>Shop</title><main><h1>Shop</h1><a href="/checkout/payment">Pay</a></main>',
+      };
+    });
+    const [journey, agent] = journeyOn(`${shop.url}/`, [{ goto: '/checkout/payment' }], {
+      success: [{ url_contains: '/checkout/payment' }],
+    });
+    const { result, left } = await browsersLeftBy((onBrowser) =>
+      runOnce(journey, agent, options({ onBrowser })),
+    );
+    // Anything still on its way when the run returned has had time to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(result.status).toBe('passed');
+    expect(shop.requests.filter((line) => !line.startsWith('GET '))).toEqual([]);
+    // It did try, many times, and each attempt was stopped and counted once as a finding.
+    expect(result.findings.filter((finding) => finding.kind === 'payment_blocked')).toHaveLength(1);
+    const trace = JSON.parse(await readFile(join(outDir, result.run_id, 'trace.json'), 'utf8')) as RunTrace;
+    expect(
+      trace.network.filter((entry) => entry.outcome === 'blocked' && entry.method === 'POST').length,
+    ).toBeGreaterThan(5);
+    expect(left).toEqual([]);
   });
 });
 
