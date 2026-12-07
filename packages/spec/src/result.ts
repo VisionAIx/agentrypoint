@@ -176,6 +176,12 @@ export interface AgentSummary {
   median_effort: Effort;
   top_cause: FailureCause | null;
   false_successes: number;
+  /**
+   * How many of the agent's runs the engine could not finish. Never part of `passed` or `total`.
+   * Optional so that a summary written before the rule existed is still a summary; `summarise`
+   * always sets it.
+   */
+  not_completed?: number;
 }
 
 export interface CheckSummary {

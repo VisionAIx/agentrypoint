@@ -5,18 +5,9 @@ import type { AgentSummary, CheckSummary, Effort, FailureCause, RunResult } from
 /**
  * A pass rate is over the runs that finished with a verdict: passed or failed. A run the engine
  * could not finish (`status: 'error'`) says nothing about the site, so it is in neither number of
- * "N of M passed". It is counted on its own, here, and shown beside the rate.
- *
- * The field is declared in this file, as an addition to `AgentSummary`, because it belongs to the
- * rule this file implements. It is optional in the type so that a summary written before the rule
- * existed is still a summary; `summarise` always sets it.
+ * "N of M passed". It is counted on its own, here (`AgentSummary.not_completed`), and shown beside
+ * the rate.
  */
-declare module './result.ts' {
-  interface AgentSummary {
-    /** How many of the agent's runs the engine could not finish. Never part of `passed` or `total`. */
-    not_completed?: number;
-  }
-}
 
 function median(values: number[]): number {
   if (values.length === 0) return 0;
