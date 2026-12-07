@@ -6,9 +6,10 @@
 import { randomBytes } from 'node:crypto';
 import type { AgentAction, EndedBy, Finding, Journey, RunSignals, StepRecord } from '@agentrypoint/spec';
 import type { Page } from 'playwright';
+import { carriesCanary } from './canary.ts';
 import { egressFor } from './egress.ts';
 import { isQuantity, typingPurpose } from './fields.ts';
-import { carriesCanary, Guard, type NetworkEntry, shortAddress } from './guard.ts';
+import { Guard, type NetworkEntry, shortAddress } from './guard.ts';
 import { callPage, elementFor, WALK_DEFAULTS } from './observe.ts';
 import { orderEndpoint } from './order-endpoints.ts';
 import type { FindQuery, FindResult, RawObservation, TargetInfo } from './page-library.ts';

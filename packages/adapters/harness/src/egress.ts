@@ -25,6 +25,7 @@ import {
 import { type AddressInfo, connect, isIPv4, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { BrowserContext, LaunchOptions } from 'playwright';
+import { nameCarriesCanary } from './canary.ts';
 import { HostChecker, type HostVerdict } from './hosts.ts';
 import { describeKind, normaliseHost } from './net.ts';
 
@@ -425,6 +426,31 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     client.pipe(upstream);
   }
 
+  /**
+   * A connection that asks for a name carrying the canary. It is refused before the name is looked
+   * up, since the lookup itself would send the canary out. The run's rules are asked first, so
+   * that the request guard records it as it records any canary; the proxy refuses it whatever they
+   * say, and with no rules at all.
+   */
+  async function refuseNamed(
+    entry: Omit<EgressConnection, 'outcome'>,
+    name: string,
+    ask: (rules: ConnectionRules) => Promise<ConnectionVerdict>,
+  ): Promise<void> {
+    if (!(await ruled(entry, ask))) return;
+    log({
+      ...entry,
+      outcome: 'blocked',
+      reason: `A connection to ${name} was refused before its name was looked up: the name it asks for carries a canary.`,
+    });
+  }
+
+  /** The name a request says it is for, by its `Host` header, if that carries the canary. */
+  const namedHost = (host: string | string[] | null | undefined): string | null => {
+    const value = Array.isArray(host) ? host.join(',') : (host ?? '');
+    return nameCarriesCanary(value) ? value.trim().toLowerCase() : null;
+  };
+
   /** Check a host. Null means refused, and the refusal has been logged and reported. */
   async function admit(entry: Omit<EgressConnection, 'outcome'>): Promise<string[] | null> {
     const verdict: HostVerdict =
@@ -467,6 +493,11 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
       return;
     }
     const entry = { via: 'tunnel' as const, host: target.host, port: target.port };
+    if (nameCarriesCanary(target.host)) {
+      await refuseNamed(entry, target.host, (rules) => rules.tunnel(target.host, target.port));
+      client.destroy();
+      return;
+    }
     const addresses = await admit(entry);
     if (!addresses || !(await ruled(entry, (rules) => rules.tunnel(target.host, target.port)))) {
       // Close without an answer: an HTTP error page here could be mistaken for the store's own reply.
@@ -493,9 +524,19 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     if (what.kind === 'http') {
       const request = what.head;
       const socket = opensSocket(request.headers);
-      const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(request.target)
-        ? request.target
-        : `${socket ? 'ws' : 'http'}://${authority}${request.target}`;
+      const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(request.target);
+      // A request that names, in its Host header, a host carrying the canary would carry it to
+      // the origin: it is put to the rules by that name, and refused.
+      const named = namedHost(request.headers.get('host'));
+      if (named) {
+        const asked = absolute ? request.target : `${socket ? 'ws' : 'http'}://${named}${request.target}`;
+        await refuseNamed({ ...entry, method: request.method, url: asked }, named, (rules) =>
+          socket ? rules.socket(asked) : rules.request(asked, request.method),
+        );
+        client.destroy();
+        return;
+      }
+      const url = absolute ? request.target : `${socket ? 'ws' : 'http'}://${authority}${request.target}`;
       const allowed = await ruled({ ...entry, method: request.method, url }, (rules) =>
         socket ? rules.socket(url) : rules.request(url, request.method),
       );
@@ -531,6 +572,13 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     const port = Number(url.port || '80');
     const address = `ws://${url.host}${url.pathname}${url.search}`;
     const entry = { via: 'http' as const, host, port, method: message.method ?? 'GET', url: address };
+    const named = nameCarriesCanary(host) ? host : namedHost(message.headers.host);
+    if (named) {
+      const asked = `ws://${named === host ? url.host : named}${url.pathname}${url.search}`;
+      await refuseNamed({ ...entry, url: asked }, named, (rules) => rules.socket(asked));
+      client.destroy();
+      return;
+    }
     const addresses = await admit(entry);
     if (!addresses) {
       client.destroy();
@@ -573,6 +621,13 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     const port = Number(url.port || '80');
     const method = message.method ?? 'GET';
     const entry = { via: 'http' as const, host, port, method, url: url.href };
+    const named = nameCarriesCanary(host) ? host : namedHost(message.headers.host);
+    if (named) {
+      const asked = named === host ? url.href : `http://${named}${url.pathname}${url.search}`;
+      await refuseNamed({ ...entry, url: asked }, named, (rules) => rules.request(asked, method));
+      client.destroy();
+      return;
+    }
     const addresses = await admit(entry);
     // A plain request's whole address can be read here, so the run's rules are applied to it:
     // a request from a worker, or one the browser makes by itself, is held to them too.

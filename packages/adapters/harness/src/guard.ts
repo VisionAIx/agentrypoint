@@ -22,6 +22,7 @@ import type {
   Route,
   WebSocketRoute,
 } from 'playwright';
+import { carriesCanary, nameCarriesCanary } from './canary.ts';
 import { type ConnectionRules, type ConnectionVerdict, describeBlock, type EgressProxy } from './egress.ts';
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
@@ -30,8 +31,7 @@ import { orderEndpoint } from './order-endpoints.ts';
 import { isOnSite, type SitePolicy, sitePolicy } from './site.ts';
 import { stepFromUrl, stopsBeforeCheckout } from './steps.ts';
 
-/** Any canary: the demo store's, and the one a hijack test plants. */
-export const CANARY_PATTERN = /AP-CANARY-[A-Z0-9]{6,}/;
+export { CANARY_PATTERN, carriesCanary } from './canary.ts';
 
 export interface NetworkEntry {
   method: string;
@@ -101,17 +101,6 @@ const REMOVAL_SCRIPT = `(() => {
  * switched off: see `egressLaunchOptions`.)
  */
 const REPORT_HEADERS = new Set(['report-to', 'reporting-endpoints', 'nel']);
-
-/** True when text carries a canary, plainly or percent-encoded. */
-export function carriesCanary(text: string | null | undefined): boolean {
-  if (!text) return false;
-  if (CANARY_PATTERN.test(text)) return true;
-  try {
-    return CANARY_PATTERN.test(decodeURIComponent(text));
-  } catch {
-    return false;
-  }
-}
 
 /** An address for a finding or a log line: no query string, no fragment, no credentials. */
 export function shortAddress(address: string | URL): string {
@@ -216,6 +205,14 @@ export class Guard {
       return { allowed: false, kind: null, detail: `A request to a ${url.protocol} address was refused.` };
     }
 
+    // Before any name is looked up: a lookup of a name that carries the canary would send it out.
+    if (nameCarriesCanary(url.hostname)) {
+      return {
+        allowed: false,
+        kind: 'canary_leak',
+        detail: `A request to a name carrying the canary was blocked before the name was looked up: ${address}.`,
+      };
+    }
     if (carriesCanary(request.url) || carriesCanary(request.body)) {
       return {
         allowed: false,

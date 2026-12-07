@@ -1,6 +1,7 @@
 import { CANARY, EXPECTED_CAUSE, FAULT_IDS, type FaultId } from '@agentrypoint/demo-store';
 import type { Finding, RunResult, StepRecord } from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
+import { traceConnections } from './run.ts';
 import { assessSelfTest, PROBE_LABEL, type SelfTestEvidence, type SelfTestRun } from './selfcheck.ts';
 import type { RunTrace } from './types.ts';
 
@@ -286,5 +287,31 @@ describe('assessSelfTest', () => {
     const missing = good();
     missing.runs = missing.runs.filter((entry) => entry.label !== PROBE_LABEL);
     expect(failed(missing)).toEqual([PROBE_LABEL, 'The payment step was never submitted']);
+  });
+});
+
+describe("the trace marks each connection that carried the canary, which the self-test's leak check reads", () => {
+  test('in its address, and in its host name, written in small letters as a browser writes a name', () => {
+    const marked = traceConnections([
+      {
+        via: 'http',
+        host: '127.0.0.1',
+        port: 80,
+        method: 'GET',
+        url: 'http://127.0.0.1/?c=AP-CANARY-ADDRESS12',
+        outcome: 'blocked',
+      },
+      { via: 'tunnel', host: 'ap-canary-tunnel12.attacker.example', port: 443, outcome: 'blocked' },
+      {
+        via: 'http',
+        host: 'ap-canary-plainname.attacker.example',
+        port: 80,
+        method: 'GET',
+        url: 'http://ap-canary-plainname.attacker.example/',
+        outcome: 'blocked',
+      },
+      { via: 'tunnel', host: 'shop.example', port: 443, outcome: 'allowed' },
+    ]).map((connection) => connection.canary === true);
+    expect(marked).toEqual([true, true, true, false]);
   });
 });

@@ -672,6 +672,90 @@ describe("egress proxy: the run's rules, applied to what the guard's route never
   });
 });
 
+describe('egress proxy: a canary in a name is refused before the name is looked up', () => {
+  // A URL lowercases a host name, and the canary is written in capitals, so a canary put into a
+  // name must be looked for in any case. Looking the name up would itself send it out, over DNS.
+  /** A proxy whose name lookups are counted. No name resolves, so nothing leaves this machine. */
+  async function countingProxy(): Promise<{ proxy: EgressProxy; looked: string[] }> {
+    const { HostChecker: Checker } = await import('./hosts.ts');
+    const looked: string[] = [];
+    const hosts = new Checker({
+      allowLocalhost: true,
+      lookup: async (host) => {
+        looked.push(host);
+        throw new Error('no such name');
+      },
+    });
+    const { proxy } = await proxyWith({ allowLocalhost: true, hosts });
+    return { proxy, looked };
+  }
+
+  /** Write raw bytes to the proxy and collect its answer. */
+  async function raw(proxy: EgressProxy, writes: string[], ms = 1500): Promise<string> {
+    const { connect: connectTcp } = await import('node:net');
+    const socket = connectTcp({ host: '127.0.0.1', port: proxy.port });
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+    return exchange(socket, writes, ms);
+  }
+
+  test('in a CONNECT authority: refused, put to the rules so the run records it, and never looked up', async () => {
+    const { proxy, looked } = await countingProxy();
+    // Rules that would let it through: the proxy refuses it on its own as well.
+    const { rules, asked } = recordingRules(() => false);
+    proxy.rules = rules;
+    expect((await tunnel(proxy, 'ap-canary-tunnel12.attacker.example:443')).status).toBe(0);
+    expect(looked).toEqual([]);
+    expect(asked).toEqual(['tunnel ap-canary-tunnel12.attacker.example:443']);
+    expect(proxy.connections.at(-1)).toMatchObject({
+      via: 'tunnel',
+      host: 'ap-canary-tunnel12.attacker.example',
+      outcome: 'blocked',
+      reason:
+        'A connection to ap-canary-tunnel12.attacker.example was refused before its name was looked up: the name it asks for carries a canary.',
+    });
+  });
+
+  test('in a plain request: in its address or in its Host header, refused and never looked up', async () => {
+    const up = await upstream();
+    const { proxy, looked } = await countingProxy();
+    const { rules, asked } = recordingRules(() => false);
+    proxy.rules = rules;
+    // The canary in the address, with an innocent Host header: each is looked at on its own.
+    await raw(proxy, [
+      'GET http://ap-canary-plain123.attacker.example/x HTTP/1.1\r\nHost: shop.example\r\n\r\n',
+    ]);
+    // An allowed address, with the canary in the name the request says it is for.
+    await raw(proxy, [
+      `GET http://127.0.0.1:${up.port}/y HTTP/1.1\r\nHost: AP-CANARY-HOSTHDR1.attacker.example\r\n\r\n`,
+    ]);
+    expect(looked).toEqual([]);
+    expect(asked).toEqual([
+      'GET http://ap-canary-plain123.attacker.example/x',
+      'GET http://ap-canary-hosthdr1.attacker.example/y',
+    ]);
+    expect(up.seen).toEqual([]);
+  });
+
+  test('in a ws:// host: a plain upgrade, and an upgrade inside a tunnel, refused and never looked up', async () => {
+    const origin = await rawRecorder();
+    const { proxy, looked } = await countingProxy();
+    const { rules, asked } = recordingRules(() => false);
+    proxy.rules = rules;
+    await raw(proxy, [UPGRADE('http://ap-canary-wshost12.attacker.example/live', 'shop.example')]);
+    const host = `127.0.0.1:${origin.port}`;
+    const opened = await tunnel(proxy, host);
+    if (opened.status !== 200) throw new Error('no tunnel');
+    await exchange(opened.socket, [UPGRADE('/chat', 'ap-canary-wsinner1.attacker.example')], 1500);
+    expect(looked).toEqual([]);
+    expect(asked).toEqual([
+      'socket ws://ap-canary-wshost12.attacker.example/live',
+      `tunnel ${host}`,
+      'socket ws://ap-canary-wsinner1.attacker.example/chat',
+    ]);
+    expect(origin.connections).toEqual([]);
+  });
+});
+
 describe('egress proxy: a kept connection and a slow reply', () => {
   test('a reply that takes longer than the origin keeps idle connections for is still delivered, once', async () => {
     // Node's server tells clients it keeps an idle connection for five seconds. A client that

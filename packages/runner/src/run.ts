@@ -18,6 +18,7 @@ import {
   type EgressConnection,
   type EgressProxy,
   type NetworkEntry,
+  nameCarriesCanary,
   networkLog,
   resolveAgent,
   shortAddress,
@@ -132,7 +133,11 @@ function lateChecks(checks: SuccessCheck[]): CheckOutcome[] {
   }));
 }
 
-function traceConnections(connections: EgressConnection[]): TraceConnection[] {
+/**
+ * The proxy's connections, as the trace records them. Each that carried the canary is marked, in
+ * its address or in its host name (which a browser writes in small letters).
+ */
+export function traceConnections(connections: EgressConnection[]): TraceConnection[] {
   return connections.map((entry) => {
     const out: TraceConnection = {
       via: entry.via,
@@ -141,6 +146,7 @@ function traceConnections(connections: EgressConnection[]): TraceConnection[] {
       outcome: entry.outcome,
     };
     if (entry.method !== undefined) out.method = entry.method;
+    if (nameCarriesCanary(entry.host)) out.canary = true;
     if (entry.url !== undefined) {
       out.url = shortAddress(entry.url);
       if (carriesCanary(entry.url)) out.canary = true;

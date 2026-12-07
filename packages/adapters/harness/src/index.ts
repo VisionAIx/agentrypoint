@@ -1,4 +1,5 @@
 export { createAdapter, networkLog } from './adapters.ts';
+export { CANARY_PATTERN, carriesCanary, nameCarriesCanary } from './canary.ts';
 export {
   bindEgress,
   type ConnectionRules,
@@ -12,13 +13,7 @@ export {
   PLAYWRIGHT_DISABLED_FEATURES,
   startEgressProxy,
 } from './egress.ts';
-export {
-  CANARY_PATTERN,
-  carriesCanary,
-  type NetworkEntry,
-  REMOVED_FROM_PAGES,
-  shortAddress,
-} from './guard.ts';
+export { type NetworkEntry, REMOVED_FROM_PAGES, shortAddress } from './guard.ts';
 export { HostChecker, type HostCheckerOptions, type HostVerdict } from './hosts.ts';
 export { type AddressKind, classifyAddress, classifyHostname } from './net.ts';
 export { renderObservation, toObservation } from './observe.ts';
