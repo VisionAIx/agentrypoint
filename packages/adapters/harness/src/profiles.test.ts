@@ -99,6 +99,16 @@ describe('resolveAgent', () => {
     });
   });
 
+  test('a scripted agent keeps the name the journey gives it, so two scripts are counted apart', () => {
+    expect(resolveAgent({ harness: 'scripted', profile: 'returning-customer', script: [] }, env)).toEqual({
+      profile: 'returning-customer',
+      label: 'Scripted agent',
+      harness: 'scripted',
+      model: null,
+      fidelity: 'generic',
+    });
+  });
+
   test('the Claude approximation uses its own model, not the default', () => {
     expect(resolveAgent({ harness: 'playwright', profile: 'claude-approximation' }, env)).toEqual({
       profile: 'claude-approximation',

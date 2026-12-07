@@ -103,7 +103,8 @@ function explicitModel(ref: AgentRef): string | null {
 export function resolveAgent(ref: AgentRef, env: Env): AgentIdentity {
   if (ref.harness === 'scripted') {
     return {
-      profile: 'scripted',
+      // A journey may list several scripts. A name given to one keeps its results apart from the others'.
+      profile: ref.profile ?? 'scripted',
       label: 'Scripted agent',
       harness: 'scripted',
       model: null,
