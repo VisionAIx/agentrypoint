@@ -16,10 +16,15 @@ type Env = Record<string, string | undefined>;
 const SECRET_NAME = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)$/i;
 /** A setting that is only named like a secret, or only sits beside one, is left alone if it is this short. */
 const SHORTEST_LIKELY_SECRET = 8;
+/**
+ * No key is this short. A value shorter than this is not a secret that could be told from ordinary
+ * text, and cutting it out would cut the same few letters out of every message.
+ */
+const SHORTEST_KEY = 6;
 
 function collect(env: Env, override?: { baseUrl: string; apiKey: string }): string[] {
   const secrets = new Set<string>();
-  const add = (value: string | undefined, shortest = 1): void => {
+  const add = (value: string | undefined, shortest = SHORTEST_KEY): void => {
     if (value === undefined || value.length < shortest) return;
     secrets.add(value);
     // The same value as it would look inside an address.

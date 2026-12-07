@@ -11,7 +11,16 @@ export const VIDEO_SIZE = { width: 960, height: 600 } as const;
 
 /** A new Chromium process whose every connection goes through the egress proxy. */
 export function launchRunBrowser(proxy: EgressProxy, headed: boolean): Promise<Browser> {
-  return chromium.launch({ headless: !headed, ...egressLaunchOptions(proxy) });
+  return chromium.launch({
+    headless: !headed,
+    ...egressLaunchOptions(proxy),
+    // Left on, Playwright answers a signal by closing every browser and ending the process itself,
+    // before the run has written anything. The caller decides what a signal means: it aborts the
+    // run, which closes its own browser and still writes its result.
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
 }
 
 /** A clean context and one page in it, recording video into `runDir`. */

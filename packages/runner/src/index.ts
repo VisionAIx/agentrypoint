@@ -5,7 +5,13 @@ import type { RunOptions } from './types.ts';
 
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
 export { DEFAULT_TUNING, type RunTuning, tuningFromEnv } from './limits.ts';
-export { runCheckWithTuning, runOnceWithTuning } from './run.ts';
+export { killRunBrowsers, liveBrowserPids } from './processes.ts';
+export {
+  RUN_OVERRUN_LIMIT_SECONDS,
+  runCheckWithTuning,
+  runOnceWithTuning,
+  runTimeBoundSeconds,
+} from './run.ts';
 export type { RunOptions, RunTrace, TraceConnection } from './types.ts';
 export { ENGINE_VERSION } from './version.ts';
 

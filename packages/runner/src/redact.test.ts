@@ -98,6 +98,13 @@ describe('redactor', () => {
     expect(scrub(undefined)).toBeUndefined();
   });
 
+  test('a value too short to be a key is left alone, so it cannot be cut out of every word', () => {
+    const scrub = redactor({ OPENAI_API_KEY: 'k' }, { baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'abc' });
+    expect(scrub('The success checks did not finish: abc of the alphabet')).toBe(
+      'The success checks did not finish: abc of the alphabet',
+    );
+  });
+
   test('with nothing to hide it hands back the very same value', () => {
     const scrub = redactor({ OPENAI_API_KEY: '', PATH: '/usr/bin' });
     const value = { error: 'something failed' };

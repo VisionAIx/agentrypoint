@@ -46,14 +46,24 @@ import {
 } from '@agentrypoint/spec';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { launchRunBrowser, openRunPage } from './browser.ts';
-import { allowance, bounded, effortOf, type RunTuning, screenshotName, within } from './limits.ts';
+import { CLOSE_LIMITS, closeLimitMs, closeRun } from './close.ts';
+import {
+  allowance,
+  bounded,
+  DEFAULT_TUNING,
+  effortOf,
+  JUDGE_LIMIT_MS,
+  LAUNCH_LIMIT_MS,
+  type RunTuning,
+  screenshotName,
+  within,
+} from './limits.ts';
+import { browserPid, forgetBrowser, isAlive, killBrowser, trackBrowser } from './processes.ts';
 import { redactor } from './redact.ts';
 import type { RunOptions, RunTrace, TraceConnection } from './types.ts';
 import { ENGINE_VERSION } from './version.ts';
 
 const SCREENSHOT_MS = 5000;
-const STOP_MS = 3000;
-const CLOSE_MS = 10_000;
 /**
  * Once a run has used up its time, everything still to be tried on the page shares this much: a
  * last screenshot, the checks and the adapter's own tidying. Closing the browser comes after it.
@@ -171,6 +181,44 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
+/**
+ * How long a run may go on after its journey's time limit, at most. The journey's
+ * `timeout_seconds` bounds the agent's part: opening the site and taking steps. Judging the result
+ * and closing the browser come on top, and together they fit in this.
+ */
+export const RUN_OVERRUN_LIMIT_SECONDS = Math.ceil((JUDGE_LIMIT_MS + closeLimitMs()) / 1000);
+
+/**
+ * The longest a run of this journey can take, start to finish, in seconds. A caller that watches
+ * over runs can use it as its own limit: a run that is still going after this is stuck.
+ */
+export function runTimeBoundSeconds(
+  journey: Pick<Journey, 'limits'>,
+  tuning: RunTuning = DEFAULT_TUNING,
+): number {
+  const judgeMs = tuning.judgeTimeoutMs ?? JUDGE_LIMIT_MS;
+  return journey.limits.timeout_seconds + Math.ceil((judgeMs + closeLimitMs()) / 1000);
+}
+
+/** A model client that says whether a call to the model is in flight. */
+function watched(model: ModelClient): { client: ModelClient; waiting: () => boolean } {
+  let inFlight = 0;
+  return {
+    client: {
+      ref: model.ref,
+      async complete(request) {
+        inFlight++;
+        try {
+          return await model.complete(request);
+        } finally {
+          inFlight--;
+        }
+      },
+    },
+    waiting: () => inFlight > 0,
+  };
+}
+
 export async function runOnceWithTuning(
   journey: Journey,
   agent: AgentRef,
@@ -181,6 +229,8 @@ export async function runOnceWithTuning(
   const runDir = join(opts.outDir, runId);
   const startedAt = new Date().toISOString();
   const clock = performance.now();
+  const judgeLimitMs = tuning.judgeTimeoutMs ?? JUDGE_LIMIT_MS;
+  const launchLimitMs = tuning.launchTimeoutMs ?? LAUNCH_LIMIT_MS;
   // Everything that leaves the run goes through this first: the result, the trace and every event.
   const scrub = redactor(opts.env, opts.modelOverride);
   const emit = (event: RunEvent): void => {
@@ -210,11 +260,21 @@ export async function runOnceWithTuning(
   let late: ((wantMs: number) => number) | null = null;
   /** A start or a step was left running, so the page may be busy with it. */
   let abandoned = false;
+  /** The run is over: a browser that turns up after this is ended on the spot. */
+  let over = false;
 
   let proxy: EgressProxy | null = null;
-  let browser: Browser | null = null;
-  let context: BrowserContext | null = null;
-  let page: Page | null = null;
+  const held: {
+    browser: Browser | null;
+    pid: number | null;
+    context: BrowserContext | null;
+    page: Page | null;
+  } = {
+    browser: null,
+    pid: null,
+    context: null,
+    page: null,
+  };
   let adapter: Adapter | null = null;
 
   try {
@@ -224,27 +284,53 @@ export async function runOnceWithTuning(
 
     adapter = createAdapter(agent.harness);
     if (adapter.status === 'planned') throw new AdapterNotAvailableError(agent.harness);
-    const model = identity.model ? createModelClient(identity.model, opts.env, opts.modelOverride) : null;
-    if (agent.harness === 'playwright' && !model) {
+    const own = identity.model ? createModelClient(identity.model, opts.env, opts.modelOverride) : null;
+    if (agent.harness === 'playwright' && !own) {
       throw new Error(
         'No model is configured for this agent. Set AGENTRYPOINT_MODEL to a provider and model, for example openai/<model>, or name a model for the agent in the journey file.',
       );
     }
-
-    proxy = await startEgressProxy({ allowLocalhost: opts.allowLocalhost === true });
-    browser = await launchRunBrowser(proxy, opts.headed === true);
-    const opened = await openRunPage(browser, proxy, runDir);
-    context = opened.context;
-    page = opened.page;
-    const live = opened.page;
-    const liveContext = opened.context;
+    const model = own ? watched(own) : null;
 
     const deadline = clock + journey.limits.timeout_seconds * 1000;
-    const bounds = () => ({
-      stepMs: tuning.stepTimeoutMs,
+    const bounds = (stepMs: number) => ({
+      stepMs,
       remainingMs: deadline - performance.now(),
       signal: opts.signal,
     });
+
+    // Starting the browser has a limit too, and can be cancelled. A browser that turns up after
+    // the run has given up on it is ended as soon as it does.
+    const egress = await startEgressProxy({ allowLocalhost: opts.allowLocalhost === true });
+    proxy = egress;
+    const opening = (async (): Promise<Page> => {
+      const browser = await launchRunBrowser(egress, opts.headed === true);
+      held.browser = browser;
+      held.pid = await browserPid(browser);
+      if (held.pid !== null) trackBrowser(held.pid);
+      if (over) {
+        if (held.pid !== null) killBrowser(held.pid);
+        await browser.close().catch(() => undefined);
+        throw new Error('The run was over before the browser started.');
+      }
+      const opened = await openRunPage(browser, egress, runDir);
+      held.context = opened.context;
+      held.page = opened.page;
+      return opened.page;
+    })();
+    const launched = await bounded(opening, bounds(launchLimitMs));
+    if (launched.kind === 'failed') throw launched.error;
+    if (launched.kind === 'aborted') throw new Error(CANCELLED);
+    if (launched.kind !== 'done') {
+      throw new Error(
+        launched.kind === 'run_timeout'
+          ? `Chromium had not started when the journey's time limit of ${journey.limits.timeout_seconds} seconds passed.`
+          : `Chromium did not start within ${Math.round(launchLimitMs / 1000)} seconds.`,
+      );
+    }
+    const live = launched.value;
+    const liveContext = held.context as BrowserContext;
+
     /** The page answers. False only after a start or a step was abandoned and the page stayed stuck. */
     let answering = true;
     const outOfTime = async (): Promise<void> => {
@@ -259,11 +345,11 @@ export async function runOnceWithTuning(
         page: live,
         journey,
         agent,
-        model,
+        model: model ? model.client : null,
         runDir,
         allowLocalhost: opts.allowLocalhost === true,
       }),
-      bounds(),
+      bounds(tuning.stepTimeoutMs),
     );
     if (started.kind === 'failed') throw started.error;
     if (started.kind === 'aborted') {
@@ -287,7 +373,7 @@ export async function runOnceWithTuning(
         }
         const at = new Date().toISOString();
         const began = performance.now();
-        const outcome = await bounded(adapter.step(), bounds());
+        const outcome = await bounded(adapter.step(), bounds(tuning.stepTimeoutMs));
         if (outcome.kind === 'failed') throw outcome.error;
         if (outcome.kind === 'aborted') {
           abandoned = true;
@@ -311,7 +397,17 @@ export async function runOnceWithTuning(
           continue;
         }
 
-        // The step is still going and will not be waited for. It is recorded, so the trace shows where the run stuck.
+        // The step ran past its own limit, or the journey's. What it was waiting for decides what
+        // that means. A step that was waiting for the model says nothing about the shop: the page
+        // had loaded and the model had not answered. That is the engine's fault, not a result.
+        if (outcome.kind === 'step_timeout' && model?.waiting()) {
+          abandoned = true;
+          throw new Error(
+            `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`,
+          );
+        }
+
+        // It was waiting for the page. The step is recorded, so the trace shows where the run stuck.
         const ms = Math.round(performance.now() - began);
         await outOfTime();
         const index = steps.length + 1;
@@ -342,7 +438,9 @@ export async function runOnceWithTuning(
     }
     elapsedMs = performance.now() - clock;
 
-    const judge = judgeModel(journey, model, opts);
+    // The judge. The harness is still on the page and its rules still apply: it is removed only
+    // when the run is closed, after the last check and the last screenshot.
+    const judge = judgeModel(journey, own, opts);
     const judging = (): Promise<CheckOutcome[]> =>
       evaluateChecks(live, journey.success, {
         goal: journey.goal,
@@ -355,50 +453,69 @@ export async function runOnceWithTuning(
         ? await within(judging(), wait(LATE_JUDGE_MS), lateChecks(journey.success))
         : lateChecks(journey.success);
     } else {
+      // The checks have a fixed time, and it ends no later than that long after the journey's limit.
+      const now = performance.now();
+      const judgeMs = Math.max(0, Math.min(now + judgeLimitMs, deadline + judgeLimitMs) - now);
       const judged = await bounded(judging(), {
-        stepMs: journey.success.length * 30_000 + 90_000,
+        stepMs: judgeMs,
         remainingMs: Number.MAX_SAFE_INTEGER,
         signal: opts.signal,
       });
       if (judged.kind === 'aborted') throw new Error(CANCELLED);
-      checks = judged.kind === 'done' ? judged.value : lateChecks(journey.success);
+      if (judged.kind === 'failed') throw judged.error;
+      if (judged.kind !== 'done') {
+        // The run finished and could not be judged. That is the engine's fault, not a failed run.
+        throw new Error(
+          `The success checks did not finish within ${Math.round(judgeLimitMs / 1000)} seconds, so the run has no result. This is not a result about the site.`,
+        );
+      }
+      checks = judged.value;
     }
   } catch (error) {
     fault = brief(error);
     endedBy = 'error';
     if (elapsedMs === 0) elapsedMs = performance.now() - clock;
   } finally {
-    if (adapter && adapter.status === 'available') {
+    over = true;
+    const usable = adapter !== null && adapter.status === 'available' ? adapter : null;
+    if (usable) {
       try {
-        const evidence = await adapter.evidence();
+        const evidence = await usable.evidence();
         signals = { ...evidence.signals, ended_by: endedBy, findings: evidence.findings };
         findings = evidence.findings;
       } catch {
         // Evidence that cannot be read is left out; the run's outcome stands.
       }
-      const wait = late as ((wantMs: number) => number) | null;
-      await within(adapter.stop(), wait ? wait(LATE_STOP_MS) : abandoned ? LATE_STOP_MS : STOP_MS, undefined);
-      network = networkLog(adapter);
     }
-    const recording = page?.video() ?? null;
-    // Closing the context is what finishes the video file.
-    if (context) await within(context.close(), CLOSE_MS, undefined);
-    if (recording) {
-      const from = await within(recording.path(), STOP_MS, null);
-      try {
-        if (from && (await stat(from)).size > 0) {
-          await rename(from, join(runDir, 'video.webm'));
-          video = 'video.webm';
-        }
-      } catch {
-        video = null;
-      }
-    }
-    if (browser) await within(browser.close(), CLOSE_MS, undefined);
-    if (proxy) {
-      connections = traceConnections(proxy.connections);
-      await within(proxy.close(), STOP_MS, undefined);
-    }
+    const recording = held.page?.video() ?? null;
+    const { context, browser, pid } = held;
+    const wait = late as ((wantMs: number) => number) | null;
+    await closeRun(
+      {
+        ...(usable ? { stop: () => usable.stop() } : {}),
+        ...(context ? { closeContext: () => context.close() } : {}),
+        // Closing the context is what finishes the video file.
+        afterContext: async () => {
+          if (!recording) return;
+          const from = await recording.path();
+          if ((await stat(from)).size > 0) {
+            await rename(from, join(runDir, 'video.webm'));
+            video = 'video.webm';
+          }
+        },
+        ...(browser ? { closeBrowser: () => browser.close() } : {}),
+        ...(proxy ? { closeProxy: () => (proxy as EgressProxy).close() } : {}),
+        alive: () => pid !== null && isAlive(pid),
+        kill: () => {
+          if (pid !== null) killBrowser(pid);
+        },
+      },
+      // A run that has used up its time, or was cancelled, does not wait as long for the harness.
+      wait || abandoned ? { ...CLOSE_LIMITS, stopMs: LATE_STOP_MS } : CLOSE_LIMITS,
+    );
+    if (pid !== null) forgetBrowser(pid);
+    if (usable) network = networkLog(usable);
+    if (proxy) connections = traceConnections(proxy.connections);
   }
 
   const passed = fault === null && checks.length > 0 && checks.every((check) => check.passed);

@@ -8,11 +8,20 @@
 import type { Effort, StepRecord } from '@agentrypoint/spec';
 
 export interface RunTuning {
-  /** How long one step may take before the run is ended as `timeout`. */
+  /** How long one step may take before the run is ended. */
   stepTimeoutMs: number;
+  /** How long all the success checks together may take. Thirty seconds unless set. */
+  judgeTimeoutMs?: number;
+  /** How long Chromium may take to start. Thirty seconds unless set. */
+  launchTimeoutMs?: number;
 }
 
 export const DEFAULT_TUNING: RunTuning = { stepTimeoutMs: 30_000 };
+
+/** How long all the success checks of a run may take together. */
+export const JUDGE_LIMIT_MS = 30_000;
+/** How long Chromium may take to start and open its first page. */
+export const LAUNCH_LIMIT_MS = 30_000;
 
 const MIN_STEP_SECONDS = 5;
 const MAX_STEP_SECONDS = 600;
@@ -26,7 +35,7 @@ export function tuningFromEnv(env: Record<string, string | undefined>): RunTunin
   if (!/^\d+$/.test(text)) return DEFAULT_TUNING;
   const seconds = Number(text);
   if (seconds < MIN_STEP_SECONDS || seconds > MAX_STEP_SECONDS) return DEFAULT_TUNING;
-  return { stepTimeoutMs: seconds * 1000 };
+  return { ...DEFAULT_TUNING, stepTimeoutMs: seconds * 1000 };
 }
 
 export type Bounded<T> =
