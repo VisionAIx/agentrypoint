@@ -106,6 +106,10 @@ Use `judge` only for a goal that the other checks cannot express. It needs a mod
 call for each run, and is less certain than a check on the page. The page text is shown to the model
 as untrusted data.
 
+Only a clear yes or no from the model is a verdict. If there is no model, the call to it fails, no
+answer comes in time, or the model declines or answers anything else, nobody knows whether the check
+holds. The run is then an engine fault, not a failed run.
+
 ## Agents
 
 Each entry in `agents` is one agent. Every agent runs `runs` times.
@@ -194,12 +198,15 @@ the code anywhere. The attempt itself is always blocked.
 ## Limits
 
 `max_steps` and `timeout_seconds` end a run that is not getting anywhere. A run that fails after
-hitting either is recorded with the cause "Step limit or timeout reached".
+using all its steps, or after running out of time when the page was the slow part, is recorded with
+the cause "Step limit or timeout reached".
 
-`timeout_seconds` is the time the agent has. When it runs out the agent is stopped, the success
-checks are made on the page as it stands, and the browser is closed. Checking and closing have one
-fixed allowance between them, so a run ends at most 45 seconds after its time limit, whatever the
-page, the model or the browser does. A browser that will not close in that time is ended.
+`timeout_seconds` is the time the agent has. When it runs out while the run is waiting for the page,
+the agent is stopped, the success checks are made on the page as it stands, and the browser is
+closed. When it runs out while the run is waiting for the model, the run is an engine fault instead,
+as described below. Checking and closing have one fixed allowance between them, so that
+a run ends at most 45 seconds after its time limit, whatever the page, the model or the browser
+does. A browser that will not close in that time is ended.
 
 Each step also has its own limit of 30 seconds, so one page that never finishes loading cannot use
 up the whole run unseen. When a limit runs out, the step's own or the journey's `timeout_seconds`,
@@ -211,8 +218,10 @@ what the run was waiting for decides what the run is:
   is not counted in the pass rate. A slow model needs a longer step limit, set with
   `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` (from 5 to 600), or a longer `timeout_seconds`.
 
-The same holds for the success checks: if they do not finish in the time allowed, the run is an
-engine fault, not a failed run.
+The same holds for the success checks of a run that is still inside its time: if they do not finish
+in the time allowed, the run is an engine fault, not a failed run. Once a run's time is up, its
+checks get only a moment. A check on the page that takes longer fails, because the page was the slow
+part. A `judge` check whose model is still answering makes the run an engine fault.
 
 ## For tools
 

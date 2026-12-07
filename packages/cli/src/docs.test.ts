@@ -384,6 +384,56 @@ describe('the documents', () => {
     );
   });
 
+  test('a limit is the cause only when the page was the slow part, and a judge model that gives no verdict is an engine fault, on every page that describes limits', () => {
+    // The runner's tests hold the behaviour (bounds.test.ts, "the checks of a run whose time is up"
+    // and "a judge model that gives no clear yes or no"). These hold what the documents say about it.
+    const flat = (text: string): string => text.replace(/\s+/g, ' ');
+    // A page that says what a run that hits a limit becomes. Each one must state both exceptions.
+    const describing = [...NAMES, '../README.md'].filter((name) =>
+      /Step limit or timeout reached|`limit_reached`/.test(flat(doc(name))),
+    );
+    expect(describing.sort()).toEqual(['agents-and-models.md', 'failure-causes.md', 'journey-format.md']);
+    for (const name of describing) {
+      const text = flat(doc(name));
+      expect(text, name).toMatch(/model (?:is|was) still answering|waiting for the model/);
+      expect(text, name).toMatch(/`judge` checks?\b[^]{0,120}?still answering/);
+    }
+
+    const limits = flat(section(raw('journey-format.md'), '## Limits', '## '));
+    expect(limits).toContain(
+      'A run that fails after using all its steps, or after running out of time when the page was the slow part, is recorded with the cause "Step limit or timeout reached".',
+    );
+    expect(limits).toContain(
+      'When it runs out while the run is waiting for the model, the run is an engine fault instead',
+    );
+    expect(limits).toContain(
+      'A check on the page that takes longer fails, because the page was the slow part.',
+    );
+    expect(limits).toContain('A `judge` check whose model is still answering makes the run an engine fault.');
+    expect(limits).not.toContain('A run that fails after hitting either is recorded');
+    expect(limits).not.toContain('When it runs out the agent is stopped');
+    expect(flat(doc('journey-format.md'))).toContain(
+      'Only a clear yes or no from the model is a verdict. If there is no model, the call to it fails, no answer comes in time, or the model declines or answers anything else, nobody knows whether the check holds. The run is then an engine fault, not a failed run.',
+    );
+
+    const causes = flat(doc('failure-causes.md'));
+    expect(causes).toContain(
+      '| `limit_reached` | Step limit or timeout reached | The agent ran out of steps, or of time while the page, not the model, was the slow part. |',
+    );
+    expect(causes).toContain(
+      'A limit that ran out while the model was answering is an engine fault, not this cause.',
+    );
+    expect(causes).toContain(
+      "a `judge` check's model gave no clear yes or no, or was still answering when the time for the checks ran out;",
+    );
+    expect(causes).toContain("while a `judge` check's model is still answering");
+    expect(causes).not.toContain('The agent ran out of steps or time before the end of the journey.');
+    expect(causes).not.toContain('the run ended at its step limit or its time limit.');
+    expect(flat(doc('agents-and-models.md'))).toContain(
+      'The model that answers `judge` checks is held to the same rule. If it is still answering when the time for the checks runs out, or gives no clear yes or no, the run is an engine fault, not a failed run.',
+    );
+  });
+
   test('security model: the user-agent and every finding the harness can record are named', () => {
     const text = doc('security.md');
     expect(text).toContain(USER_AGENT);

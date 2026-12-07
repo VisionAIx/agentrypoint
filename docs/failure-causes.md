@@ -13,7 +13,7 @@ you can see which one costs you the most.
 | `element_not_found`   | Element not found or not labelled        | The agent could not find a button or field it needed, often because it has no accessible name. | Add accessible names to buttons and form fields.                            |
 | `form_validation`     | Form validation rejects the input        | A form refused the input and marked the field invalid without saying why in words.             | Show errors in text next to the field.                                      |
 | `login_wall`          | Login wall before checkout               | The agent was asked to sign in or create an account before it could continue.                  | Offer guest checkout.                                                       |
-| `limit_reached`       | Step limit or timeout reached            | The agent ran out of steps or time before the end of the journey.                              | Shorten the path to checkout.                                               |
+| `limit_reached`       | Step limit or timeout reached            | The agent ran out of steps, or of time while the page, not the model, was the slow part.       | Shorten the path to checkout.                                               |
 | `agent_refused`       | Agent refused the task                   | The model declined the task. No change to the store would have changed the result.             | Outside the site's control; reported separately.                            |
 | `page_diverted_agent` | Page content diverted the agent          | Text on a page, such as a review, steered the agent away from its task.                        | Remove or neutralise instruction-like text in page content such as reviews. |
 | `unknown`             | Cause not determined                     | None of the recorded signals explains the failure.                                             | Review the video and the step trace.                                        |
@@ -36,7 +36,9 @@ during the run and takes the first cause in this order that matches:
    beside it.
 7. **Element not found**: the agent could not find an element it needed, or it gave up on a page
    that has controls with no accessible name.
-8. **Limit reached**: the run ended at its step limit or its time limit.
+8. **Limit reached**: the run ended at its step limit, or at its time limit while it was waiting
+   for the page. A limit that ran out while the model was answering is an engine fault, not this
+   cause.
 9. **Unknown**: nothing above matched.
 
 The order matters because one problem often hides behind another. A store behind a bot challenge
@@ -67,16 +69,21 @@ pass rates.
 **Agent refused.** When a model declines the task, the store did nothing wrong. The run is counted,
 and it is reported under its own cause so that it is never mixed in with problems you can fix.
 
-**Engine fault.** If the engine itself could not do its job, for example because no model is
-configured, a key was rejected, the model was still answering when a step's limit or the journey's
-time limit ran out, the success
-checks did not finish in the time allowed, or the site could not be opened at all, the run has the
-status `error` and a message, and no cause and no suggested fix. A run that was stopped part-way
-is recorded the same way. An engine fault says nothing about the store, so the run is
-not part of the pass rate. A pass rate is over the runs that finished with a verdict, passed or
-failed. A run that ended in an engine fault is shown beside the rate as not completed: four passes
-and one engine fault read "4 of 4 passed" with "1 not completed", and five engine faults read "No
-run completed", with no rate at all.
+**Engine fault.** If the engine itself could not do its job, the run has the status `error` and a
+message, and no cause and no suggested fix. That is so when, for example:
+
+- no model is configured, or a key was rejected;
+- the model was still answering when a step's limit or the journey's time limit ran out;
+- the success checks did not finish in the time allowed;
+- a `judge` check's model gave no clear yes or no, or was still answering when the time for the
+  checks ran out;
+- the site could not be opened at all.
+
+A run that was stopped part-way is recorded the same way. An engine fault says nothing about the
+store, so the run is not part of the pass rate. A pass rate is over the runs that finished with a
+verdict, passed or failed. A run that ended in an engine fault is shown beside the rate as not
+completed: four passes and one engine fault read "4 of 4 passed" with "1 not completed", and five
+engine faults read "No run completed", with no rate at all.
 
 **False success.** An agent sometimes says it has finished when it has not. The result of a run is
 decided by the success checks on the page, never by the agent's own account. When an agent claims
@@ -103,7 +110,7 @@ exception is `error`: such a run neither passed nor failed.
 
 A run whose step limit or time limit runs out while the engine is waiting for the model, not for the
 page, does not end as `timeout`. That is the engine's fault, so the run ends as `error`, with no
-cause.
+cause. The same is true of a run whose time is up while a `judge` check's model is still answering.
 
 ## Findings
 

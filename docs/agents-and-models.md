@@ -167,3 +167,7 @@ passes then, is an engine fault: the run is not completed and is not in the pass
 a slow model end that way, raise the step limit, or the journey's `timeout_seconds`. A step that runs
 past its limit while the page is loading ends the run with the cause "Step limit or timeout
 reached", which is a result about the store.
+
+The model that answers `judge` checks is held to the same rule. If it is still answering when the
+time for the checks runs out, or gives no clear yes or no, the run is an engine fault, not a failed
+run.
