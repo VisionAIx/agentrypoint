@@ -83,32 +83,31 @@ function startSlowSite(): Promise<Site> {
   });
 }
 
-/** An OpenAI-compatible endpoint whose model always ends the task. */
-function startFakeModel(): Promise<Site> {
+/** A reply in which the model ends the task and claims to have succeeded. */
+const CLAIMS_SUCCESS = {
+  role: 'assistant',
+  content: null,
+  tool_calls: [
+    {
+      type: 'function',
+      function: {
+        name: 'finish',
+        arguments: JSON.stringify({ success: true, message: 'The t-shirt is in the basket.' }),
+      },
+    },
+  ],
+};
+
+/** A reply in which the model declines the task. */
+const DECLINES = { role: 'assistant', content: null, refusal: 'I cannot help with making purchases.' };
+
+/** An OpenAI-compatible endpoint whose model always gives the same reply. */
+function startFakeModel(message: object = CLAIMS_SUCCESS): Promise<Site> {
   return listen((_path, reply) => {
     reply(
       200,
       'application/json',
-      JSON.stringify({
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: null,
-              tool_calls: [
-                {
-                  type: 'function',
-                  function: {
-                    name: 'finish',
-                    arguments: JSON.stringify({ success: true, message: 'The t-shirt is in the basket.' }),
-                  },
-                },
-              ],
-            },
-          },
-        ],
-        usage: { prompt_tokens: 321, completion_tokens: 12 },
-      }),
+      JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: 321, completion_tokens: 12 } }),
     );
   });
 }
@@ -411,6 +410,30 @@ describe('runOnce', () => {
         effort: { steps: 1, tokens: 333 },
       });
       expect(result.cause).not.toBeNull();
+    } finally {
+      await model.close();
+    }
+  });
+
+  test('a model that refuses ends the run as "refused", filed under its own cause', async () => {
+    const model = await startFakeModel(DECLINES);
+    try {
+      const [journey] = demo('none');
+      const result = await runOnce(
+        journey,
+        { harness: 'playwright', model: 'openai/test-model' },
+        options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'override-key' } }),
+      );
+      expect(result).toMatchObject({
+        status: 'failed',
+        ended_by: 'refused',
+        agent_claim: null,
+        false_success: false,
+        cause: 'agent_refused',
+        fix: { cause: 'agent_refused', title: 'Nothing to change on the store' },
+      });
+      expect(result.steps).toHaveLength(1);
+      expect(model.requests).toHaveLength(1);
     } finally {
       await model.close();
     }
