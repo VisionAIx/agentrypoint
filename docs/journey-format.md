@@ -200,12 +200,14 @@ fixed allowance between them, so a run ends at most 45 seconds after its time li
 page, the model or the browser does. A browser that will not close in that time is ended.
 
 Each step also has its own limit of 30 seconds, so one page that never finishes loading cannot use
-up the whole run unseen. What the step was waiting for decides what the run is:
+up the whole run unseen. When a limit runs out, the step's own or the journey's `timeout_seconds`,
+what the run was waiting for decides what the run is:
 
-- If the page did not answer in time, the run ends as `timeout`. That is a result about the store.
-- If the model did not answer in time, the run is an engine fault. It says nothing about the store
-  and is not counted in the pass rate. A slow model needs a longer step limit: set
-  `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`, from 5 to 600.
+- If it was waiting for the page or the browser, the run ends as `timeout`. That is a result about
+  the store.
+- If it was waiting for the model, the run is an engine fault. It says nothing about the store and
+  is not counted in the pass rate. A slow model needs a longer step limit, set with
+  `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` (from 5 to 600), or a longer `timeout_seconds`.
 
 The same holds for the success checks: if they do not finish in the time allowed, the run is an
 engine fault, not a failed run.

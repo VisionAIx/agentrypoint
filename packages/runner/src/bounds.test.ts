@@ -522,6 +522,75 @@ describe('what ran out of time decides what the run is', () => {
     expect(model.requests).toHaveLength(1);
   });
 
+  test("the journey's own time limit passing while the model is answering is an engine fault too", async () => {
+    // The step limit is far away; the journey's limit is not. The model is the slow part.
+    const model = await site(() => ({ type: 'application/json', body: FINISH, afterMs: 20_000 }));
+    const journey: Journey = {
+      ...demoJourney({ baseUrl: store.url, fault: 'none' }),
+      limits: { max_steps: 10, timeout_seconds: 6 },
+    };
+    const began = performance.now();
+    const result = await runOnceWithTuning(
+      journey,
+      { harness: 'playwright', model: 'openai/slow-model' },
+      options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' } }),
+      { stepTimeoutMs: 60_000 },
+    );
+    expect(performance.now() - began).toBeLessThan(20_000);
+    expect(result).toMatchObject({
+      status: 'error',
+      ended_by: 'error',
+      checks: [],
+      cause: null,
+      cause_reason: null,
+      fix: null,
+      false_success: false,
+    });
+    expect(result.error).toContain(
+      "The journey's time limit of 6 seconds passed while the model was answering (openai/slow-model)",
+    );
+    expect(result.error).toContain('not a result about the site');
+    expect(written(result, 'result.json')).toBe(true);
+  });
+
+  test("the journey's own time limit passing while the page is the slow part is still a timeout", async () => {
+    const slow = await site((path) =>
+      path === '/hang'
+        ? null
+        : { body: '<!doctype html><title>Slow</title><main><h1>Slow</h1><a href="/hang">Next</a></main>' },
+    );
+    const model = await site(() => ({
+      type: 'application/json',
+      body: JSON.stringify({
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ type: 'function', function: { name: 'goto', arguments: '{"url":"/hang"}' } }],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      }),
+    }));
+    const [journey] = journeyOn(`${slow.url}/`, [], {
+      success: [{ text_visible: 'A page that never came' }],
+      limits: { max_steps: 10, timeout_seconds: 6 },
+    });
+    const result = await runOnceWithTuning(
+      journey,
+      { harness: 'playwright', model: 'openai/quick-model' },
+      options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' } }),
+      { stepTimeoutMs: 60_000 },
+    );
+    expect(result).toMatchObject({ status: 'failed', ended_by: 'timeout', cause: 'limit_reached' });
+    expect(result.error).toBeUndefined();
+    expect(result.steps.at(-1)?.note).toBe(
+      "The journey's time limit of 6 seconds passed during this step, so the run was stopped.",
+    );
+  });
+
   test('a page that does not answer, with the same model agent, is still a timeout: that is about the shop', async () => {
     let calls = 0;
     const slow = await site((path) =>

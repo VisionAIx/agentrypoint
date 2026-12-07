@@ -279,7 +279,7 @@ describe('the documents', () => {
     const format = doc('journey-format.md');
     expect(format).toContain(`a run ends at most ${RUN_OVERRUN_LIMIT_SECONDS} seconds after its time limit`);
     expect(format).toContain(`Each step also has its own limit of ${step} seconds`);
-    expect(format).toContain(`\`AGENTRYPOINT_STEP_TIMEOUT_SECONDS\`, from ${low} to ${high}`);
+    expect(format).toContain(`\`AGENTRYPOINT_STEP_TIMEOUT_SECONDS\` (from ${low} to ${high})`);
     // The bound the document states is the bound the runner exports for a journey.
     expect(runTimeBoundSeconds({ limits: { max_steps: 40, timeout_seconds: 300 } })).toBe(
       300 + RUN_OVERRUN_LIMIT_SECONDS,
@@ -359,6 +359,27 @@ describe('the documents', () => {
       [...section(text, heading, '## ').matchAll(/^\| `([a-z_]+)` \|/gm)].map((match) => match[1] ?? '');
     expect(rows('## How a run ended').sort()).toEqual(Object.keys(endedBy).sort());
     expect(rows('## Findings').sort()).toEqual(Object.keys(FINDING_KINDS).sort());
+  });
+
+  test('a limit that runs out while the model is answering is an engine fault, on every page that describes limits', () => {
+    // The runner's own tests hold the behaviour (bounds.test.ts, "what ran out of time decides what
+    // the run is"). These hold what the documents say about it.
+    const flat = (text: string): string => text.replace(/\s+/g, ' ');
+    const causes = flat(doc('failure-causes.md'));
+    expect(causes).toContain(
+      '| `timeout` | The run, or one step, ran out of time while waiting for the page. |',
+    );
+    expect(causes).toContain(
+      'A run whose step limit or time limit runs out while the engine is waiting for the model, not for the page, does not end as `timeout`.',
+    );
+    expect(causes).toContain('the run ends as `error`, with no cause');
+    const limits = flat(section(raw('journey-format.md'), '## Limits', '## '));
+    expect(limits).toContain("the step's own or the journey's `timeout_seconds`");
+    expect(limits).toContain('If it was waiting for the page or the browser, the run ends as `timeout`.');
+    expect(limits).toContain('If it was waiting for the model, the run is an engine fault.');
+    expect(flat(doc('agents-and-models.md'))).toContain(
+      'or a journey whose time limit passes then, is an engine fault',
+    );
   });
 
   test('security model: the user-agent and every finding the harness can record are named', () => {

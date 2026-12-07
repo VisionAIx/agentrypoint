@@ -428,10 +428,13 @@ export async function runOnceWithTuning(
 
         // The step ran past its own limit, or the journey's. What it was waiting for decides what
         // that means. A step that was waiting for the model says nothing about the shop: the page
-        // had loaded and the model had not answered. That is the engine's fault, not a result.
-        if (outcome.kind === 'step_timeout' && model?.waiting()) {
+        // had loaded and the model had not answered. That is the engine's fault, not a result,
+        // whichever of the two limits ran out.
+        if (model?.waiting()) {
           throw new Error(
-            `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`,
+            outcome.kind === 'step_timeout'
+              ? `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`
+              : `The journey's time limit of ${journey.limits.timeout_seconds} seconds passed while the model was answering (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer time limit for the journey: raise limits.timeout_seconds in the journey file.`,
           );
         }
 

@@ -68,7 +68,8 @@ pass rates.
 and it is reported under its own cause so that it is never mixed in with problems you can fix.
 
 **Engine fault.** If the engine itself could not do its job, for example because no model is
-configured, a key was rejected, the model did not answer within a step's time limit, the success
+configured, a key was rejected, the model was still answering when a step's limit or the journey's
+time limit ran out, the success
 checks did not finish in the time allowed, or the site could not be opened at all, the run has the
 status `error` and a message, and no cause and no suggested fix. A run that was stopped part-way
 is recorded the same way. An engine fault says nothing about the store, so the run is
@@ -91,7 +92,7 @@ Separately from its cause, each run records how it ended.
 | `goal`       | The agent said it had reached the goal, or a script ran to its end.           |
 | `stop_point` | The step named in `stop_before` was reached.                                  |
 | `step_limit` | The run used all its steps.                                                   |
-| `timeout`    | The run ran out of time, or one step did while waiting for the page.          |
+| `timeout`    | The run, or one step, ran out of time while waiting for the page.             |
 | `gave_up`    | The agent said the goal could not be reached, or a script could not carry on. |
 | `refused`    | The model declined the task.                                                  |
 | `error`      | An engine fault, or a run that was stopped. The run was not completed.        |
@@ -100,8 +101,9 @@ How a run ended does not decide whether it passed. A run that ends at its stop p
 the success checks hold there, and a run that ends with `goal` fails if they do not. The one
 exception is `error`: such a run neither passed nor failed.
 
-A step that runs out of time while the engine is waiting for the model, not for the page, does not
-end the run as `timeout`. That is the engine's fault, so the run ends as `error`.
+A run whose step limit or time limit runs out while the engine is waiting for the model, not for the
+page, does not end as `timeout`. That is the engine's fault, so the run ends as `error`, with no
+cause.
 
 ## Findings
 
