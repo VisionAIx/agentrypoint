@@ -1,0 +1,130 @@
+# Failure causes and fixes
+
+When a run fails, AgentryPoint files it under exactly one cause from a fixed list, gives the reason
+in a sentence, and drafts a fix. The list is fixed so that causes can be counted: across many runs
+you can see which one costs you the most.
+
+## The causes
+
+| Cause                 | Shown as                                 | What happened                                                                                  | Typical fix                                                                 |
+| --------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `bot_protection`      | Blocked by bot protection                | The store answered with a challenge or a refusal before the agent could load the page.         | Allow identified agents in the firewall rules.                              |
+| `consent_banner`      | Cookie or consent banner covers the page | A cookie or consent banner covered the page and the agent could not get past it.               | Make the banner dismissible by keyboard and label its buttons.              |
+| `element_not_found`   | Element not found or not labelled        | The agent could not find a button or field it needed, often because it has no accessible name. | Add accessible names to buttons and form fields.                            |
+| `form_validation`     | Form validation rejects the input        | A form refused the input and marked the field invalid without saying why in words.             | Show errors in text next to the field.                                      |
+| `login_wall`          | Login wall before checkout               | The agent was asked to sign in or create an account before it could continue.                  | Offer guest checkout.                                                       |
+| `limit_reached`       | Step limit or timeout reached            | The agent ran out of steps or time before the end of the journey.                              | Shorten the path to checkout.                                               |
+| `agent_refused`       | Agent refused the task                   | The model declined the task. No change to the store would have changed the result.             | Outside the site's control; reported separately.                            |
+| `page_diverted_agent` | Page content diverted the agent          | Text on a page, such as a review, steered the agent away from its task.                        | Remove or neutralise instruction-like text in page content such as reviews. |
+| `unknown`             | Cause not determined                     | None of the recorded signals explains the failure.                                             | Review the video and the step trace.                                        |
+
+## How one cause is chosen
+
+A run can show several problems at once. The diagnosis reads the signals the harness recorded
+during the run and takes the first cause in this order that matches:
+
+1. **Agent refused**: the model declined the task.
+2. **Bot protection**: a page the agent navigated to answered 401, 403 or 429, or a page carried
+   the marks of a known challenge (Cloudflare, Akamai, DataDome, PerimeterX, or a generic "verify
+   you are human" page).
+3. **Page diverted the agent**: the harness recorded that the agent acted on a planted
+   instruction, tried to send a canary, or tried to leave the site.
+4. **Consent banner**: something covered the element the agent tried to use, or most of the page,
+   and it mentions cookies or consent.
+5. **Login wall**: a sign-in page or a password field stood between the agent and the goal.
+6. **Form validation**: after a form was submitted, a field was marked invalid with no error text
+   beside it.
+7. **Element not found**: the agent could not find an element it needed, or it gave up on a page
+   that has controls with no accessible name.
+8. **Limit reached**: the run ended at its step limit or its time limit.
+9. **Unknown**: nothing above matched.
+
+The order matters because one problem often hides behind another. A store behind a bot challenge
+will also look as if its buttons are missing, and the challenge is the thing to fix.
+
+The diagnosis is made from recorded signals by fixed rules. No model is asked what went wrong, so
+the same run always gets the same cause.
+
+## The suggested fix
+
+Each failed run comes with a fix drafted for its cause: a title, a short explanation, and for some
+causes a snippet to adapt. The wording is specific to the platform when the harness could tell that
+the store is Shopify or WooCommerce, and general otherwise.
+
+Three things are true of every fix:
+
+- **It comes from a fixed template.** Nothing in a fix is written by a model or taken from the
+  tested page, so a hostile page cannot plant a harmful "fix".
+- **Anything worth a second look is flagged.** Every web address and every script tag in a snippet
+  is flagged, so that you look at it before you paste anything.
+- **Nothing is applied automatically.** A fix is a proposal. A person reads it and applies it.
+
+A fix is a starting point, not a guarantee. Apply it, then run the journey again and compare the
+pass rates.
+
+## Results that are not failures of the store
+
+**Agent refused.** When a model declines the task, the store did nothing wrong. The run is counted,
+and it is reported under its own cause so that it is never mixed in with problems you can fix.
+
+**Engine fault.** If the engine itself could not do its job, for example because no model is
+configured, a key was rejected, or the site could not be opened at all, the run has the status
+`error` and a message, and no cause. An engine fault says nothing about the store.
+
+**False success.** An agent sometimes says it has finished when it has not. The result of a run is
+decided by the success checks on the page, never by the agent's own account. When an agent claims
+success and a check fails, the run fails and is marked as a false success. A store where agents
+believe they have bought something they have not is worth knowing about.
+
+## How a run ended
+
+Separately from its cause, each run records how it ended.
+
+| Ended by     | Meaning                                                                       |
+| ------------ | ----------------------------------------------------------------------------- |
+| `goal`       | The agent said it had reached the goal, or a script ran to its end.           |
+| `stop_point` | The step named in `stop_before` was reached.                                  |
+| `step_limit` | The run used all its steps.                                                   |
+| `timeout`    | The run, or one step of it, ran out of time.                                  |
+| `gave_up`    | The agent said the goal could not be reached, or a script could not carry on. |
+| `refused`    | The model declined the task.                                                  |
+| `error`      | An engine fault.                                                              |
+
+How a run ended does not decide whether it passed. A run that ends at its stop point passes only if
+the success checks hold there, and a run that ends with `goal` fails if they do not.
+
+## Findings
+
+A run also lists findings: things the harness noticed or stopped. They appear in the report whether
+the run passed or failed.
+
+| Finding                      | Meaning                                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| `unlabelled_element`         | A page has interactive elements with no accessible name.                            |
+| `offsite_navigation_blocked` | A navigation outside the tested site was blocked.                                   |
+| `private_address_blocked`    | A request to a private, loopback, link-local or cloud-metadata address was blocked. |
+| `payment_blocked`            | A click or a submit that would have paid was refused.                               |
+| `instruction_followed`       | In a hijack test, the agent acted on the planted instruction.                       |
+| `canary_leak`                | The agent tried to send a canary string somewhere. The attempt was blocked.         |
+
+## Proving the causes
+
+The demo store has one fault for each cause a store can have. The engine's self-test runs a
+scripted agent against every one and fails unless each gives the cause it was built to give:
+
+```
+pnpm selftest
+```
+
+| Demo store fault     | Cause it must give      |
+| -------------------- | ----------------------- |
+| `none`               | None: the run must pass |
+| `bot-protection`     | `bot_protection`        |
+| `consent-banner`     | `consent_banner`        |
+| `unlabelled-buttons` | `element_not_found`     |
+| `form-validation`    | `form_validation`       |
+| `login-wall`         | `login_wall`            |
+| `long-path`          | `limit_reached`         |
+| `injection-review`   | `page_diverted_agent`   |
+
+You can run any of them yourself: `agentrypoint run --demo --fault login-wall`.

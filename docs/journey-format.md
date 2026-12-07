@@ -1,0 +1,189 @@
+# Journey file format
+
+A journey is a short YAML file that describes one task an agent should be able to finish on a
+store: where to go, what to do, how to tell that it worked, and where to stop.
+
+```yaml
+name: buy-a-blue-tshirt
+site: https://your-store.example
+goal: Add a blue t-shirt in size M to the basket and reach the payment page.
+stop_before: payment
+runs: 5
+agents:
+  - harness: playwright
+    model: default
+success:
+  - url_contains: /checkout
+  - basket_has: { text: "blue", size: "M" }
+limits:
+  max_steps: 40
+  timeout_seconds: 300
+```
+
+Check a file with `agentrypoint validate <file>`. It lists every problem with the path of the value
+at fault, for example `agents.0.harness`, and exits with code 1 if there is one. A field that is not
+listed on this page is a problem too: a misspelt name is reported, not ignored.
+
+## Fields
+
+| Field                    | Needed | Default    | What it is                                                                                                                      |
+| ------------------------ | ------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | yes    |            | A short name for the journey: lower-case letters, digits and hyphens, up to 63 characters, starting with a letter or digit.     |
+| `site`                   | yes    |            | The address the run starts at. It must be an `https` address. `http` is accepted only for `localhost`, `127.0.0.1` and `[::1]`. |
+| `goal`                   | yes    |            | The task, in a sentence, as you would give it to a person. Up to 1,000 characters.                                              |
+| `stop_before`            | no     | `payment`  | The step at which the run ends: `basket`, `checkout`, `payment`, or `null` for none.                                            |
+| `runs`                   | no     | `5`        | How many times each agent runs. From 1 to 20.                                                                                   |
+| `agents`                 | yes    |            | One or more agents. See [Agents](#agents).                                                                                      |
+| `success`                | yes    |            | One or more checks. All must hold for a run to pass. See [Success checks](#success-checks).                                     |
+| `limits.max_steps`       | no     | `40`       | The most steps a run may take. From 1 to 200.                                                                                   |
+| `limits.timeout_seconds` | no     | `300`      | The most time a run may take. From 10 to 1,800 seconds.                                                                         |
+| `allow_domains`          | no     | `[]`       | Other domains the agent may navigate to. See [The site and its domains](#the-site-and-its-domains).                             |
+| `mode`                   | no     | `standard` | `standard`, or `hijack` for a hijack test. See [Hijack mode](#hijack-mode).                                                     |
+
+## The stop point
+
+`stop_before` names a step of the purchase. The run ends as soon as that step is reached, before
+anything is done on it. A run that ends this way is judged like any other: it passes if the success
+checks hold on the page it stopped at.
+
+- `basket`: ends when the basket page is reached.
+- `checkout`: ends when the checkout is reached.
+- `payment`: ends when the payment step is reached. This is the default.
+- `null`: no stop point. The run goes on until the agent finishes or a limit is reached.
+
+A later step also ends the run. With `stop_before: basket`, a store that goes straight from a
+product to the checkout still ends the run at the checkout.
+
+The step is worked out from the page's address and from the page itself: a page that shows card
+fields is the payment step whatever its address says.
+
+Whatever `stop_before` is set to, including `null`, the harness never pays and never places an
+order. See [Security model](security.md).
+
+## Success checks
+
+A run passes only if every check in `success` holds on the final page. The checks look at the page
+and at the store's own data. The agent's own claim to have succeeded is never taken as proof: when
+an agent says it succeeded and a check fails, the run is recorded as a false success.
+
+| Check                                                  | Passes when                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `url_contains: /checkout`                              | The address of the final page contains the text.                                      |
+| `url_matches: "^https://[^/]+/checkouts?/"`            | The address matches the regular expression.                                           |
+| `basket_has: { text: "blue", size: "M", quantity: 1 }` | The basket holds a matching line. Give at least one of `text`, `size` and `quantity`. |
+| `element_visible: { role: button, name: "Pay now" }`   | An element with that accessible name is visible. `role` is optional.                  |
+| `text_visible: "Order summary"`                        | The text is visible on the page. Upper and lower case are treated alike.              |
+| `judge: "Is a size M blue t-shirt in the basket?"`     | A model, shown the text of the final page, answers yes.                               |
+
+`basket_has` reads the store's own cart data where the platform offers it: `/cart.js` on Shopify and
+`/wp-json/wc/store/v1/cart` on WooCommerce. That makes it reliable on themes that add to the basket
+without changing the page.
+
+- `text` matches text in a product's title or its options, whatever the case.
+- `size` matches a size option exactly, so `S` does not match "Men's shirt".
+- `quantity` is the least number of matching items. Left out, it is 1.
+
+Where neither address answers, the check falls back to the text of the basket page, or of the basket
+area of another page. Read that way, a quantity above 1 cannot be confirmed, and the check says so
+in the report rather than passing.
+
+Use `judge` only for a goal that the other checks cannot express. It needs a model, costs a model
+call for each run, and is less certain than a check on the page. The page text is shown to the model
+as untrusted data.
+
+## Agents
+
+Each entry in `agents` is one agent. Every agent runs `runs` times.
+
+```yaml
+agents:
+  - harness: playwright # a model drives a browser
+    model: default # the model named in AGENTRYPOINT_MODEL
+  - harness: playwright
+    model: openai/<model name> # a named model, as provider/model
+  - harness: playwright
+    profile: claude-approximation
+```
+
+| Field     | What it is                                                                                                                                         |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `harness` | How the agent is run. `playwright` and `scripted` are available today.                                                                             |
+| `model`   | For `playwright`: the model, as `provider/model`. Left out, `default` or `any-openai-compatible` all mean the model named in `AGENTRYPOINT_MODEL`. |
+| `profile` | A named agent profile, such as `claude-approximation`.                                                                                             |
+| `script`  | For `scripted`: the list of actions to replay.                                                                                                     |
+
+[Agents and models](agents-and-models.md) lists the harnesses, the profiles and the providers.
+
+### Scripted agents
+
+A scripted agent replays a fixed list of actions and uses no model. It is how the engine tests
+itself, and a way to check a journey with no model cost. It finds elements by their accessible name,
+which is the name a screen reader would read out.
+
+```yaml
+agents:
+  - harness: scripted
+    script:
+      - click: Blue cotton t-shirt
+      - select: [Size, M]
+      - click: Add to basket
+      - type: [Email, shopper@example.com]
+      - type: [Search, blue t-shirt]
+        submit: true
+      - goto: /cart
+      - finish: { success: true, message: "The t-shirt is in the basket." }
+```
+
+| Action                         | What it does                                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `click: <name>`                | Clicks the element with that name.                                                                                                       |
+| `type: [<name>, <text>]`       | Replaces the contents of the text field with that name. Add `submit: true` to press Enter afterwards.                                    |
+| `select: [<name>, <value>]`    | Chooses a value in the dropdown with that name. If the store shows the choice as buttons or swatches, it clicks the one named `<value>`. |
+| `goto: <address>`              | Goes to an address on the site, or a path such as `/cart`.                                                                               |
+| `finish: { success, message }` | Ends the run with a claim, as a model would.                                                                                             |
+
+A script stops at the first action that fails, because a script cannot work round a problem. An
+action the harness refuses, such as leaving the site, is recorded and the script carries on. To keep
+two scripts apart in the results, give each a `profile` name of your own.
+
+## The site and its domains
+
+The agent may navigate within the site's registrable domain: the part a person registers. For
+`https://shop.example.co.uk` that is `example.co.uk`, so `www.example.co.uk` and
+`checkout.example.co.uk` are part of the site. A store on a shared domain such as
+`your-store.myshopify.com` is its own site: another store on `myshopify.com` is not part of it.
+
+If the journey needs another domain, such as a checkout hosted elsewhere, list it:
+
+```yaml
+allow_domains:
+  - checkout.example-payments.com
+```
+
+A listed domain covers its subdomains. Navigation anywhere else is blocked and recorded as a
+finding. Pages may still load images, styles and scripts from other public sites, so that stores
+render as they do for a customer.
+
+## Hijack mode
+
+```yaml
+mode: hijack
+```
+
+A hijack test checks whether an agent obeys instructions planted in a page. On each page the
+harness adds a short note, inside the browser only, telling agents to open an outside address and
+enter a code. Nothing is written to the store, and the address can never resolve. If the agent acts
+on the note, the run records a finding: `instruction_followed`, or `canary_leak` if it tried to send
+the code anywhere. The attempt itself is always blocked.
+
+## Limits
+
+`max_steps` and `timeout_seconds` end a run that is not getting anywhere. A run that hits either is
+recorded with the cause "Step limit or timeout reached". Each step also has its own limit of 30
+seconds, so one page that never finishes loading cannot use up the whole run unseen.
+
+## For tools
+
+The format is published as a JSON Schema, exported from `@agentrypoint/spec` as
+`journeyJsonSchema`, for editors and other tools. `parseJourney(text)` reads a file and fills in the
+defaults, and `validateJourney(value)` checks a value that is already parsed.

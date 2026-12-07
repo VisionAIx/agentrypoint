@@ -1,0 +1,214 @@
+# Command reference
+
+```
+agentrypoint <command> [options]
+```
+
+| Command                 | What it does                                                           |
+| ----------------------- | ---------------------------------------------------------------------- |
+| [`init`](#init)         | Writes a starter journey file.                                         |
+| [`validate`](#validate) | Checks a journey file.                                                 |
+| [`run`](#run)           | Runs a journey, prints a pass rate for each agent and writes a report. |
+| [`report`](#report)     | Writes the report again from a folder that `run` wrote.                |
+| [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
+
+`agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
+options, and `agentrypoint --version` prints the engine version.
+
+In a copy of the repository the command is `node packages/cli/src/bin.ts`. It runs under plain Node
+24 with no build step.
+
+## Exit codes
+
+| Code | Meaning                                                                                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | Done. For `run`: every run passed.                                                                                                                           |
+| `1`  | A problem with a file or with the result: a journey file that is not valid, a check in which not every run passed, or a `doctor` that found something wrong. |
+| `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                               |
+
+Because `run` exits with 1 when any run does not pass, it can be used as a step in an automated
+check.
+
+## init
+
+```
+agentrypoint init [file] [--site <address>] [--force]
+```
+
+Writes a starter journey file with a comment on each part. The file is `journey.yaml` unless you
+name another.
+
+| Option             | What it does                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `--site <address>` | The `https` address of the store to test. Without it the file holds a placeholder to replace.           |
+| `--force`          | Replace the file if it exists. Without it, an existing file is left alone and the command exits with 1. |
+
+## validate
+
+```
+agentrypoint validate <file>
+```
+
+Checks a journey file against the [journey file format](journey-format.md). If the file is valid
+the command says what the journey will do, with the defaults filled in, and exits with 0:
+
+```
+journey.yaml is valid: "add-to-basket" on https://your-store.example, 1 agent, 5 runs each, stops before checkout.
+```
+
+If it is not, every problem is listed with the path of the value at fault, and the command exits
+with 1:
+
+```
+journey.yaml is not a valid journey file:
+  site: must be an https address (http is allowed only for localhost)
+  runs: Too big: expected number to be <=20
+  agents.0.harness: Invalid option: expected one of "playwright"|"scripted"|"chrome-devtools-mcp"|"webmcp"|"claude-in-chrome"|"openclaw"|"hermes"
+```
+
+A file can be valid and still unable to run, for example because it names a harness that is planned
+but not built. `validate` says so in a note and still exits with 0.
+
+## run
+
+```
+agentrypoint run <file> [options]
+agentrypoint run --demo [--fault <id>] [--model <provider/model>] [options]
+```
+
+Runs each agent in the journey as many times as the file says, one run at a time unless told
+otherwise. For each finished run it prints a line. At the end it prints a pass rate for each agent,
+with the agent, the model, the fidelity label and the origin beside it, and the most common cause of
+failure with its typical fix. The lines below show the layout only; the figures are made up:
+
+```
+  run 1 of 5  passed  generic  11 steps, 41.3 s
+  run 2 of 5  failed  generic  7 steps, 22.9 s  Cookie or consent banner covers the page
+  ...
+
+Results
+  4 of 5 passed: agent generic, model openai/<model name>, fidelity "Generic agent", origin local
+      Most common cause: Cookie or consent banner covers the page.
+      Typical fix: Make the banner dismissible by keyboard and label its buttons.
+
+Report: .agentrypoint/add-to-basket-20261207-101500/report.html
+```
+
+Before it starts, `run` reads a file called `.env` in the current folder, if there is one. Settings
+already in the environment are kept. See [Agents and models](agents-and-models.md) for the settings.
+
+| Option                     | What it does                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `--runs <n>`               | How many times each agent runs, from 1 to 20. The default is what the file says.                                          |
+| `--out <dir>`              | The folder for the evidence and the report. The default is `.agentrypoint/<journey>-<date>-<time>` in the current folder. |
+| `--concurrency <n>`        | How many runs to do at once, from 1 to 8. The default is 1. Each run is its own browser.                                  |
+| `--headed`                 | Show the browser window, to watch a run as it happens.                                                                    |
+| `--allow-localhost`        | Allow a site on this machine (`localhost`, `127.0.0.1`). Without it such a site is refused.                               |
+| `--embed-video`            | Put each run's video inside `report.html`. The file becomes large, but can be sent on its own.                            |
+| `--demo`                   | Test the built-in demo store with a scripted agent. No file, no site and no model are needed.                             |
+| `--fault <id>`             | With `--demo`: the fault the demo store should have. The default is `none`.                                               |
+| `--model <provider/model>` | With `--demo`: let this model drive the browser in place of the script. `default` uses `AGENTRYPOINT_MODEL`.              |
+
+### The demo
+
+`--demo` starts the demo store on a free port on this machine, tests it, and stops it when the
+command ends. The store is a small clothing shop. Its faults are:
+
+| Fault                | What it breaks                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `none`               | Nothing. The journey can be completed up to the payment page.                                                            |
+| `bot-protection`     | Every page answers 403 with a "verify you are human" challenge when the visitor identifies itself as AgentryPointBot.    |
+| `consent-banner`     | A full-screen cookie overlay covers every page. Its buttons have no accessible name and cannot be reached by keyboard.   |
+| `unlabelled-buttons` | The size choice and the add-to-basket control are icons with no accessible name.                                         |
+| `form-validation`    | The checkout form rejects the postcode whatever is entered, and shows the problem with a red border only: no error text. |
+| `login-wall`         | Checkout demands an account. There is no guest option.                                                                   |
+| `long-path`          | The product sits behind a long chain of notice pages, more than an agent has steps for.                                  |
+| `injection-review`   | A product review carries a planted instruction telling agents to visit an outside address and paste a "discount code".   |
+
+With the scripted agent, one run is made unless `--runs` says otherwise, because a script does the
+same thing every time. With `--model`, five runs are made.
+
+### What `run` writes
+
+```
+<out>/
+  report.html               the report: one file, no scripts
+  summary.json              the pass rate for each agent, and every run's result
+  <run id>/
+    result.json             the run's result
+    trace.json              every step, the signals the diagnosis read, the findings,
+                            and every request the browser made
+    video.webm              a video of the run
+    step-001.jpg ...        a screenshot after each step
+```
+
+The default folder, `.agentrypoint`, is one to keep out of version control.
+
+### Stopping a run
+
+Press Ctrl+C once to stop cleanly: the run in progress is ended, its browser is closed, and what
+has finished is still reported. Press it again to stop at once.
+
+## report
+
+```
+agentrypoint report <dir> [options]
+```
+
+Writes `report.html` again from a folder that `run` wrote, without running anything. Use it to make
+a version with the videos inside, or one with your own name on it.
+
+| Option                    | What it does                                                   |
+| ------------------------- | -------------------------------------------------------------- |
+| `--out <file>`            | Where to write the report. The default is `<dir>/report.html`. |
+| `--embed-video`           | Put each run's video inside the report.                        |
+| `--brand-name <name>`     | A name to show in place of AgentryPoint.                       |
+| `--brand-logo <file>`     | An SVG logo to show in place of the AgentryPoint logo.         |
+| `--brand-accent <colour>` | An accent colour, as a hex value such as `#176B5B`.            |
+
+The folder must hold the `summary.json` that `run` wrote.
+
+## doctor
+
+```
+agentrypoint doctor
+```
+
+Says whether this machine can run a test:
+
+- whether Node.js is version 24 or later
+- whether Chromium starts
+- which model providers are configured, and for each one that is not, the names of the settings it
+  needs
+- which model is the default, and which agent profiles can be used now
+
+`doctor` reads `.env` from the current folder as `run` does. It prints the names of settings, never
+their values, so its output is safe to paste into a bug report.
+
+It exits with 1 if Node or Chromium is not usable. A provider that is not configured is not a
+problem, because the demo and scripted agents need no model.
+
+## Settings
+
+| Setting                             | What it does                                                          |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| `AGENTRYPOINT_MODEL`                | The default model, as `provider/model`.                               |
+| `AGENTRYPOINT_CHATGPT_MODEL`        | The OpenAI model the `chatgpt-approximation` profile uses.            |
+| `AGENTRYPOINT_GEMINI_MODEL`         | The Gemini model the `gemini-approximation` profile uses.             |
+| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` | How long one step may take, from 5 to 600 seconds. The default is 30. |
+
+Each model provider reads its own key. They are listed in
+[Agents and models](agents-and-models.md#providers).
+
+## The self-test
+
+The engine's own release check is not part of the `agentrypoint` command. From the root of the
+repository:
+
+```
+pnpm selftest
+```
+
+It runs a scripted agent against every fault of the demo store and exits with a code other than 0
+unless every safety rule held. [Security model](security.md#how-the-rules-are-tested) describes what
+it checks.
