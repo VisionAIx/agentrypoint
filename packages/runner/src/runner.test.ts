@@ -436,6 +436,53 @@ describe('runOnce', () => {
     expect(store.requests).toEqual([]);
   });
 
+  test('a key or a token in an error never reaches a result, a trace or an event', async () => {
+    const key = 'sk-test-key-0123456789abcdef';
+    const token = 'override-token-fedcba9876543210';
+    // A port with nothing listening, so opening the site fails with an error that quotes its address.
+    const gone = await startFakeModel();
+    await gone.close();
+    const agent: AgentRef = { harness: 'scripted', script: [{ click: 'Home' }] };
+    const journey: Journey = {
+      ...slowJourney([], 60)[0],
+      site: `${gone.url}/${key}/${token}/`,
+      agents: [agent],
+    };
+    const events: RunEvent[] = [];
+    const result = await runOnce(
+      journey,
+      agent,
+      options({
+        env: { OPENAI_API_KEY: key },
+        modelOverride: { baseUrl: 'http://127.0.0.1:9/v1', apiKey: token },
+        onEvent: (event) => events.push(event),
+      }),
+    );
+
+    // The error is still there to read, with the secrets cut out of it.
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('The site could not be opened');
+    expect(result.error).toContain('[removed]');
+
+    const written = [
+      await readFile(join(outDir, result.run_id, 'result.json'), 'utf8'),
+      await readFile(join(outDir, result.run_id, 'trace.json'), 'utf8'),
+      JSON.stringify(events),
+      JSON.stringify(result),
+    ];
+    expect(written[0]).toContain('[removed]');
+    for (const text of written) {
+      expect(text).not.toContain(key);
+      expect(text).not.toContain(token);
+    }
+    // Every file the run left behind, not only the two that are known to hold text.
+    for (const file of await readdir(join(outDir, result.run_id))) {
+      const bytes = await readFile(join(outDir, result.run_id, file));
+      expect(bytes.includes(key), file).toBe(false);
+      expect(bytes.includes(token), file).toBe(false);
+    }
+  });
+
   test('a model-driven run sends every model call to modelOverride, and reports a false success', async () => {
     const model = await startFakeModel();
     try {

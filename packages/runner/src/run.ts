@@ -47,6 +47,7 @@ import {
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { launchRunBrowser, openRunPage } from './browser.ts';
 import { allowance, bounded, effortOf, type RunTuning, screenshotName, within } from './limits.ts';
+import { redactor } from './redact.ts';
 import type { RunOptions, RunTrace, TraceConnection } from './types.ts';
 import { ENGINE_VERSION } from './version.ts';
 
@@ -180,9 +181,11 @@ export async function runOnceWithTuning(
   const runDir = join(opts.outDir, runId);
   const startedAt = new Date().toISOString();
   const clock = performance.now();
+  // Everything that leaves the run goes through this first: the result, the trace and every event.
+  const scrub = redactor(opts.env, opts.modelOverride);
   const emit = (event: RunEvent): void => {
     try {
-      opts.onEvent?.(event);
+      opts.onEvent?.(scrub(event));
     } catch {
       // A listener's fault is not the run's.
     }
@@ -409,7 +412,7 @@ export async function runOnceWithTuning(
     fix = suggestFix(cause, signals);
   }
 
-  const result: RunResult = {
+  const whole: RunResult = {
     run_id: runId,
     journey: journey.name,
     site: journey.site,
@@ -431,9 +434,11 @@ export async function runOnceWithTuning(
     finished_at: new Date().toISOString(),
     engine_version: ENGINE_VERSION,
   };
-  if (fault !== null) result.error = fault;
+  if (fault !== null) whole.error = fault;
+  // No key leaves in error text: what is returned, written and emitted is the cleaned copy.
+  const result = scrub(whole);
 
-  const trace: RunTrace = {
+  const trace: RunTrace = scrub({
     run_id: runId,
     journey: journey.name,
     site: journey.site,
@@ -444,7 +449,7 @@ export async function runOnceWithTuning(
     findings,
     network,
     connections,
-  };
+  });
   try {
     await mkdir(runDir, { recursive: true });
     await writeJson(join(runDir, 'trace.json'), trace);
@@ -452,7 +457,9 @@ export async function runOnceWithTuning(
   } catch (error) {
     // Without its files a run cannot be shown with evidence, so it is not reported as passed or failed.
     result.status = 'error';
-    result.error = `The run's files could not be written: ${brief(error)}${fault ? ` (${fault})` : ''}`;
+    result.error = scrub(
+      `The run's files could not be written: ${brief(error)}${fault ? ` (${fault})` : ''}`,
+    );
   }
 
   emit({ type: 'run_finished', run_id: runId, result });

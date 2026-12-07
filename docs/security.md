@@ -158,8 +158,11 @@ to drive.
   account, never a real customer's. What is typed into a password field is never included in what
   the model is shown.
 - **Keys live in the environment.** A model key is read from the environment or from `.env` and is
-  sent only to its provider. It is never written to a result, a trace or a report, and `doctor`
-  prints names, never values. Do not commit `.env`.
+  sent only to its provider. It is never written to a result, a trace or a report. That does not
+  rest on error messages being careful: before a result, a trace or an event leaves a run, the value
+  of every configured key is cut out of it and replaced with `[removed]`, along with the token and
+  address of a model proxy if one is used. `doctor` prints the names of the settings that hold keys,
+  never a key or a token. Do not commit `.env`.
 - **The browser is clean, not contained.** Each run starts a new Chromium process with an empty
   profile, which is closed afterwards, so nothing carries over between runs and your own browser
   profile is never used. The engine does not put that browser in a container or a virtual machine.
