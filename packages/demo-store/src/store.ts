@@ -53,9 +53,13 @@ function cookie(request: Request, name: string, value: string): string {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
+/**
+ * `connect-src 'self'` is what lets the cart data be read from inside a page, as it can be on a
+ * Shopify or WooCommerce store. Without it the judge could never read `/cart.js` here.
+ */
 function contentSecurityPolicy(allowInlineScript: boolean): string {
   const script = allowInlineScript ? " script-src 'unsafe-inline';" : '';
-  return `default-src 'none'; style-src 'unsafe-inline'; img-src data:;${script} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
+  return `default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'self';${script} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 }
 
 function html(

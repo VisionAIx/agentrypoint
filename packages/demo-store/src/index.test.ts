@@ -259,6 +259,16 @@ describe('with no fault', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
+  test('pages let a same-origin request read the cart data, as a real store does, and nothing else', async () => {
+    // The judge reads /cart.js from inside the page. Without this the cart readers are never exercised.
+    for (const path of ['/f/none/', '/f/none/cart', '/f/consent-banner/']) {
+      const response = await visitor().send('GET', path);
+      const policy = response.headers.get('content-security-policy') ?? '';
+      expect(policy).toContain("connect-src 'self'");
+      expect(policy).not.toMatch(/connect-src[^;]*(\*|https?:)/);
+    }
+  });
+
   test('an oversized form is refused', async () => {
     const response = await visitor().send('POST', '/f/none/cart/add', { id: 'x'.repeat(20_000) });
     expect(response.status).toBe(413);
