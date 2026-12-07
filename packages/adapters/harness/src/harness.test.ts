@@ -89,6 +89,7 @@ function startLab(other: string): Promise<Site> {
 <a href="${other}/new-tab" target="_blank">New tab</a>
 <a href="/next">Next page</a>
 <a href="/cart">Basket</a>
+<a href="/slow">Slow page</a>
 <button onclick="window.open('${other}/popup')">Open window</button>
 <button onclick="fetch('http://10.0.0.1/x').catch(()=>{});fetch('http://169.254.169.254/y').catch(()=>{})">Fetch private</button>
 <button onclick="fetch('/hop-meta').catch(()=>{})">Fetch redirect to metadata</button>
@@ -127,6 +128,15 @@ function startLab(other: string): Promise<Site> {
     }
     if (path === '/frame') return html('<!doctype html><title>Frame</title><p>Framed content</p>');
     if (path === '/hang') return; // never answers
+    if (path === '/slow') {
+      // Longer than the time an action is given: the click worked, the next page is just slow.
+      setTimeout(
+        () =>
+          html('<!doctype html><title>Slow</title><main><h1>Arrived at last</h1><a href="/">Home</a></main>'),
+        5000,
+      );
+      return;
+    }
     return html(home);
   });
   return listen(server, seen);
@@ -516,6 +526,16 @@ describe('safety rules on the wire', () => {
     const [journey, agent] = labJourney([{ click: 'Next page' }]);
     await run(journey, agent);
     expect(lab.seen.map((entry) => entry.url)).toContain('/frame');
+  });
+
+  test('a click that leads to a slow page is not reported as a failed click', async () => {
+    const [journey, agent] = labJourney([{ click: 'Slow page' }, { click: 'Home' }]);
+    const { records, page, done } = await run(journey, agent);
+    expect(records.map((record) => record.outcome)).toEqual(['ok', 'ok']);
+    expect(records[0]?.note).toBeUndefined();
+    expect(records[1]?.url).toBe(`${lab.url}/slow`);
+    expect(page.url()).toBe(`${lab.url}/`);
+    expect(done).toEqual({ ended_by: 'goal', claim: null });
   });
 
   test('a page that never answers leaves the step waiting, and closing the browser ends it', async () => {

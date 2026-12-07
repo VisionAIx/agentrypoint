@@ -1,3 +1,8 @@
+// This file is written against the browser's types. Packages here export their source, so the
+// reference lets any package that imports the harness typecheck without listing the DOM library itself.
+/// <reference lib="dom" />
+/// <reference lib="dom.iterable" />
+
 /**
  * Code that runs inside the tested page. `pageLibrary` is sent to the browser as source text, so it
  * must be self-contained: it may not use anything declared outside its own body.

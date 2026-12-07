@@ -288,7 +288,9 @@ export class Session {
         const handle = await elementFor(page, action.ref);
         if (!handle) return this.#fail('The element is no longer on the page.', target);
         try {
-          await handle.click({ timeout: ACTION_TIMEOUT_MS });
+          // The click is not made to wait for the page it leads to: a slow page is not a failed click.
+          // The next look at the page waits for the navigation, inside the runner's step limit.
+          await handle.click({ timeout: ACTION_TIMEOUT_MS, noWaitAfter: true });
         } catch (error) {
           const covered = /intercepts pointer events/i.test(error instanceof Error ? error.message : '');
           return this.#fail(
@@ -335,7 +337,7 @@ export class Session {
               target,
             );
           }
-          await handle.press('Enter', { timeout: ACTION_TIMEOUT_MS });
+          await handle.press('Enter', { timeout: ACTION_TIMEOUT_MS, noWaitAfter: true });
         } catch (error) {
           return this.#fail(`Typing did not work: ${brief(error)}`, target);
         } finally {
