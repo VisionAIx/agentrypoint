@@ -70,7 +70,8 @@ pass rates.
 and it is reported under its own cause so that it is never mixed in with problems you can fix.
 
 **Engine fault.** If the engine itself could not do its job, the run has the status `error` and a
-message, and no cause and no suggested fix. That is so when, for example:
+message, and no cause, no suggested fix and no false success, and no check is shown as passed or
+failed. That is so when, for example:
 
 - no model is configured, or a key was rejected;
 - the model was still answering when a step's limit or the journey's time limit ran out;
@@ -79,8 +80,8 @@ message, and no cause and no suggested fix. That is so when, for example:
   checks ran out;
 - the site could not be opened at all.
 
-A run that was stopped part-way is recorded the same way. An engine fault says nothing about the
-store, so the run is not part of the pass rate. A pass rate is over the runs that finished with a
+A run that was stopped part-way, or whose files could not be written, is recorded the same way. An
+engine fault says nothing about the store, so the run is not part of the pass rate. A pass rate is over the runs that finished with a
 verdict, passed or failed. A run that ended in an engine fault is shown beside the rate as not
 completed: four passes and one engine fault read "4 of 4 passed" with "1 not completed", and five
 engine faults read "No run completed", with no rate at all.

@@ -215,6 +215,17 @@ export function runTimeBoundSeconds(
   return journey.limits.timeout_seconds + Math.ceil((judgeMs + closeLimitMs()) / 1000);
 }
 
+/**
+ * Every result is finished here, and nowhere else. A run the engine could not finish
+ * (`status: 'error'`) says nothing about the site, so it carries no cause, no fix, no false success
+ * and no passed or failed checks, whichever way it came to be an error: a fault during the run, or
+ * files that could not be written after it.
+ */
+function finalised(result: RunResult): RunResult {
+  if (result.status !== 'error') return result;
+  return { ...result, checks: [], cause: null, cause_reason: null, fix: null, false_success: false };
+}
+
 /** A model client that says whether a call to the model is in flight. */
 function watched(model: ModelClient): { client: ModelClient; waiting: () => boolean } {
   let inFlight = 0;
@@ -585,41 +596,43 @@ export async function runOnceWithTuning(
   }
 
   const passed = fault === null && checks.length > 0 && checks.every((check) => check.passed);
+  const status: RunResult['status'] = fault !== null ? 'error' : passed ? 'passed' : 'failed';
   let cause: FailureCause | null = null;
   let causeReason: string | null = null;
   let fix: Fix | null = null;
-  if (fault === null && !passed && signals) {
+  if (status === 'failed' && signals) {
     const diagnosis = diagnose(signals);
     cause = diagnosis.cause;
     causeReason = diagnosis.reason;
     fix = suggestFix(cause, signals);
   }
 
-  const whole: RunResult = {
-    run_id: runId,
-    journey: journey.name,
-    site: journey.site,
-    agent: identity,
-    origin: opts.origin ?? 'local',
-    status: fault !== null ? 'error' : passed ? 'passed' : 'failed',
-    ended_by: endedBy,
-    agent_claim: claim,
-    false_success: fault === null && isFalseSuccess(claim, checks),
-    checks: fault === null ? checks : [],
-    cause,
-    cause_reason: causeReason,
-    fix,
-    effort: effortOf(steps, elapsedMs),
-    findings,
-    steps,
-    evidence: { video, trace: 'trace.json', screenshots },
-    started_at: startedAt,
-    finished_at: new Date().toISOString(),
-    engine_version: ENGINE_VERSION,
-  };
-  if (fault !== null) whole.error = fault;
   // No key leaves in error text: what is returned, written and emitted is the cleaned copy.
-  const result = scrub(whole);
+  let result = scrub(
+    finalised({
+      run_id: runId,
+      journey: journey.name,
+      site: journey.site,
+      agent: identity,
+      origin: opts.origin ?? 'local',
+      status,
+      ended_by: endedBy,
+      agent_claim: claim,
+      false_success: isFalseSuccess(claim, checks),
+      checks,
+      cause,
+      cause_reason: causeReason,
+      fix,
+      effort: effortOf(steps, elapsedMs),
+      findings,
+      steps,
+      evidence: { video, trace: 'trace.json', screenshots },
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      engine_version: ENGINE_VERSION,
+      ...(fault !== null ? { error: fault } : {}),
+    }),
+  );
 
   const trace: RunTrace = scrub({
     run_id: runId,
@@ -638,11 +651,13 @@ export async function runOnceWithTuning(
     await writeJson(join(runDir, 'trace.json'), trace);
     await writeJson(join(runDir, 'result.json'), result);
   } catch (error) {
-    // Without its files a run cannot be shown with evidence, so it is not reported as passed or failed.
-    result.status = 'error';
-    result.error = scrub(
-      `The run's files could not be written: ${brief(error)}${fault ? ` (${fault})` : ''}`,
-    );
+    // Without its files a run cannot be shown with evidence, so it is not reported as passed or
+    // failed: it is an error like any other, and finished as one.
+    result = finalised({
+      ...result,
+      status: 'error',
+      error: scrub(`The run's files could not be written: ${brief(error)}${fault ? ` (${fault})` : ''}`),
+    });
   }
 
   emit({ type: 'run_finished', run_id: runId, result });

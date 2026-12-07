@@ -434,6 +434,17 @@ describe('the documents', () => {
     );
   });
 
+  test('failure causes: an engine fault has no cause, fix, false success or check verdict, however it came about', () => {
+    // The runner's own tests hold the behaviour (unfinished.test.ts), and the report's tests what it shows.
+    const causes = doc('failure-causes.md').replace(/\s+/g, ' ');
+    expect(causes).toContain(
+      'the run has the status `error` and a message, and no cause, no suggested fix and no false success, and no check is shown as passed or failed.',
+    );
+    expect(causes).toContain(
+      'A run that was stopped part-way, or whose files could not be written, is recorded the same way.',
+    );
+  });
+
   test('security model: the user-agent and every finding the harness can record are named', () => {
     const text = doc('security.md');
     expect(text).toContain(USER_AGENT);

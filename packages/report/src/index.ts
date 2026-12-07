@@ -257,20 +257,29 @@ async function runHtml(run: RunResult, opts: ReportOptions): Promise<string> {
   const claim = run.agent_claim
     ? `${run.agent_claim.success ? 'Said it succeeded' : 'Said it did not succeed'}: ${run.agent_claim.message}`
     : 'The agent made no claim.';
+  // A run the engine could not finish has no verdict: no check passed or failed, and there is no
+  // cause, fix or false success to show, whatever an older result file holds. Its error says why.
+  const finished = run.status !== 'error';
   const failedChecks = run.checks.filter((c) => !c.passed).length;
-  const judged =
-    run.checks.length === 0
+  const judged = !finished
+    ? 'No verdict: the run was not completed'
+    : run.checks.length === 0
       ? 'No checks were run'
       : failedChecks === 0
         ? `All ${run.checks.length} check${run.checks.length === 1 ? '' : 's'} passed`
         : `${failedChecks} of ${run.checks.length} check${run.checks.length === 1 ? '' : 's'} failed`;
-  const cause = run.cause
-    ? `<h3>Cause</h3><p><b>${esc(FAILURE_CAUSES[run.cause].label)}</b>${run.cause_reason ? `<br>${esc(run.cause_reason)}` : ''}</p>`
-    : '';
+  const checks = finished
+    ? checksHtml(run.checks)
+    : '<p>No verdict: the run was not completed, so no check passed or failed.</p>';
+  const cause =
+    finished && run.cause
+      ? `<h3>Cause</h3><p><b>${esc(FAILURE_CAUSES[run.cause].label)}</b>${run.cause_reason ? `<br>${esc(run.cause_reason)}` : ''}</p>`
+      : '';
   const error = run.error ? `<div class="note"><b>Error.</b> ${esc(run.error)}</div>` : '';
-  const falseSuccess = run.false_success
-    ? '<div class="alert" role="alert">False success: the agent said it had succeeded, but at least one success check failed.</div>'
-    : '';
+  const falseSuccess =
+    finished && run.false_success
+      ? '<div class="alert" role="alert">False success: the agent said it had succeeded, but at least one success check failed.</div>'
+      : '';
 
   const steps = await stepsHtml(run, opts.evidenceDir, seen);
   const evidence = await evidenceHtml(run, opts.evidenceDir, opts.embedVideo === true, seen);
@@ -281,10 +290,10 @@ async function runHtml(run: RunResult, opts: ReportOptions): Promise<string> {
     falseSuccess +
     `<div class="compare"><div class="box"><h4>What the agent said</h4><p>${esc(claim)}</p></div>` +
     `<div class="box"><h4>What the judge found</h4><p>${esc(judged)}</p></div></div>` +
-    `<h3>Success checks</h3>${checksHtml(run.checks)}` +
+    `<h3>Success checks</h3>${checks}` +
     cause +
     error +
-    fixHtml(run) +
+    (finished ? fixHtml(run) : '') +
     `<h3>Effort</h3>${effortLine(run.effort)}` +
     findingsHtml(run.findings) +
     `<h3>Steps</h3>${steps}` +

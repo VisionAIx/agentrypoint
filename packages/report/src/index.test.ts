@@ -243,6 +243,45 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
     expect(blocks[1]).not.toContain('scripted-1');
   });
 
+  it('shows no verdict for a run the engine could not finish, whatever its result file holds', async () => {
+    // As a result file from before the rule might hold it: an error that kept its verdicts.
+    const verdicts = fiveRuns().runs[4] as RunResult;
+    const run = fault('run-1', {
+      agent_claim: { success: true, message: 'Bought it.' },
+      false_success: true,
+      checks: verdicts.checks,
+      cause: verdicts.cause,
+      cause_reason: verdicts.cause_reason,
+      fix: verdicts.fix,
+      error: "The run's files could not be written: EISDIR.",
+    });
+    const shown = async (result: RunResult): Promise<string> => {
+      const html = await renderReport(summarise(journey, [result]), { evidenceDir: dir });
+      return html.slice(html.indexOf('<section class="run"'));
+    };
+
+    const section = await shown(run);
+    expect(section).toContain('<span class="chip warn">Not completed</span>');
+    expect(section).toContain('The run&#39;s files could not be written: EISDIR.');
+    expect(section).toContain('No verdict: the run was not completed');
+    expect(section).not.toContain('False success');
+    expect(section).not.toContain('<h3>Cause</h3>');
+    expect(section).not.toContain('The agent could not find the size selector.');
+    expect(section).not.toContain('Suggested fix');
+    expect(section).not.toContain('<span class="chip fail">Failed</span>');
+    expect(section).not.toContain('<span class="chip pass">Passed</span>');
+    expect(section).not.toContain('Basket empty (read from /cart.js)');
+    // What the agent said is still on record: it is not a verdict.
+    expect(section).toContain('Said it succeeded: Bought it.');
+
+    // The same run, finished, shows all of it: what decides is the status, nothing else.
+    const finished = await shown({ ...run, status: 'failed', ended_by: 'gave_up' });
+    expect(finished).toContain('False success');
+    expect(finished).toContain('<h3>Cause</h3>');
+    expect(finished).toContain('Suggested fix');
+    expect(finished).toContain('Basket empty (read from /cart.js)');
+  });
+
   it('applies the same rule to a summary written before the rule existed', async () => {
     const runs = [1, 2, 3, 4].map((n) => makeRun({ run_id: `run-${n}` }));
     runs.push(fault('run-5'));

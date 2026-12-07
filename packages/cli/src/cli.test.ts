@@ -304,6 +304,18 @@ describe('run', () => {
     expect(result.out).toContain(
       '1 run was not completed. It is not in the pass rate and is not a result about the site.',
     );
+    expect(result.out).not.toContain('claimed success');
+    expect(result.out).not.toContain('Most common cause');
+    // The report says what the text says: not completed, no verdict, nothing about the site.
+    const [check] = await readdir(join(cwd, '.agentrypoint'));
+    const html = await readFile(join(cwd, '.agentrypoint', check as string, 'report.html'), 'utf8');
+    const run = html.slice(html.indexOf('<section class="run"'));
+    expect(run).toContain('<span class="chip warn">Not completed</span>');
+    expect(run).toContain('AGENTRYPOINT_MODEL');
+    expect(run).toContain('No verdict: the run was not completed');
+    expect(run).not.toContain('False success');
+    expect(run).not.toContain('<h3>Cause</h3>');
+    expect(run).not.toContain('Suggested fix');
   });
 
   test('a pass rate is over the runs that reached a verdict, and two models on one profile are two agents', async () => {
