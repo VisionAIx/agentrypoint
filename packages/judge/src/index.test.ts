@@ -2,10 +2,12 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ModelClient, ModelRequest, ModelResponse, SuccessCheck } from '@agentrypoint/spec';
 import { type Browser, chromium, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   evaluateChecks,
   isFalseSuccess,
+  JUDGE_NO_VERDICT,
+  JudgeNoVerdictError,
   judgeBasket,
   parseShopifyCart,
   parseWooCart,
@@ -234,29 +236,121 @@ describe('judge check', () => {
     },
   });
 
-  it('fails with "needs a model" when there is none', async () => {
-    const p = await open('none');
-    const out = await one(p, { judge: 'Is there a basket?' });
-    expect(out).toMatchObject({ passed: false, detail: 'needs a model' });
-    await p.close();
-  });
-  it('passes on yes, fails on no, unclear, refusal and error', async () => {
+  it('a clear yes passes and a clear no fails: those are the only verdicts', async () => {
     const p = await open('none');
     const seen: ModelRequest[] = [];
-    expect((await one(p, { judge: 'Is there a basket?' }, model({ text: 'YES' }, seen))).passed).toBe(true);
+    expect(await one(p, { judge: 'Is there a basket?' }, model({ text: 'YES' }, seen))).toMatchObject({
+      passed: true,
+      detail: 'The model answered yes.',
+    });
     expect(seen[0]?.messages[0]?.content).toContain('Welcome to the Shop');
     expect(seen[0]?.messages[0]?.content).toContain('Buy a medium T-shirt');
-    expect((await one(p, { judge: 'q' }, model({ text: 'No.' }))).passed).toBe(false);
-    expect((await one(p, { judge: 'q' }, model({ text: 'Maybe' }))).passed).toBe(false);
-    expect((await one(p, { judge: 'q' }, model({ refused: true }))).passed).toBe(false);
-    const broken: ModelClient = {
-      ref: 'x/y',
-      complete: () => Promise.reject(new Error('boom')),
-    };
-    const err = await one(p, { judge: 'q' }, broken);
-    expect(err.passed).toBe(false);
-    expect(err.detail).toContain('boom');
+    expect(await one(p, { judge: 'q' }, model({ text: 'No.' }))).toMatchObject({
+      passed: false,
+      detail: 'The model answered no.',
+    });
     await p.close();
+  });
+
+  const failing = (message: string): ModelClient => ({
+    ref: 'fake/x',
+    complete: () => Promise.reject(new Error(message)),
+  });
+  // Anything but a clear yes or no means nobody knows whether the check holds. That says nothing
+  // about the shop, so it is never a failed check: the run has no result.
+  it.each([
+    ['there is no model', () => undefined, /No model is configured for judge checks/],
+    [
+      'the call to the model fails (a proxy 429)',
+      () => failing('The openai request failed with status 429.'),
+      /The call to fake\/x failed: The openai request failed with status 429\./,
+    ],
+    [
+      'the call to the model fails (a stale claim, 401)',
+      () => failing('The openai provider rejected the key.'),
+      /The call to fake\/x failed: The openai provider rejected the key\./,
+    ],
+    ['the model refuses', () => model({ refused: true }), /fake\/x declined to answer\./],
+    [
+      'the model gives no clear yes or no',
+      () => model({ text: 'Maybe' }),
+      /fake\/x gave no clear yes or no\./,
+    ],
+    ['the model says nothing', () => model({ text: null }), /fake\/x gave no clear yes or no\./],
+  ])('%s: no verdict, so the checks throw JudgeNoVerdictError', async (_, client, reason) => {
+    const p = await open('none');
+    const caught = await evaluateChecks(p, [{ url_contains: '/' }, { judge: 'q' }], {
+      goal: 'g',
+      model: client(),
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(caught).toBeInstanceOf(JudgeNoVerdictError);
+    const message = (caught as Error).message;
+    expect(message.startsWith(`${JUDGE_NO_VERDICT} `)).toBe(true);
+    expect(message).toMatch(reason);
+    expect(message.endsWith(' This is not a result about the site.')).toBe(true);
+    await p.close();
+  });
+});
+
+describe('judge check: time limits', () => {
+  /** A page that is not a browser: what it says, when it says it. Lets the clock be faked. */
+  const pageSaying = (text: Promise<string>): Page =>
+    ({ evaluate: () => text, url: () => 'https://shop.example/basket' }) as unknown as Page;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a model that does not answer within the judge limit gives no verdict', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const silent: ModelClient = { ref: 'fake/slow', complete: () => new Promise(() => undefined) };
+    const caught = evaluateChecks(pageSaying(Promise.resolve('Your basket')), [{ judge: 'q' }], {
+      goal: 'g',
+      model: silent,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(90_000);
+    const error = await caught;
+    expect(error).toBeInstanceOf(JudgeNoVerdictError);
+    expect((error as Error).message).toBe(
+      `${JUDGE_NO_VERDICT} fake/slow did not answer within 90 seconds. This is not a result about the site.`,
+    );
+  });
+
+  it('a page that hangs while a judge check reads it is a failed check, as it is for a page check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const seen: ModelRequest[] = [];
+    const willing: ModelClient = {
+      ref: 'fake/x',
+      async complete(req) {
+        seen.push(req);
+        return { text: 'YES', tool_call: null, usage: { input_tokens: 1, output_tokens: 1 }, refused: false };
+      },
+    };
+    const work = evaluateChecks(pageSaying(new Promise(() => undefined)), [{ judge: 'q' }], {
+      goal: 'g',
+      model: willing,
+    });
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await work).toMatchObject([
+      { passed: false, detail: 'The check could not run: the check took longer than 90 seconds' },
+    ]);
+    expect(seen).toEqual([]);
+  });
+
+  it('a page check that hangs is still a failed check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const work = evaluateChecks(pageSaying(new Promise(() => undefined)), [{ text_visible: 'Basket' }], {
+      goal: 'g',
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await work).toMatchObject([
+      { passed: false, detail: 'The check could not run: the check took longer than 20 seconds' },
+    ]);
   });
 });
 
@@ -268,13 +362,34 @@ describe('evaluateChecks', () => {
     expect(out.map((o) => o.passed)).toEqual([true, false]);
     expect(out.map((o) => o.check)).toEqual(checks);
     await p.close();
+    // A page that cannot be read fails its checks, a judge check's too: the model is never asked.
+    let asked = 0;
+    const willing: ModelClient = {
+      ref: 'fake/x',
+      async complete() {
+        asked++;
+        return { text: 'YES', tool_call: null, usage: { input_tokens: 1, output_tokens: 1 }, refused: false };
+      },
+    };
     const closed = await evaluateChecks(
       p,
-      [{ text_visible: 'a' }, { basket_has: { text: 'b' } }, { judge: 'q' }],
-      { goal: 'g' },
+      [
+        { text_visible: 'a' },
+        { basket_has: { text: 'b' } },
+        { element_visible: { name: 'c' } },
+        { judge: 'q' },
+      ],
+      { goal: 'g', model: willing },
     );
-    expect(closed).toHaveLength(3);
+    expect(closed).toHaveLength(4);
     expect(closed.every((o) => !o.passed)).toBe(true);
+    expect(closed.map((o) => o.detail.startsWith('The check could not run:'))).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    expect(asked).toBe(0);
   });
 });
 

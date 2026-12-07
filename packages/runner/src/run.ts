@@ -24,7 +24,7 @@ import {
   shortAddress,
   startEgressProxy,
 } from '@agentrypoint/harness';
-import { evaluateChecks, isFalseSuccess } from '@agentrypoint/judge';
+import { evaluateChecks, isFalseSuccess, JudgeNoVerdictError } from '@agentrypoint/judge';
 import { createModelClient } from '@agentrypoint/models';
 import {
   type AgentIdentity,
@@ -477,18 +477,38 @@ export async function runOnceWithTuning(
 
     // The judge. The harness is still on the page and its rules still apply: it is removed only
     // when the run is closed, after the last check and the last screenshot, once the browser has gone.
-    const judge = judgeModel(journey, own, opts);
+    // Its model is watched as the agent's is: checks whose time runs out while the model is answering
+    // say nothing about the site. A judge model that gives no clear yes or no fails the judging
+    // (`JudgeNoVerdictError`), and that is an engine fault on either path below.
+    const chosen = judgeModel(journey, own, opts);
+    const judge = chosen ? watched(chosen) : null;
     const judging = (): Promise<CheckOutcome[]> =>
       evaluateChecks(live, journey.success, {
         goal: journey.goal,
-        ...(judge ? { model: judge } : {}),
+        ...(judge ? { model: judge.client } : {}),
       });
     const wait = late as ((wantMs: number) => number) | null;
     if (wait) {
       // Time is up. A page that still answers gets a moment for its checks, not their usual limits.
-      checks = answering
-        ? await within(judging(), wait(LATE_JUDGE_MS), lateChecks(journey.success))
-        : lateChecks(journey.success);
+      if (!answering) {
+        checks = lateChecks(journey.success);
+      } else {
+        const judged = await bounded(judging(), {
+          stepMs: wait(LATE_JUDGE_MS),
+          remainingMs: Number.MAX_SAFE_INTEGER,
+        });
+        if (judged.kind === 'failed') throw judged.error;
+        if (judged.kind === 'done') {
+          checks = judged.value;
+        } else if (judge?.waiting()) {
+          throw new JudgeNoVerdictError(
+            `The journey's time was up, and ${chosen?.ref} had not answered in the moment left for the success checks.`,
+          );
+        } else {
+          // The page was the slow part: its checks ran out of time, as the run did.
+          checks = lateChecks(journey.success);
+        }
+      }
     } else {
       // The checks have a fixed time, and it ends no later than that long after the journey's limit.
       const now = performance.now();
@@ -502,6 +522,11 @@ export async function runOnceWithTuning(
       if (judged.kind === 'failed') throw judged.error;
       if (judged.kind !== 'done') {
         // The run finished and could not be judged. That is the engine's fault, not a failed run.
+        if (judge?.waiting()) {
+          throw new JudgeNoVerdictError(
+            `The success checks did not finish within ${Math.round(judgeLimitMs / 1000)} seconds: ${chosen?.ref} had not answered.`,
+          );
+        }
         throw new Error(
           `The success checks did not finish within ${Math.round(judgeLimitMs / 1000)} seconds, so the run has no result. This is not a result about the site.`,
         );

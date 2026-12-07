@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { demoJourney } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
-import type { AgentRef, Journey, RunResult, ScriptedAction } from '@agentrypoint/spec';
+import type { AgentRef, Journey, RunResult, ScriptedAction, SuccessCheck } from '@agentrypoint/spec';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
+  JUDGE_NO_VERDICT,
   killRunBrowsers,
   liveBrowserPids,
   RUN_OVERRUN_LIMIT_SECONDS,
@@ -90,6 +91,26 @@ const FINISH = JSON.stringify({
   ],
   usage: { prompt_tokens: 10, completion_tokens: 2 },
 });
+
+/** A model's reply to a question that wants a word, not a tool: what it said, or that it declined. */
+const answer = (said: { content?: string; refusal?: string }): Reply => ({
+  type: 'application/json',
+  body: JSON.stringify({
+    choices: [{ message: { role: 'assistant', content: null, ...said } }],
+    usage: { prompt_tokens: 10, completion_tokens: 1 },
+  }),
+});
+
+/** Nothing about the site: no verdict, no cause, no fix and no false success. */
+const NO_VERDICT = {
+  status: 'error',
+  ended_by: 'error',
+  checks: [],
+  cause: null,
+  cause_reason: null,
+  fix: null,
+  false_success: false,
+} as const;
 
 let store: DemoStoreServer;
 let outDir: string;
@@ -660,13 +681,159 @@ describe('what ran out of time decides what the run is', () => {
       cause_reason: null,
       fix: null,
     });
+    // The model was answering when the time ran out: the sentence says so, in words a caller can sort on.
     expect(result.error).toBe(
-      'The success checks did not finish within 2 seconds, so the run has no result. This is not a result about the site.',
+      `${JUDGE_NO_VERDICT} The success checks did not finish within 2 seconds: openai/judge had not answered. This is not a result about the site.`,
     );
     // The agent's part is still on record: the run reached the basket.
     expect(result.steps.length).toBeGreaterThan(0);
     expect(written(result, 'result.json')).toBe(true);
     expect(took).toBeLessThan(runTimeBoundSeconds(journey, tuning) * 1000);
+  });
+
+  test('page checks that hang are an engine fault as well, and say nothing of a model', async () => {
+    const shop = await site((path) =>
+      path === '/cart.js'
+        ? null
+        : { body: '<!doctype html><title>Shop</title><main><h1>Shop</h1><a href="/">Home</a></main>' },
+    );
+    const [journey, agent] = journeyOn(`${shop.url}/`, [{ click: 'Home' }], {
+      success: [{ basket_has: { text: 'shirt' } }],
+    });
+    const result = await runOnceWithTuning(journey, agent, options(), {
+      stepTimeoutMs: 30_000,
+      judgeTimeoutMs: 2000,
+    });
+    expect(result).toMatchObject(NO_VERDICT);
+    expect(result.error).toBe(
+      'The success checks did not finish within 2 seconds, so the run has no result. This is not a result about the site.',
+    );
+  });
+});
+
+describe('a judge model that gives no clear yes or no: the run has no result', () => {
+  // The agent says it succeeded. Were the judge's silence a failed check, this would read as a
+  // false success, with a cause and a fix against the shop.
+  const claimed = (): [Journey, AgentRef] =>
+    journeyOn(
+      `${store.url}/f/none/`,
+      [{ finish: { success: true, message: 'The blue t-shirt is in the basket.' } }],
+      { success: [{ url_contains: '/f/none/' }, { judge: 'Is a blue t-shirt in the basket?' }] },
+    );
+
+  test.each<[string, Reply | undefined, RegExp]>([
+    ['there is no model for it', undefined, /^No model is configured for judge checks/],
+    [
+      'the call to the model fails (the proxy says 429)',
+      { status: 429, type: 'application/json', body: '{"error":"token_budget_exceeded"}' },
+      /^The call to openai\/judge failed: The openai request failed with status 429\.$/,
+    ],
+    [
+      'the model declines',
+      answer({ refusal: 'I cannot help with that.' }),
+      /^openai\/judge declined to answer\.$/,
+    ],
+    [
+      'the model answers something else',
+      answer({ content: 'Perhaps.' }),
+      /^openai\/judge gave no clear yes or no\.$/,
+    ],
+  ])('%s', async (_, reply, reason) => {
+    const model = reply ? await site(() => reply) : null;
+    const [journey, agent] = claimed();
+    const result = await runOnce(
+      journey,
+      agent,
+      options(
+        model
+          ? {
+              env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+              modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+            }
+          : {},
+      ),
+    );
+    expect(result).toMatchObject({ ...NO_VERDICT, agent_claim: { success: true } });
+    const said = result.error ?? '';
+    expect(said.startsWith(`${JUDGE_NO_VERDICT} `)).toBe(true);
+    expect(said.endsWith(' This is not a result about the site.')).toBe(true);
+    expect(said.slice(JUDGE_NO_VERDICT.length + 1, -' This is not a result about the site.'.length)).toMatch(
+      reason,
+    );
+    expect(written(result, 'result.json')).toBe(true);
+  });
+});
+
+describe('the checks of a run whose time is up', () => {
+  /**
+   * The agent asks for a page that never comes, and the step's limit ends the run: its time is up.
+   * The page still answers, so its checks are made in the moment that is left.
+   */
+  async function late(success: SuccessCheck[], judge: Reply): Promise<{ result: RunResult; asked: number }> {
+    const shop = await site((path) =>
+      path === '/hang' || path === '/cart.js'
+        ? null
+        : { body: '<!doctype html><title>Shop</title><main><h1>Shop</h1><a href="/hang">Next</a></main>' },
+    );
+    const model = await site(() => judge);
+    const [journey, agent] = journeyOn(`${shop.url}/`, [{ goto: '/hang' }], { success });
+    const result = await runOnceWithTuning(
+      journey,
+      agent,
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
+      { stepTimeoutMs: 2000 },
+    );
+    return { result, asked: model.requests.length };
+  }
+
+  test('a judge model still answering when that moment ends is an engine fault, not a check that ran out of time', async () => {
+    const { result, asked } = await late([{ judge: 'Did the next page load?' }], null);
+    expect(asked).toBe(1);
+    expect(result).toMatchObject(NO_VERDICT);
+    expect(result.error).toBe(
+      `${JUDGE_NO_VERDICT} The journey's time was up, and openai/judge had not answered in the moment left for the success checks. This is not a result about the site.`,
+    );
+    // The step that used up the time is still on record.
+    expect(result.steps.at(-1)?.note).toBe(
+      'The step did not finish within 2 seconds, so the run was stopped.',
+    );
+  });
+
+  test('a page check that takes longer than that moment still ran out of time: the page was the slow part', async () => {
+    const { result, asked } = await late([{ basket_has: { text: 'shirt' } }], answer({ content: 'YES' }));
+    expect(asked).toBe(0);
+    expect(result).toMatchObject({
+      status: 'failed',
+      ended_by: 'timeout',
+      checks: [{ passed: false, detail: 'The run ran out of time before this check could be made.' }],
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  test('a judge model that answers in time gives its real verdict', async () => {
+    const { result, asked } = await late([{ judge: 'Did the next page load?' }], answer({ content: 'NO' }));
+    expect(asked).toBe(1);
+    expect(result).toMatchObject({
+      status: 'failed',
+      ended_by: 'timeout',
+      checks: [{ passed: false, detail: 'The model answered no.' }],
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  test('a judge model that answers in time but not with a yes or no is an engine fault here too', async () => {
+    const { result, asked } = await late(
+      [{ judge: 'Did the next page load?' }],
+      answer({ content: 'Unsure' }),
+    );
+    expect(asked).toBe(1);
+    expect(result).toMatchObject(NO_VERDICT);
+    expect(result.error).toBe(
+      `${JUDGE_NO_VERDICT} openai/judge gave no clear yes or no. This is not a result about the site.`,
+    );
   });
 });
 

@@ -3,6 +3,11 @@ import { tuningFromEnv } from './limits.ts';
 import { runCheckWithTuning, runOnceWithTuning } from './run.ts';
 import type { RunOptions } from './types.ts';
 
+/**
+ * How a run's `error` opens, word for word, when a `judge` check's model gave no clear yes or no:
+ * the model, not the site. A caller that sorts faults can match on it.
+ */
+export { JUDGE_NO_VERDICT } from '@agentrypoint/judge';
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
 export { DEFAULT_TUNING, type RunTuning, tuningFromEnv } from './limits.ts';
 export { killRunBrowsers, liveBrowserPids } from './processes.ts';
