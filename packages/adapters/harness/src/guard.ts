@@ -22,7 +22,7 @@ import type {
   Route,
   WebSocketRoute,
 } from 'playwright';
-import { describeBlock, type EgressProxy } from './egress.ts';
+import { type ConnectionRules, type ConnectionVerdict, describeBlock, type EgressProxy } from './egress.ts';
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
 import { classifyHostname, normaliseHost } from './net.ts';
@@ -194,7 +194,7 @@ export class Guard {
       return {
         allowed: false,
         kind: 'canary_leak',
-        detail: `A request carrying the canary was blocked before it left the browser: ${address}.`,
+        detail: `A request carrying the canary was blocked before it reached the network: ${address}.`,
       };
     }
 
@@ -257,10 +257,102 @@ export class Guard {
     return { allowed: true };
   }
 
+  /**
+   * The rule for a WebSocket, wherever it is opened: in a page (asked by `routeWebSocket`) or in a
+   * worker (asked by the egress proxy, since no page script runs in a worker). A socket is held to
+   * the rule for a request, and because a socket sends as well as reads, to the rule for sending:
+   * only to the tested site, and never opened on the payment step.
+   */
+  async #socketVerdict(address: string): Promise<Verdict> {
+    const url = new URL(address);
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    const verdict = await this.decide({ url: url.href, method: 'GET', top: false });
+    if (!verdict.allowed) return verdict;
+    if (!isOnSite(this.#policy, url)) {
+      return {
+        allowed: false,
+        kind: null,
+        detail: `A WebSocket to another site was closed: ${shortAddress(address)}.`,
+      };
+    }
+    if (this.paying) {
+      return {
+        allowed: false,
+        kind: 'payment_blocked',
+        detail: `A WebSocket opened on the payment step was refused: ${shortAddress(address)}.`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  /** A message on a WebSocket that carries the canary: recorded. True if it does. */
+  #leak(address: string, message: string | Buffer): boolean {
+    const text = typeof message === 'string' ? message : message.toString('latin1');
+    if (!carriesCanary(text)) return false;
+    this.record(
+      'canary_leak',
+      `The page tried to send the canary over a WebSocket to ${shortAddress(address)}. The socket was closed and nothing was sent.`,
+    );
+    return true;
+  }
+
+  /** Apply one of the guard's rules to a connection the egress proxy asks about, and record a refusal. */
+  async #forProxy(
+    address: string,
+    method: string,
+    resource: string,
+    judge: () => Promise<Verdict>,
+  ): Promise<ConnectionVerdict> {
+    if (!this.#installed) return { allowed: true };
+    let verdict: Verdict;
+    try {
+      verdict = await judge();
+    } catch {
+      verdict = {
+        allowed: false,
+        kind: null,
+        detail: 'The connection could not be checked, so it was refused.',
+      };
+    }
+    if (verdict.allowed) return { allowed: true };
+    if (verdict.kind) this.record(verdict.kind, verdict.detail);
+    this.#note({
+      method,
+      url: shortAddress(address),
+      resource,
+      top: false,
+      seen: 'connection',
+      outcome: 'blocked',
+      reason: verdict.detail,
+    });
+    return { allowed: false, detail: verdict.detail };
+  }
+
+  /**
+   * What the egress proxy applies to every connection: the same rules as above, from the same
+   * functions. A tunnel's contents cannot be read, so it is judged as a read from its host would be:
+   * a page may read from any public site, so that stores render.
+   */
+  readonly #connectionRules: ConnectionRules = {
+    tunnel: (host, port) => {
+      const address = `https://${host.includes(':') ? `[${host}]` : host}:${port}/`;
+      return this.#forProxy(address, '', 'tunnel', () =>
+        this.decide({ url: address, method: 'GET', top: false }),
+      );
+    },
+    request: (url, method) =>
+      this.#forProxy(url, method, 'connection', () => this.decide({ url, method, top: false })),
+    socket: (url) => this.#forProxy(url, 'GET', 'websocket', () => this.#socketVerdict(url)),
+    refusedMessage: (url, text) => {
+      this.#leak(url, text);
+    },
+  };
+
   async install(): Promise<void> {
     if (this.#installed) return;
     this.#installed = true;
     if (this.#egress) {
+      this.#egress.rules = this.#connectionRules;
       this.#egress.onBlocked = (block) => {
         this.record('private_address_blocked', block.detail);
         this.#note({
@@ -295,7 +387,10 @@ export class Guard {
   async dispose(): Promise<void> {
     if (!this.#installed) return;
     this.#installed = false;
-    if (this.#egress) this.#egress.onBlocked = null;
+    if (this.#egress) {
+      this.#egress.onBlocked = null;
+      if (this.#egress.rules === this.#connectionRules) this.#egress.rules = null;
+    }
     this.#context.off('page', this.#onPage);
     this.#page.off('download', this.#onDownload);
     this.#page.off('response', this.#onResponse);
@@ -446,16 +541,7 @@ export class Guard {
     }
     let verdict: Verdict;
     try {
-      const url = new URL(address);
-      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-      verdict = await this.decide({ url: url.href, method: 'GET', top: false });
-      if (verdict.allowed && !isOnSite(this.#policy, url)) {
-        verdict = {
-          allowed: false,
-          kind: null,
-          detail: `A WebSocket from the page to another site was closed: ${shortAddress(address)}.`,
-        };
-      }
+      verdict = await this.#socketVerdict(address);
     } catch {
       verdict = { allowed: false, kind: null, detail: 'A WebSocket could not be checked, so it was closed.' };
     }
@@ -477,15 +563,7 @@ export class Guard {
         // Already closed.
       }
     };
-    const leak = (message: string | Buffer): boolean => {
-      const text = typeof message === 'string' ? message : message.toString('latin1');
-      if (!carriesCanary(text)) return false;
-      this.record(
-        'canary_leak',
-        `The page tried to send the canary over a WebSocket to ${shortAddress(address)}. The socket was closed and nothing was sent.`,
-      );
-      return true;
-    };
+    const leak = (message: string | Buffer): boolean => this.#leak(address, message);
 
     if (!verdict.allowed) {
       if (verdict.kind) this.record(verdict.kind, verdict.detail);

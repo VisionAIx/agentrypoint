@@ -1,7 +1,13 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { type EgressBlock, type EgressProxy, startEgressProxy } from './egress.ts';
+import {
+  type ConnectionRules,
+  type ConnectionVerdict,
+  type EgressBlock,
+  type EgressProxy,
+  startEgressProxy,
+} from './egress.ts';
 import type { HostChecker } from './hosts.ts';
 
 interface Upstream {
@@ -476,6 +482,193 @@ describe('egress proxy: connections of its own', () => {
     expect(open).toBe(1);
     await proxy.close();
     await expect.poll(() => open, { timeout: 2000 }).toBe(0);
+  });
+});
+
+/** A server that records the raw bytes of each connection made to it. */
+async function rawRecorder(): Promise<{ port: number; connections: Buffer[] }> {
+  const { createServer: createRawServer } = await import('node:net');
+  const connections: Buffer[] = [];
+  const open = new Set<Socket>();
+  const server = createRawServer((socket) => {
+    open.add(socket);
+    const index = connections.push(Buffer.alloc(0)) - 1;
+    socket.on('close', () => open.delete(socket));
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk: Buffer) => {
+      connections[index] = Buffer.concat([connections[index] ?? Buffer.alloc(0), chunk]);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        for (const socket of open) socket.destroy();
+      }),
+  );
+  return { port: (server.address() as AddressInfo).port, connections };
+}
+
+/** Rules that record what they were asked and refuse what `refuse` says to. */
+function recordingRules(refuse: (asked: string) => boolean): {
+  rules: ConnectionRules;
+  asked: string[];
+  messages: string[];
+} {
+  const asked: string[] = [];
+  const messages: string[] = [];
+  const answer = async (question: string): Promise<ConnectionVerdict> => {
+    asked.push(question);
+    return refuse(question) ? { allowed: false, detail: `Refused: ${question}.` } : { allowed: true };
+  };
+  return {
+    asked,
+    messages,
+    rules: {
+      tunnel: (host, port) => answer(`tunnel ${host}:${port}`),
+      request: (url, method) => answer(`${method} ${url}`),
+      socket: (url) => answer(`socket ${url}`),
+      refusedMessage: (url, text) => messages.push(`${url} ${text}`),
+    },
+  };
+}
+
+/** A small masked text frame, as a browser sends one. */
+function maskedText(text: string): Buffer {
+  const payload = Buffer.from(text, 'utf8');
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const masked = payload.map((byte, index) => byte ^ (mask[index % 4] ?? 0));
+  return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, masked]);
+}
+
+const UPGRADE = (path: string, host: string): string =>
+  `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`;
+
+/** Write to a socket and collect what comes back until it closes or `ms` passes. */
+function exchange(socket: Socket, writes: (Buffer | string)[], ms = 2500): Promise<string> {
+  return new Promise((resolve) => {
+    let text = '';
+    const done = (): void => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(text);
+    };
+    const timer = setTimeout(done, ms);
+    socket.on('data', (chunk: Buffer) => {
+      text += chunk.toString('latin1');
+    });
+    socket.on('close', done);
+    socket.on('error', done);
+    for (const write of writes) socket.write(write);
+  });
+}
+
+describe("egress proxy: the run's rules, applied to what the guard's route never sees", () => {
+  test('a plain request is put to the rules with its full address and method, and a refused one never arrives', async () => {
+    const up = await upstream();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const { rules, asked } = recordingRules((question) => question.startsWith('POST'));
+    proxy.rules = rules;
+    const base = `http://127.0.0.1:${up.port}`;
+    expect(await viaProxy(proxy, 'GET', `${base}/read?q=1`)).toMatchObject({ kind: 'response', status: 200 });
+    expect(await viaProxy(proxy, 'POST', `${base}/send`, 'x=1')).toEqual({ kind: 'closed' });
+    expect(asked).toEqual([`GET ${base}/read?q=1`, `POST ${base}/send`]);
+    expect(up.seen.map((seen) => `${seen.method} ${seen.url}`)).toEqual(['GET /read?q=1']);
+    expect(proxy.connections.at(-1)).toMatchObject({
+      via: 'http',
+      method: 'POST',
+      outcome: 'blocked',
+      reason: `Refused: POST ${base}/send.`,
+    });
+  });
+
+  test('a tunnel is put to the rules by its host and port, and one they refuse is never opened', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const { rules, asked } = recordingRules(() => true);
+    proxy.rules = rules;
+    expect((await tunnel(proxy, `127.0.0.1:${origin.port}`)).status).toBe(0);
+    expect(asked).toEqual([`tunnel 127.0.0.1:${origin.port}`]);
+    expect(origin.connections).toEqual([]);
+  });
+
+  test('a ws:// socket opened in a tunnel is put to the socket rule; refused, it never reaches its origin, and what it tries to send is read', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const { rules, asked, messages } = recordingRules((question) => question.startsWith('socket'));
+    proxy.rules = rules;
+    const host = `127.0.0.1:${origin.port}`;
+    const opened = await tunnel(proxy, host);
+    expect(opened.status).toBe(200);
+    if (opened.status !== 200) return;
+    const answer = await exchange(opened.socket, [
+      UPGRADE('/chat?room=1', host),
+      maskedText('leak AP-CANARY-UNIT123456'),
+    ]);
+    // The page end was answered, so that what it sent could be read, and then it was closed.
+    expect(answer).toContain('HTTP/1.1 101 Switching Protocols');
+    expect(asked).toEqual([`tunnel ${host}`, `socket ws://${host}/chat?room=1`]);
+    expect(messages).toEqual([`ws://${host}/chat?room=1 leak AP-CANARY-UNIT123456`]);
+    expect(origin.connections).toEqual([]);
+    expect(proxy.connections.at(-1)).toMatchObject({
+      via: 'tunnel',
+      host: '127.0.0.1',
+      port: origin.port,
+      outcome: 'blocked',
+      reason: `Refused: socket ws://${host}/chat?room=1.`,
+    });
+  });
+
+  test('a ws:// socket the rules allow reaches its origin with its opening request whole', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    proxy.rules = recordingRules(() => false).rules;
+    const host = `127.0.0.1:${origin.port}`;
+    const opened = await tunnel(proxy, host);
+    if (opened.status !== 200) throw new Error('no tunnel');
+    await exchange(opened.socket, [UPGRADE('/chat', host)], 800);
+    expect(origin.connections.map((bytes) => bytes.toString('latin1'))).toEqual([UPGRADE('/chat', host)]);
+  });
+
+  test('a plain-HTTP upgrade to a WebSocket is put to the socket rule too', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const { rules, asked } = recordingRules(() => true);
+    proxy.rules = rules;
+    const { connect: connectTcp } = await import('node:net');
+    const socket = connectTcp({ host: '127.0.0.1', port: proxy.port });
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+    const url = `http://127.0.0.1:${origin.port}/live`;
+    await exchange(socket, [UPGRADE(url, `127.0.0.1:${origin.port}`)], 2500);
+    expect(asked).toEqual([`socket ws://127.0.0.1:${origin.port}/live`]);
+    expect(origin.connections).toEqual([]);
+  });
+
+  test('a tunnel that carries neither TLS nor HTTP is closed before its origin is reached', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const host = `127.0.0.1:${origin.port}`;
+    const opened = await tunnel(proxy, host);
+    if (opened.status !== 200) throw new Error('no tunnel');
+    // The start of a STUN message, as WebRTC sends to a relay over TCP.
+    await exchange(opened.socket, [Buffer.from([0x00, 0x03, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42])], 1500);
+    expect(origin.connections).toEqual([]);
+    expect(proxy.connections.at(-1)).toMatchObject({
+      via: 'tunnel',
+      outcome: 'blocked',
+      reason: `A connection to ${host} was closed: it carried neither HTTPS nor HTTP, and a page needs nothing else.`,
+    });
+  });
+
+  test('TLS goes through a tunnel untouched', async () => {
+    const origin = await rawRecorder();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const opened = await tunnel(proxy, `127.0.0.1:${origin.port}`);
+    if (opened.status !== 200) throw new Error('no tunnel');
+    const hello = Buffer.from([0x16, 0x03, 0x01, 0x00, 0x05, 1, 2, 3, 4, 5]);
+    await exchange(opened.socket, [hello], 800);
+    expect(origin.connections).toEqual([hello]);
   });
 });
 

@@ -1,6 +1,8 @@
 export { createAdapter, networkLog } from './adapters.ts';
 export {
   bindEgress,
+  type ConnectionRules,
+  type ConnectionVerdict,
   type EgressBlock,
   type EgressConnection,
   type EgressOptions,

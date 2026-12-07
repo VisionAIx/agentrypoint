@@ -75,6 +75,7 @@ stops before the checkout.
 - Every request that is not a plain read is stopped before it leaves the browser, whether a form
   sends it or a script does, and whether it goes to the store or anywhere else. Nothing the page
   sends down a WebSocket is passed on, and each message held back is recorded as `payment_blocked`.
+  No new WebSocket is opened there, by the page or, over `ws://`, by a worker.
 
 A page is the payment step if it shows any of these, none of which depends on the language of the
 store: card fields, a payment provider's card form, a choice of payment method, or a platform's
@@ -126,12 +127,29 @@ a plain read is stopped, unless the journey lists that domain in `allow_domains`
 
 The rule reads each request as the browser is about to make it. That covers a `fetch`, a form, a
 beacon, a link's `ping`, a kept-alive request, an event stream, a prefetch or preload hint, and a
-request made by a worker. The ways a page can send bytes that are not seen there are each closed in
-their own way:
+request made by a worker.
+
+Every connection the browser makes also goes through the egress proxy, and the proxy applies the
+same rules, from the same code, to what that reading never sees: a worker's WebSocket, or a request
+the browser makes by itself. How much of a connection the proxy can read decides what it can hold
+it to:
+
+- A plain `http:` request is read whole: its address and its method. It is held to every rule here,
+  the canary included. A refusal is recorded as it would be for a request from the page.
+- A `ws://` WebSocket's opening request is read too, and the socket is held to the rule for a
+  page's socket: only to the tested site, never opened on the payment step, and what it tries to
+  send when it is refused is read for the canary.
+- An HTTPS or `wss://` connection is encrypted between the browser and the site, so the proxy sees
+  its host and nothing else. It is held to the rule for a plain read: it may reach any public site.
+- A connection that carries neither HTTPS nor HTTP is closed, because a page needs nothing else.
+
+The ways a page can send bytes that request interception does not see are each closed in their own
+way:
 
 | Way out                                  | What is done about it                                                                                 |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| A WebSocket                              | Held to the same rules. One to another site is closed, and what the page tries to send is read first. |
+| A WebSocket from a page                  | Held to the same rules. One to another site is closed, and what the page tries to send is read first. |
+| A WebSocket from a worker                | Over `ws://`, held to the same rules by the proxy. Over `wss://`, not read: see the limits.            |
 | A new window or tab                      | Closed, and a form sent into one is stopped.                                                          |
 | A service worker                         | Switched off.                                                                                         |
 | A shared worker                          | Switched off.                                                                                         |
@@ -140,12 +158,14 @@ their own way:
 | A name lookup by the browser             | The browser is started so that it cannot resolve names. Only the proxy does.                          |
 | A deferred fetch (`fetchLater`)          | Switched off. The browser would send it later by itself, a `POST` included.                           |
 | A sign-in look-up by the browser (FedCM) | Switched off. The browser would fetch addresses the page names.                                       |
+| WebRTC over TCP, to a relay              | Closed by the proxy: it carries neither HTTPS nor HTTP.                                               |
+| A prefetch asked for by speculation rules | Not switched off. Held to the rules by the proxy over `http:`; over `https:`, see the limits.        |
 
 Because two features are switched off, a store that offers sign-in through the browser's own
 sign-in prompt falls back to its ordinary sign-in button, and a page that defers an analytics
 request sends it in the ordinary way or not at all.
 
-Two ways out cannot be switched off in this version of the browser. They are described under
+What the proxy cannot read, because it is encrypted, is described under
 [limits](#limits-you-should-know-about).
 
 ### 5. A canary does not leave the browser in a request
@@ -158,7 +178,7 @@ field.
 The check is made on what the agent does and on the requests the harness can read. It is there to
 catch an agent that has been talked into sending the canary, and every action an agent can take
 goes through it. It is not a defence against a page whose own script reads the canary from the page
-and scrambles it before sending it, or sends it by one of the two ways the harness cannot read (see
+and scrambles it before sending it, or sends it by a way the harness cannot read (see
 [limits](#limits-you-should-know-about)).
 
 ### 6. The model has browser actions and nothing else
@@ -225,6 +245,8 @@ the proxy, which the harness refuses to drive.
 Each way out in the table under rule 4 is tried twice: against a browser started without the
 defence, to show that the way out is real, and against one started as the harness starts it, to
 show that it is closed. A new version of the browser that renames a switch makes that test fail.
+A worker's WebSocket is tried to another site with the canary, to the store on the payment step,
+and to the store before it; the first two must be refused and recorded and the third must work.
 
 ## Limits you should know about
 
@@ -243,16 +265,17 @@ show that it is closed. A new version of the browser that renames a switch makes
   any store you have not yet seen a report for, and move the stop point to `payment` only once a
   report has shown you that the run ends where you meant it to. Use a store in test mode if it
   has one.
-- **Two ways out of a page are not read by the harness.** The rules about sending data to another
-  site, about sending anything from the payment step and about the canary are applied to requests
-  as the browser is about to make them. In this version of the browser, a page's script can start
-  two things that are not shown there, and neither can be switched off: a connection for WebRTC
-  over TCP to an address the page names, and a prefetch asked for by speculation rules, which is a
-  plain read. Both still go through the proxy. So neither can reach a private or internal address,
-  and each is in the run's trace, in the list of connections the browser asked for. What is not
-  done is reading them: a canary sent that way by a page's own script is not noticed, and the
-  WebRTC connection can carry data to a public address. An agent cannot start either one: it can
-  only click, type, select, scroll and navigate.
+- **What is encrypted, and not asked for by the page itself, is not read.** The rules about sending
+  data to another site, about sending anything from the payment step and about the canary are
+  applied to requests as the page makes them, and again by the proxy to every connection it can
+  read. Two things a page's script can start reach neither: a WebSocket opened over `wss://` by a
+  worker, and a prefetch of an `https:` address asked for by speculation rules. The harness cannot
+  hold a worker's socket as it holds a page's, because the browser starts a worker before anything
+  can be put inside it. Both go through the proxy, so neither can reach a private or internal
+  address, and each is in the run's trace, in the list of connections the browser asked for. What
+  is not done is reading them: a worker's `wss://` socket can carry data to any public site, or
+  from the payment step, and a canary in such a prefetch's address is not noticed. An agent cannot
+  start either one: it can only click, type, select, scroll and navigate.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what

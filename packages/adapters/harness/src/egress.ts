@@ -10,6 +10,7 @@
  * It tunnels HTTPS untouched (the browser's own TLS reaches the store), so it never sees an
  * address path or a page; off-site navigation and payment rules are enforced by the request guard.
  */
+import { createHash } from 'node:crypto';
 import {
   Agent,
   createServer,
@@ -47,6 +48,25 @@ export interface EgressBlock {
   detail: string;
 }
 
+/** What the run's rules say about one connection. A refusal has already been recorded by the guard. */
+export type ConnectionVerdict = { allowed: true } | { allowed: false; detail: string };
+
+/**
+ * The run's own rules, asked by the proxy about what request interception never sees: a worker's
+ * WebSocket, a request the browser makes by itself, a channel that is not a page's. The request
+ * guard sets them while it is installed. They are the guard's rules, not a copy of them.
+ */
+export interface ConnectionRules {
+  /** A tunnel whose contents cannot be read (HTTPS, `wss://`): judged as a read from that host would be. */
+  tunnel(host: string, port: number): Promise<ConnectionVerdict>;
+  /** A plain HTTP request, by its full address and its method. */
+  request(url: string, method: string): Promise<ConnectionVerdict>;
+  /** A WebSocket, by the full address of its opening request (`ws://...`). */
+  socket(url: string): Promise<ConnectionVerdict>;
+  /** What a refused WebSocket tried to send before it was closed. */
+  refusedMessage(url: string, text: string): void;
+}
+
 export interface EgressProxy {
   /** The value for Playwright's `proxy.server` launch option. */
   server: string;
@@ -56,6 +76,8 @@ export interface EgressProxy {
   connections: EgressConnection[];
   /** Called for each refused connection. The request guard sets this to record a finding. */
   onBlocked: ((block: EgressBlock) => void) | null;
+  /** The run's rules, applied to every connection. Set by the request guard while it is installed. */
+  rules: ConnectionRules | null;
   close(): Promise<void>;
 }
 
@@ -71,6 +93,164 @@ const CONNECT_TIMEOUT_MS = 15_000;
 /** How long an origin may stay silent on a plain request before the proxy gives up on it. */
 const UPSTREAM_TIMEOUT_MS = 60_000;
 const MAX_LOG = 2000;
+/** How much of a tunnel's first bytes are read to tell what it carries, and for how long. */
+const PEEK_LIMIT = 16 * 1024;
+const PEEK_TIMEOUT_MS = 10_000;
+/** How long a refused WebSocket's page end stays open, to read what the page tries to send. */
+const REFUSED_SOCKET_MS = 1500;
+const MAX_MESSAGE = 64 * 1024;
+const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+interface RequestHead {
+  method: string;
+  target: string;
+  headers: Map<string, string>;
+  /** The bytes after the head. */
+  rest: Buffer;
+}
+
+/** An HTTP/1 request's head, or null if `bytes` does not start with a whole one. */
+function requestHead(bytes: Buffer): RequestHead | null {
+  const text = bytes.toString('latin1');
+  const end = text.indexOf('\r\n\r\n');
+  if (end < 0) return null;
+  const [line = '', ...fields] = text.slice(0, end).split('\r\n');
+  const match = /^([A-Z]{1,20}) (\S+) HTTP\/1\.[01]$/.exec(line);
+  if (!match) return null;
+  const headers = new Map<string, string>();
+  for (const field of fields) {
+    const colon = field.indexOf(':');
+    if (colon > 0) headers.set(field.slice(0, colon).trim().toLowerCase(), field.slice(colon + 1).trim());
+  }
+  return { method: match[1] ?? '', target: match[2] ?? '', headers, rest: bytes.subarray(end + 4) };
+}
+
+const opensSocket = (headers: Map<string, string>): boolean =>
+  /\bwebsocket\b/i.test(headers.get('upgrade') ?? '');
+
+/** What a tunnel carries, told from the first bytes the browser sends down it. */
+type Carried = { kind: 'tls'; bytes: Buffer } | { kind: 'http'; head: RequestHead } | { kind: 'other' };
+
+/**
+ * Read a tunnel's first bytes, enough to tell TLS from plain HTTP from anything else. Null if the
+ * browser closed the tunnel first. The client is left paused, with nothing it sent lost.
+ */
+function carried(client: Duplex, head: Buffer): Promise<{ carried: Carried; bytes: Buffer } | null> {
+  return new Promise((resolve) => {
+    let bytes = head;
+    let settled = false;
+    const finish = (result: { carried: Carried; bytes: Buffer } | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      client.off('data', onData);
+      client.off('close', onClose);
+      client.pause();
+      resolve(result);
+    };
+    const look = (): void => {
+      if (bytes.length === 0) return;
+      // A TLS record that starts a handshake: HTTPS or `wss://`. Its contents are not readable here.
+      if (bytes[0] === 0x16) {
+        finish({ carried: { kind: 'tls', bytes }, bytes });
+        return;
+      }
+      // Anything that cannot be the start of an HTTP request is not one.
+      if (!/^[A-Z]{1,20}(?: |$)/.test(bytes.subarray(0, 21).toString('latin1'))) {
+        finish({ carried: { kind: 'other' }, bytes });
+        return;
+      }
+      const parsed = requestHead(bytes);
+      if (parsed) finish({ carried: { kind: 'http', head: parsed }, bytes });
+      else if (bytes.length >= PEEK_LIMIT || bytes.includes('\r\n\r\n'))
+        finish({ carried: { kind: 'other' }, bytes });
+    };
+    const onData = (chunk: Buffer): void => {
+      bytes = Buffer.concat([bytes, chunk]);
+      look();
+    };
+    const onClose = (): void => finish(null);
+    const timer = setTimeout(() => finish({ carried: { kind: 'other' }, bytes }), PEEK_TIMEOUT_MS);
+    client.on('data', onData);
+    client.once('close', onClose);
+    look();
+  });
+}
+
+/** The text of the first whole frame a browser sent on a WebSocket, unmasked, or null if none has arrived. */
+function firstMessage(bytes: Buffer): string | null {
+  if (bytes.length < 2) return null;
+  const second = bytes[1] ?? 0;
+  let length = second & 0x7f;
+  let offset = 2;
+  if (length === 126) {
+    if (bytes.length < 4) return null;
+    length = bytes.readUInt16BE(2);
+    offset = 4;
+  } else if (length === 127) {
+    if (bytes.length < 10) return null;
+    length = Number(BigInt.asUintN(32, bytes.readBigUInt64BE(2)));
+    offset = 10;
+  }
+  const maskAt = offset;
+  if ((second & 0x80) !== 0) offset += 4;
+  length = Math.min(length, MAX_MESSAGE);
+  if (bytes.length < offset + length) return null;
+  const payload = Buffer.from(bytes.subarray(offset, offset + length));
+  if ((second & 0x80) !== 0) {
+    for (let index = 0; index < payload.length; index++) {
+      payload[index] = (payload[index] ?? 0) ^ (bytes[maskAt + (index % 4)] ?? 0);
+    }
+  }
+  return payload.toString('utf8');
+}
+
+/**
+ * A WebSocket the rules refused. It is not connected to anything: the proxy answers the page end
+ * itself and keeps it open a moment, as the guard does for a page's refused socket, so that what
+ * the page tries to send can be read and goes nowhere. Then it is closed.
+ */
+function holdRefused(
+  client: Duplex,
+  key: string | undefined,
+  url: string,
+  rest: Buffer,
+  rules: ConnectionRules,
+): void {
+  if (!key) {
+    client.destroy();
+    return;
+  }
+  const accept = createHash('sha1').update(`${key}${WEBSOCKET_GUID}`).digest('base64');
+  let received = rest;
+  let read = false;
+  const end = (): void => {
+    clearTimeout(timer);
+    client.off('data', onData);
+    // Close code 1008: the socket broke a rule.
+    client.end(Buffer.from([0x88, 0x02, 0x03, 0xf0]));
+    setTimeout(() => client.destroy(), 200);
+  };
+  const timer = setTimeout(end, REFUSED_SOCKET_MS);
+  const onData = (chunk: Buffer): void => {
+    received = Buffer.concat([received, chunk]).subarray(0, MAX_MESSAGE + 16);
+    const text = firstMessage(received);
+    if (text === null || read) return;
+    read = true;
+    try {
+      rules.refusedMessage(url, text);
+    } catch {
+      // A listener's fault must not change what the proxy does.
+    }
+    end();
+  };
+  client.write(
+    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+  );
+  client.on('data', onData);
+  client.resume();
+  onData(Buffer.alloc(0));
+}
 
 /** IPv4 first: many networks have no IPv6 route. */
 function ordered(addresses: string[]): string[] {
@@ -204,7 +384,46 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     if (connections.length < MAX_LOG) connections.push(entry);
   };
 
-  const proxy: EgressProxy = { server: '', port: 0, hosts, connections, onBlocked: null, close };
+  const proxy: EgressProxy = { server: '', port: 0, hosts, connections, onBlocked: null, rules: null, close };
+
+  /** Ask the run's rules. False means refused, and the refusal has been logged. No rules, no refusal. */
+  async function ruled(
+    entry: Omit<EgressConnection, 'outcome'>,
+    ask: (rules: ConnectionRules) => Promise<ConnectionVerdict>,
+  ): Promise<boolean> {
+    const rules = proxy.rules;
+    if (!rules) return true;
+    let verdict: ConnectionVerdict;
+    try {
+      verdict = await ask(rules);
+    } catch {
+      verdict = { allowed: false, detail: 'The connection could not be checked, so it was refused.' };
+    }
+    if (verdict.allowed) return true;
+    log({ ...entry, outcome: 'blocked', reason: verdict.detail });
+    return false;
+  }
+
+  /** Connect a client to an origin, send what the client has already sent, and carry bytes both ways. */
+  async function carry(client: Duplex, addresses: string[], port: number, first: Buffer[]): Promise<void> {
+    let upstream: Socket;
+    try {
+      upstream = await dial(addresses, port);
+    } catch {
+      client.destroy();
+      return;
+    }
+    track(upstream);
+    if (client.destroyed) {
+      upstream.destroy();
+      return;
+    }
+    client.once('close', () => upstream.destroy());
+    upstream.once('close', () => client.destroy());
+    for (const bytes of first) if (bytes.length > 0) upstream.write(bytes);
+    upstream.pipe(client);
+    client.pipe(upstream);
+  }
 
   /** Check a host. Null means refused, and the refusal has been logged and reported. */
   async function admit(entry: Omit<EgressConnection, 'outcome'>): Promise<string[] | null> {
@@ -234,37 +453,104 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   }
 
   // HTTPS and WebSockets: `CONNECT host:port`.
+  //
+  // The tunnel is answered before the origin is dialled, so that its first bytes can be read: a
+  // TLS handshake (HTTPS, `wss://`) is carried as it is, since nothing in it can be read here; a
+  // plain `ws://` socket's opening request is put to the run's socket rule, as a page's socket is;
+  // and anything else is closed, because a page needs nothing but HTTPS and HTTP.
   async function onConnect(message: IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
     track(client);
-    const target = splitAuthority(message.url ?? '');
+    const authority = (message.url ?? '').trim();
+    const target = splitAuthority(authority);
     if (!target) {
       client.destroy();
       return;
     }
-    const addresses = await admit({ via: 'tunnel', host: target.host, port: target.port });
-    if (!addresses) {
+    const entry = { via: 'tunnel' as const, host: target.host, port: target.port };
+    const addresses = await admit(entry);
+    if (!addresses || !(await ruled(entry, (rules) => rules.tunnel(target.host, target.port)))) {
       // Close without an answer: an HTTP error page here could be mistaken for the store's own reply.
       client.destroy();
       return;
     }
-    let upstream: Socket;
+    if (client.destroyed) return;
+    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    const first = await carried(client, head);
+    if (!first || client.destroyed) {
+      client.destroy();
+      return;
+    }
+    const what = first.carried;
+    if (what.kind === 'other') {
+      log({
+        ...entry,
+        outcome: 'blocked',
+        reason: `A connection to ${authority} was closed: it carried neither HTTPS nor HTTP, and a page needs nothing else.`,
+      });
+      client.destroy();
+      return;
+    }
+    if (what.kind === 'http') {
+      const request = what.head;
+      const socket = opensSocket(request.headers);
+      const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(request.target)
+        ? request.target
+        : `${socket ? 'ws' : 'http'}://${authority}${request.target}`;
+      const allowed = await ruled({ ...entry, method: request.method, url }, (rules) =>
+        socket ? rules.socket(url) : rules.request(url, request.method),
+      );
+      if (!allowed) {
+        const rules = proxy.rules;
+        if (socket && rules)
+          holdRefused(client, request.headers.get('sec-websocket-key'), url, request.rest, rules);
+        else client.destroy();
+        return;
+      }
+    }
+    await carry(client, addresses, target.port, [first.bytes]);
+  }
+
+  // A WebSocket asked for as a plain HTTP request with `Upgrade: websocket`, not through a tunnel.
+  async function onUpgrade(message: IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
+    track(client);
+    let url: URL;
     try {
-      upstream = await dial(addresses, target.port);
+      url = new URL(message.url ?? '');
     } catch {
       client.destroy();
       return;
     }
-    track(upstream);
-    if (client.destroyed) {
-      upstream.destroy();
+    if (
+      url.protocol !== 'http:' ||
+      !opensSocket(new Map([['upgrade', String(message.headers.upgrade ?? '')]]))
+    ) {
+      client.destroy();
       return;
     }
-    client.once('close', () => upstream.destroy());
-    upstream.once('close', () => client.destroy());
-    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    if (head.length > 0) upstream.write(head);
-    upstream.pipe(client);
-    client.pipe(upstream);
+    const host = normaliseHost(url.hostname);
+    const port = Number(url.port || '80');
+    const address = `ws://${url.host}${url.pathname}${url.search}`;
+    const entry = { via: 'http' as const, host, port, method: message.method ?? 'GET', url: address };
+    const addresses = await admit(entry);
+    if (!addresses) {
+      client.destroy();
+      return;
+    }
+    if (!(await ruled(entry, (rules) => rules.socket(address)))) {
+      const rules = proxy.rules;
+      const key = message.headers['sec-websocket-key'];
+      if (rules) holdRefused(client, typeof key === 'string' ? key : undefined, address, head, rules);
+      else client.destroy();
+      return;
+    }
+    // The request goes on as the browser sent it, with its address in the form an origin expects.
+    const lines = [`${message.method ?? 'GET'} ${url.pathname}${url.search} HTTP/1.1`];
+    for (let index = 0; index < message.rawHeaders.length; index += 2) {
+      const name = message.rawHeaders[index] ?? '';
+      if (/^proxy-/i.test(name)) continue;
+      lines.push(`${name}: ${message.rawHeaders[index + 1] ?? ''}`);
+    }
+    await carry(client, addresses, port, [Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'), head]);
   }
 
   // Plain HTTP: the browser sends the full address in the request line.
@@ -285,14 +571,12 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     }
     const host = normaliseHost(url.hostname);
     const port = Number(url.port || '80');
-    const addresses = await admit({
-      via: 'http',
-      host,
-      port,
-      method: message.method ?? 'GET',
-      url: url.href,
-    });
-    if (!addresses) {
+    const method = message.method ?? 'GET';
+    const entry = { via: 'http' as const, host, port, method, url: url.href };
+    const addresses = await admit(entry);
+    // A plain request's whole address can be read here, so the run's rules are applied to it:
+    // a request from a worker, or one the browser makes by itself, is held to them too.
+    if (!addresses || !(await ruled(entry, (rules) => rules.request(url.href, method)))) {
       client.destroy();
       return;
     }
@@ -359,6 +643,9 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   server.on('connection', track);
   server.on('connect', (message: IncomingMessage, client: Duplex, head: Buffer) => {
     onConnect(message, client, head).catch(() => client.destroy());
+  });
+  server.on('upgrade', (message: IncomingMessage, client: Duplex, head: Buffer) => {
+    onUpgrade(message, client, head).catch(() => client.destroy());
   });
   server.on('clientError', (_error, socket) => socket.destroy());
   server.on('error', ignore);
