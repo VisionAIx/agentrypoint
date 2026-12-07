@@ -138,7 +138,8 @@ it to:
   the canary included. A refusal is recorded as it would be for a request from the page.
 - A `ws://` WebSocket's opening request is read too, and the socket is held to the rule for a
   page's socket: only to the tested site, never opened on the payment step, and what it tries to
-  send when it is refused is read for the canary.
+  send when it is refused is read for the canary. Once such a socket is open, what goes down it is
+  not read: see the limits.
 - An HTTPS or `wss://` connection is encrypted between the browser and the site, so the proxy sees
   its host and nothing else. It is held to the rule for a plain read: it may reach any public site.
 - A connection that carries neither HTTPS nor HTTP is closed, because a page needs nothing else.
@@ -149,7 +150,7 @@ way:
 | Way out                                                | What is done about it                                                                                                                                                                  |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A WebSocket from a page                                | Held to the same rules. One to another site is closed, and what the page tries to send is read first.                                                                                  |
-| A WebSocket from a worker                              | Over `ws://`, held to the same rules by the proxy. Over `wss://`, not read: see the limits.                                                                                            |
+| A WebSocket from a worker                              | Over `ws://`, opened only to the tested site and never on the payment step, by the proxy. What it sends once open, and anything over `wss://`, is not read: see the limits.            |
 | A new window or tab                                    | Closed, and a form sent into one is stopped.                                                                                                                                           |
 | A service worker                                       | Switched off.                                                                                                                                                                          |
 | A shared worker                                        | Switched off.                                                                                                                                                                          |
@@ -291,8 +292,10 @@ and recorded and the third must work.
   Both go through the proxy, so neither can reach a private or internal address, and each is in
   the run's trace, in the list of connections the browser asked for. What is not done is reading
   them: a worker's `wss://` socket can carry data to any public site, or from the payment step,
-  and a canary in such a prefetch's address is not noticed. An agent cannot start either one: it
-  can only click, type, select, scroll and navigate.
+  and a canary in such a prefetch's address is not noticed. A worker's `ws://` socket to the tested
+  site is read only as it opens: what it sends once open is not read for the canary, and one opened
+  before the payment step stays open on it. An agent cannot start any of these: it can only click,
+  type, select, scroll and navigate.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what
