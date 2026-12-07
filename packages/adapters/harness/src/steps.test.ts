@@ -168,6 +168,55 @@ describe('recognising a step without relying on English', () => {
     expect(stepFromUrl(address)).toBeNull();
   });
 
+  // The words for "order" are also the words for an order of the past. An account page, or an
+  // order's own page, is not a checkout: reading it as one would end a run that stops before checkout.
+  test.each([
+    // German
+    'https://shop.example/mein-konto/bestellung/123',
+    'https://shop.example/kundenkonto/bestellung',
+    'https://shop.example/de/bestellung/100045678',
+    // French
+    'https://shop.example/mon-compte/commande/123',
+    'https://shop.example/compte/commande',
+    'https://shop.example/commande/FR-2024-00123',
+    // Spanish
+    'https://shop.example/mi-cuenta/pedido/123',
+    'https://shop.example/cuenta/pedido',
+    'https://shop.example/pedido/123456',
+    // Portuguese
+    'https://shop.example/minha-conta/pedido/123',
+    'https://shop.example/conta/encomenda/77',
+    // Italian
+    'https://shop.example/il-mio-account/ordine/123',
+    'https://shop.example/account/ordine',
+    'https://shop.example/ordine/000123',
+    // Dutch
+    'https://shop.example/mijn-account/bestelling/123',
+    'https://shop.example/mijn/bestelling',
+    // English: an account's saved payment methods are not a payment step either
+    'https://shop.example/my-account/payment',
+    'https://shop.example/account/checkout',
+  ])('%s is an account page or a past order, not a step', (address) => {
+    expect(stepFromUrl(address)).toBeNull();
+  });
+
+  test.each([
+    ['https://shop.example/bestellung', 'checkout'],
+    ['https://shop.example/de/bestellung/versand', 'checkout'],
+    ['https://shop.example/commande', 'checkout'],
+    ['https://shop.example/commande/etape-2', 'checkout'],
+    ['https://shop.example/pedido', 'checkout'],
+    ['https://shop.example/pedido/pago', 'payment'],
+    ['https://shop.example/ordine', 'checkout'],
+    ['https://shop.example/bestelling', 'checkout'],
+    // A checkout's own token is not an order number: it follows "checkouts", not a word for an order.
+    ['https://shop.example/checkouts/c/a1b2c3d4e5f6/information', 'checkout'],
+    ['https://shop.example/12345678/checkouts/a1b2c3d4e5f6789', 'checkout'],
+    ['https://shop.example/checkout/order-pay/123/', 'payment'],
+  ])('%s is still the %s step', (address, step) => {
+    expect(stepFromUrl(address)).toBe(step);
+  });
+
   test('a page that offers a choice of payment method is the payment step, whatever its address', () => {
     expect(detectStep('https://shop.example/schritt-3', { ...none, paymentMethods: 2 })).toBe('payment');
   });

@@ -57,7 +57,9 @@ product to the checkout still ends the run at the checkout.
 The step is worked out from what the page shows and from its address. A page that shows card
 fields, a choice of payment method or a platform's own place-order control is the payment step, and
 a page that asks for an address is a checkout, whatever its own address says and whatever language
-it is in.
+it is in. An address is read in the same way, with one exception: a shopper's account pages, and the
+page of an order already placed (`/mein-konto/bestellung/123`, `/commande/FR-2024-00123`), are not a
+step, though "Bestellung" and "commande" also name a checkout.
 
 The stop point also decides how much the agent may do on the way:
 

@@ -160,6 +160,58 @@ const BASKET_SEGMENTS = new Set([
   'kosik',
 ]);
 const LOCALE = /^[a-z]{2}(?:-[a-z]{2})?$/;
+/** A shopper's own account, where past orders and saved payment methods live. */
+const ACCOUNT_SEGMENTS = new Set([
+  'account',
+  'accounts',
+  'my-account',
+  'myaccount',
+  'customer',
+  // German, French, Spanish, Portuguese, Italian, Dutch, Scandinavian, Polish, Czech, Finnish
+  'konto',
+  'mein-konto',
+  'kundenkonto',
+  'compte',
+  'mon-compte',
+  'cuenta',
+  'mi-cuenta',
+  'conta',
+  'minha-conta',
+  'il-mio-account',
+  'mio-account',
+  'mijn',
+  'mijn-account',
+  'mijnaccount',
+  'mitt-konto',
+  'min-konto',
+  'moje-konto',
+  'muj-ucet',
+  'oma-tili',
+]);
+/** The checkout words that are also the word for one order, which has a page of its own once placed. */
+const ORDER_WORDS = new Set([
+  'bestellung',
+  'commande',
+  'pedido',
+  'encomenda',
+  'ordine',
+  'bestelling',
+  'tilaus',
+  'zamowienie',
+  'objednavka',
+]);
+
+/** An order's number: one word of letters, digits and dashes, with at least three digits in it. */
+function isOrderNumber(segment: string | undefined): boolean {
+  if (segment === undefined || !/^[a-z0-9][a-z0-9_-]*$/.test(segment)) return false;
+  return (segment.match(/\d/g)?.length ?? 0) >= 3;
+}
+
+/** An account page, or the page of an order already placed: none of the steps of a purchase. */
+function isPastOrder(segments: string[]): boolean {
+  if (segments.some((segment) => ACCOUNT_SEGMENTS.has(segment))) return true;
+  return segments.some((segment, index) => ORDER_WORDS.has(segment) && isOrderNumber(segments[index + 1]));
+}
 
 /** The journey step an address belongs to, or null. */
 export function stepFromUrl(address: string): JourneyStep | null {
@@ -170,6 +222,8 @@ export function stepFromUrl(address: string): JourneyStep | null {
     return null;
   }
   const segments = url.pathname.split('/').filter(Boolean).map(plainSegment);
+  // "Bestellung", "commande" and "pedido" name a checkout and also an order of the past.
+  if (isPastOrder(segments)) return null;
   const last = segments.at(-1);
   const inCheckout = segments.some((segment) => CHECKOUT_SEGMENTS.has(segment));
 
