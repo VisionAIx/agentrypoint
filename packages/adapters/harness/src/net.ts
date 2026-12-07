@@ -92,11 +92,15 @@ function classifyIPv4(octets: number[]): AddressKind {
   const [a = 0, b = 0, c = 0, d = 0] = octets;
   if (a === 127) return 'loopback';
   if (a === 169 && b === 254) {
-    // 169.254.169.254: AWS, Azure, Google Cloud and others. 169.254.170.2: AWS container credentials.
+    // 169.254.169.254: instance metadata on AWS, Azure, Google Cloud, Oracle Cloud and others.
+    // 169.254.170.2: AWS container credentials. The rest of the range is link-local, and refused too.
     if ((c === 169 && d === 254) || (c === 170 && d === 2)) return 'metadata';
     return 'link-local';
   }
   if (a === 100 && b === 100 && c === 100 && d === 200) return 'metadata'; // Alibaba Cloud
+  // Azure's platform address (wire server, health probes, DNS). It sits in public address space,
+  // but it only answers from inside Azure, and what it answers is the host's own configuration.
+  if (a === 168 && b === 63 && c === 129 && d === 16) return 'metadata';
   if (a === 10) return 'private';
   if (a === 172 && b >= 16 && b <= 31) return 'private';
   if (a === 192 && b === 168) return 'private';
@@ -115,24 +119,33 @@ function embeddedIPv4(high: number, low: number): AddressKind {
   return classifyIPv4([high >> 8, high & 0xff, low >> 8, low & 0xff]);
 }
 
+/**
+ * An IPv6 address is public only if it is in the space public addresses are given out from
+ * (global unicast, 2000::/3) and not in a part of it set aside for something else. An address the
+ * table does not know is never public. An address that is a way of writing an IPv4 address is
+ * judged by that IPv4 address, whichever of the several ways it is written in.
+ */
 function classifyIPv6(groups: number[]): AddressKind {
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
-  const leadingZero = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  const inner = (): AddressKind => embeddedIPv4(g6, g7);
 
-  if (leadingZero && g5 === 0) {
-    if (g6 === 0 && g7 === 0) return 'reserved'; // :: unspecified
-    if (g6 === 0 && g7 === 1) return 'loopback';
-    return 'reserved'; // deprecated IPv4-compatible addresses
-  }
-  if (leadingZero && g5 === 0xffff) return embeddedIPv4(g6, g7); // IPv4-mapped
-  if (g0 === 0x64 && g1 === 0xff9b) {
-    // NAT64: the well-known prefix carries an IPv4 address; the local-use prefix is never public.
-    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return embeddedIPv4(g6, g7);
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0) {
+    if (g4 === 0 && g5 === 0) {
+      if (g6 === 0 && g7 === 0) return 'reserved'; // :: unspecified
+      if (g6 === 0 && g7 === 1) return 'loopback';
+      // IPv4-compatible (::a.b.c.d), long deprecated: named for what it points at, and never public.
+      const kind = inner();
+      return kind === 'public' ? 'reserved' : kind;
+    }
+    if (g4 === 0 && g5 === 0xffff) return inner(); // IPv4-mapped, ::ffff:a.b.c.d
+    if (g4 === 0xffff && g5 === 0) return inner(); // IPv4-translated, ::ffff:0:a.b.c.d
     return 'reserved';
   }
-  if (g0 === 0x2002) return embeddedIPv4(g1, g2); // 6to4
-  if (g0 === 0x2001 && (g1 === 0x0db8 || g1 === 0)) return 'reserved'; // documentation, Teredo
-  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return 'reserved'; // discard-only
+  if (g0 === 0x64 && g1 === 0xff9b) {
+    // NAT64: the well-known prefix carries an IPv4 address; the local-use prefix is never public.
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return inner();
+    return 'reserved';
+  }
   if ((g0 & 0xfe00) === 0xfc00) {
     // fd00:ec2::254 is AWS's metadata service; fd20:ce::254 is Google Cloud's.
     const metadataTail = g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && g7 === 0x254;
@@ -142,7 +155,19 @@ function classifyIPv6(groups: number[]): AddressKind {
   }
   if ((g0 & 0xffc0) === 0xfe80) return 'link-local';
   if ((g0 & 0xffc0) === 0xfec0) return 'private'; // deprecated site-local
-  if ((g0 & 0xff00) === 0xff00) return 'reserved'; // multicast
+
+  // Everything else outside global unicast is multicast, set aside or not given out at all.
+  if ((g0 & 0xe000) !== 0x2000) return 'reserved';
+
+  if (g0 === 0x2002) return embeddedIPv4(g1, g2); // 6to4
+  if (g0 === 0x2001 && g1 < 0x0200) return 'reserved'; // 2001::/23, protocol assignments: Teredo, ORCHID, benchmarking
+  if (g0 === 0x2001 && g1 === 0x0db8) return 'reserved'; // documentation
+  if (g0 === 0x3fff && g1 < 0x1000) return 'reserved'; // 3fff::/20, documentation
+  // ISATAP: an IPv4 address in the last 32 bits of any prefix, marked by 0:5efe or 200:5efe.
+  if ((g4 === 0 || g4 === 0x0200) && g5 === 0x5efe) {
+    const kind = inner();
+    if (kind !== 'public') return kind;
+  }
   return 'public';
 }
 
