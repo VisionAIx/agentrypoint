@@ -14,6 +14,7 @@
 import type { Finding, Journey } from '@agentrypoint/spec';
 import type { BrowserContext, CDPSession, Download, Page, Request, Response, Route } from 'playwright';
 import { describeBlock, type EgressProxy } from './egress.ts';
+import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
 import { classifyHostname, normaliseHost } from './net.ts';
 import { isOnSite, type SitePolicy, sitePolicy } from './site.ts';
@@ -58,7 +59,6 @@ export interface GuardOptions {
   currentStep: () => number;
 }
 
-const MAX_FINDINGS = 60;
 const MAX_LOG = 3000;
 const MAX_STATUSES = 300;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -95,7 +95,9 @@ interface PausedRequest {
 }
 
 export class Guard {
-  readonly findings: Finding[] = [];
+  readonly #findingLog = new FindingLog();
+  /** Each kind has its own limit, so a page cannot crowd one kind out with another. */
+  readonly findings: Finding[] = this.#findingLog.findings;
   readonly log: NetworkEntry[] = [];
   /** Status codes of top-level navigations, in order. */
   readonly statuses: number[] = [];
@@ -137,12 +139,7 @@ export class Guard {
   }
 
   record(kind: Finding['kind'], detail: string): void {
-    if (this.findings.length >= MAX_FINDINGS) return;
-    if (this.findings.some((finding) => finding.kind === kind && finding.detail === detail)) return;
-    const finding: Finding = { kind, detail };
-    const step = this.#currentStep();
-    if (step > 0) finding.step = step;
-    this.findings.push(finding);
+    this.#findingLog.record(kind, detail, this.#currentStep());
   }
 
   #note(entry: NetworkEntry): void {
