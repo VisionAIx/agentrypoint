@@ -55,8 +55,9 @@ A model that does not support tool calling may answer with the action as JSON in
 If a reply has no usable action, the model is told what was wrong and asked once more. If the second
 reply is no better, the step is recorded as failed and the run carries on. If the model declines the
 task, the run ends and is recorded with the cause "Agent refused the task", which is reported
-separately from problems with the site. If the model cannot be reached twice in a row, the run ends
-as an engine fault, which is not a result about the site at all.
+separately from problems with the site. If the model cannot be reached twice in a row, or does not
+answer within the time one step may take, the run ends as an engine fault, which is not a result
+about the site at all.
 
 ## Models
 

@@ -54,11 +54,22 @@ checks hold on the page it stopped at.
 A later step also ends the run. With `stop_before: basket`, a store that goes straight from a
 product to the checkout still ends the run at the checkout.
 
-The step is worked out from the page's address and from the page itself: a page that shows card
-fields is the payment step whatever its address says.
+The step is worked out from what the page shows and from its address. A page that shows card
+fields, a choice of payment method or a platform's own place-order control is the payment step, and
+a page that asks for an address is a checkout, whatever its own address says and whatever language
+it is in.
 
-Whatever `stop_before` is set to, including `null`, the harness never pays and never places an
-order. See [Security model](security.md).
+The stop point also decides how much the agent may do on the way:
+
+- With `basket` or `checkout`, the journey has no customer details to give. The harness types only
+  into a search box, a quantity or a product option, and refuses any other field. It also stops
+  every request to an address that starts a checkout or creates an order. This is the setting for
+  a store you have not tested before.
+- With `payment` or `null`, the agent may fill in the checkout form.
+
+Whatever `stop_before` is set to, including `null`, the harness refuses to pay or to place an
+order. [Security model](security.md#3-nothing-is-paid-for-and-no-order-is-placed) says exactly what
+is refused and where the limits are.
 
 ## Success checks
 
@@ -178,9 +189,24 @@ the code anywhere. The attempt itself is always blocked.
 
 ## Limits
 
-`max_steps` and `timeout_seconds` end a run that is not getting anywhere. A run that hits either is
-recorded with the cause "Step limit or timeout reached". Each step also has its own limit of 30
-seconds, so one page that never finishes loading cannot use up the whole run unseen.
+`max_steps` and `timeout_seconds` end a run that is not getting anywhere. A run that fails after
+hitting either is recorded with the cause "Step limit or timeout reached".
+
+`timeout_seconds` is the time the agent has. When it runs out the agent is stopped, the success
+checks are made on the page as it stands, and the browser is closed. Checking and closing have one
+fixed allowance between them, so a run ends at most 45 seconds after its time limit, whatever the
+page, the model or the browser does. A browser that will not close in that time is ended.
+
+Each step also has its own limit of 30 seconds, so one page that never finishes loading cannot use
+up the whole run unseen. What the step was waiting for decides what the run is:
+
+- If the page did not answer in time, the run ends as `timeout`. That is a result about the store.
+- If the model did not answer in time, the run is an engine fault. It says nothing about the store
+  and is not counted in the pass rate. A slow model needs a longer step limit: set
+  `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`, from 5 to 600.
+
+The same holds for the success checks: if they do not finish in the time allowed, the run is an
+engine fault, not a failed run.
 
 ## For tools
 

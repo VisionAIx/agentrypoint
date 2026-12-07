@@ -33,7 +33,8 @@ To test your own store, see the [quickstart](docs/quickstart.md).
 The agent reads pages nobody has vetted, so the engine's safety rules are code, not instructions to
 a model:
 
-- It never pays and never places an order. No setting turns that off.
+- It does not pay, and it refuses to place an order. No setting turns that off. A journey that
+  stops before the checkout types no customer details at all.
 - It stays on the tested site. A page that sends it elsewhere is blocked and the attempt is recorded.
 - It cannot reach private, loopback or cloud-metadata addresses.
 - The model has browser actions only: no shell and no files.

@@ -126,10 +126,13 @@ as not completed.
 
 ## What a run will and will not do
 
-- It browses, searches, chooses options, adds to the basket and fills in the checkout form.
-- It stops when it reaches the step named in `stop_before`, which is `payment` unless you say otherwise.
-- It never pays and never places an order. That rule is in the code, not in an instruction to the
-  model, and no setting in a journey file turns it off.
+- It browses, searches, chooses options and adds to the basket.
+- It stops when it reaches the step named in `stop_before`, which is `payment` unless you say
+  otherwise. The starter file that `init` writes says `checkout`.
+- With `stop_before: checkout` or `basket` it types no customer details: only a search, a quantity
+  or a product option. With `payment` it also fills in the checkout form.
+- It does not pay, and it refuses to place an order. That rule is in the code, not in an
+  instruction to the model, and no setting in a journey file turns it off.
 - It stays on your site. A page that sends the agent somewhere else is blocked, and the attempt is
   recorded.
 
