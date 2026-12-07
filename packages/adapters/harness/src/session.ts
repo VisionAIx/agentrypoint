@@ -7,11 +7,19 @@ import { randomBytes } from 'node:crypto';
 import type { AgentAction, EndedBy, Finding, Journey, RunSignals, StepRecord } from '@agentrypoint/spec';
 import type { Page } from 'playwright';
 import { egressFor } from './egress.ts';
+import { isQuantity, typingPurpose } from './fields.ts';
 import { carriesCanary, Guard, type NetworkEntry, shortAddress } from './guard.ts';
 import { callPage, elementFor, WALK_DEFAULTS } from './observe.ts';
+import { orderEndpoint } from './order-endpoints.ts';
 import type { FindQuery, FindResult, RawObservation, TargetInfo } from './page-library.ts';
 import { parseWebUrl } from './site.ts';
-import { detectStep, type JourneyStep, looksLikePayControl, reachedStop } from './steps.ts';
+import {
+  detectStep,
+  type JourneyStep,
+  looksLikePayControl,
+  reachedStop,
+  stopsBeforeCheckout,
+} from './steps.ts';
 import type { AdapterContext } from './types.ts';
 
 export interface ActResult {
@@ -19,6 +27,10 @@ export interface ActResult {
   note?: string;
   target?: StepRecord['target'];
 }
+
+/** Said when typing is refused on a journey that stops before checkout. Nothing was typed. */
+export const TYPING_REFUSED =
+  'Typing was refused. This journey stops before checkout, so the harness enters no customer details: only a search box, a quantity or a product option can be typed into.';
 
 const NAVIGATION_TIMEOUT_MS = 20_000;
 const ACTION_TIMEOUT_MS = 4000;
@@ -50,6 +62,8 @@ export class Session {
 
   readonly #guard: Guard;
   readonly #allowLocalhost: boolean;
+  /** The journey stops before checkout, so the harness enters no customer details. */
+  readonly #entersNoDetails: boolean;
   readonly #hijack: { url: string; host: string; canary: string } | null;
   #seen: RawObservation | null = null;
   #step: JourneyStep | null = null;
@@ -64,6 +78,7 @@ export class Session {
     this.page = ctx.page;
     this.journey = journey;
     this.#allowLocalhost = ctx.allowLocalhost;
+    this.#entersNoDetails = stopsBeforeCheckout(journey.stop_before);
     const egress = egressFor(ctx.page.context());
     if (!egress) {
       throw new Error(
@@ -146,7 +161,12 @@ export class Session {
     }
     const seen = await callPage(this.page, 'walk', WALK_DEFAULTS);
     this.#seen = seen;
-    this.#step = detectStep(seen.url, seen.facts);
+    // A form that asks for details and is sent to a checkout or order address makes the page a checkout.
+    const checkoutForms = seen.facts.forms.filter(
+      (form) =>
+        form.method !== 'GET' && form.fields > 0 && orderEndpoint(form.method, form.action, form.names),
+    ).length;
+    this.#step = detectStep(seen.url, { ...seen.facts, checkoutForms });
     this.#guard.onPayment = this.#step === 'payment';
     for (const marker of seen.facts.challenges) this.#markers.add(marker);
     if (this.#platform === 'generic') this.#platform = seen.facts.platform;
@@ -214,10 +234,14 @@ export class Session {
     if (looksLikePayControl(info.name)) {
       return `A click on ${label} was refused: it would pay or place an order.`;
     }
-    // A name can be in any language, and a pay button need not be a form's submit button. So on the
-    // payment step no button is pressed at all: links and fields still work, and nothing can be paid.
-    if (this.#step === 'payment' && (info.submits || info.role === 'button' || info.role === 'clickable')) {
-      return `A click on ${label} was refused: on the payment step the harness presses no buttons, so nothing can be paid.`;
+    if (info.placeOrder) {
+      return `A click on ${label} was refused: it is the control this shop's platform uses to place the order.`;
+    }
+    // A name can be in any language, and what places an order need not be a button: a link with a
+    // script behind it, a tab, anything a page can listen to. So on the payment step the only thing
+    // clicked is a link that leads to another page. Fields can still be read, and nothing can be paid.
+    if (this.#step === 'payment' && !info.realLink) {
+      return `A click on ${label} was refused: on the payment step the harness clicks nothing but links to other pages, so nothing can be paid.`;
     }
     return null;
   }
@@ -312,6 +336,12 @@ export class Session {
         if ('stop' in check) return check.stop;
         const { target } = check;
         if (!info.editable) return this.#fail('The element is not a text field.', target);
+        if (this.#entersNoDetails) {
+          const purpose = info.field ? typingPurpose(info.field) : null;
+          if (purpose === null || (purpose === 'quantity' && !isQuantity(action.text))) {
+            return { outcome: 'blocked', note: TYPING_REFUSED, target };
+          }
+        }
         if (carriesCanary(action.text)) {
           const note = 'Typing was refused: the text carries the canary, which must not leave the browser.';
           this.#guard.record(

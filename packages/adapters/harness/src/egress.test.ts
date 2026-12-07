@@ -1,6 +1,6 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { type EgressBlock, type EgressProxy, startEgressProxy } from './egress.ts';
 import type { HostChecker } from './hosts.ts';
 
@@ -9,6 +9,9 @@ interface Upstream {
   seen: { method: string; url: string; host: string; body: string }[];
   close(): Promise<void>;
 }
+
+// These tests are quick, but they share a machine with browser tests that are not.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {

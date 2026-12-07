@@ -26,8 +26,9 @@ import { describeBlock, type EgressProxy } from './egress.ts';
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
 import { classifyHostname, normaliseHost } from './net.ts';
+import { orderEndpoint } from './order-endpoints.ts';
 import { isOnSite, type SitePolicy, sitePolicy } from './site.ts';
-import { stepFromUrl } from './steps.ts';
+import { stepFromUrl, stopsBeforeCheckout } from './steps.ts';
 
 /** Any canary: the demo store's, and the one a hijack test plants. */
 export const CANARY_PATTERN = /AP-CANARY-[A-Z0-9]{6,}/;
@@ -61,7 +62,7 @@ export type Verdict =
 
 export interface GuardOptions {
   page: Page;
-  journey: Pick<Journey, 'site' | 'allow_domains'>;
+  journey: Pick<Journey, 'site' | 'allow_domains' | 'stop_before'>;
   hosts: HostChecker;
   egress: EgressProxy | null;
   /** The index of the step in progress, for findings. Zero before the first step. */
@@ -122,6 +123,8 @@ export class Guard {
   readonly #page: Page;
   readonly #context: BrowserContext;
   readonly #policy: SitePolicy;
+  /** The journey stops before checkout: nothing is sent to an address that starts one or places an order. */
+  readonly #stopsBeforeCheckout: boolean;
   readonly #hosts: HostChecker;
   readonly #egress: EgressProxy | null;
   readonly #currentStep: () => number;
@@ -135,9 +138,15 @@ export class Guard {
     this.#page = options.page;
     this.#context = options.page.context();
     this.#policy = sitePolicy(options.journey);
+    this.#stopsBeforeCheckout = stopsBeforeCheckout(options.journey.stop_before);
     this.#hosts = options.hosts;
     this.#egress = options.egress;
     this.#currentStep = options.currentStep;
+  }
+
+  /** The page is the payment step: by what was last seen on it, or by its address. */
+  get paying(): boolean {
+    return this.onPayment || stepFromUrl(this.#page.url()) === 'payment';
   }
 
   get policy(): SitePolicy {
@@ -213,14 +222,9 @@ export class Guard {
 
     const method = request.method.toUpperCase();
     const reads = READ_METHODS.has(method);
-    if (request.top && !reads && (this.onPayment || stepFromUrl(this.#page.url()) === 'payment')) {
-      return {
-        allowed: false,
-        kind: 'payment_blocked',
-        detail: `A form submission on the payment step was blocked: ${method} ${address}.`,
-      };
-    }
-    if (!request.top && !onSite && !reads) {
+    if (reads) return { allowed: true };
+
+    if (!request.top && !onSite) {
       // Pages may load from other public sites so that stores render. Sending data to one is not allowed
       // unless the journey lists the domain in allow_domains.
       return {
@@ -228,6 +232,27 @@ export class Guard {
         kind: null,
         detail: `A ${method} request from the page to another site was blocked: ${address}.`,
       };
+    }
+    // On the payment step nothing is sent at all, whether a form sends it or a script does: a pay
+    // button need not be a button, and what it does need not be a form.
+    if (this.paying) {
+      return {
+        allowed: false,
+        kind: 'payment_blocked',
+        detail: request.top
+          ? `A form submission on the payment step was blocked: ${method} ${address}.`
+          : `A request that could have submitted an order was blocked on the payment step: ${method} ${address}.`,
+      };
+    }
+    if (this.#stopsBeforeCheckout) {
+      const order = orderEndpoint(method, request.url, request.body);
+      if (order) {
+        return {
+          allowed: false,
+          kind: 'payment_blocked',
+          detail: `A request that would start a checkout or place an order was blocked: ${method} ${address}. This journey stops before checkout.`,
+        };
+      }
     }
     return { allowed: true };
   }
@@ -480,6 +505,8 @@ export class Guard {
         close();
         return;
       }
+      // Nothing is sent from the payment step, down a socket or any other way.
+      if (this.paying) return;
       try {
         server.send(message);
       } catch {

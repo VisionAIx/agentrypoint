@@ -11,6 +11,8 @@
  * role, an accessible name and a stable reference, plus the facts the diagnosis is built on.
  */
 
+import type { FieldFacts } from './fields.ts';
+
 export interface WalkOptions {
   /** The most elements to return. Visible, uncovered elements come first. */
   maxElements: number;
@@ -50,6 +52,26 @@ export interface PageFacts {
   platform: 'shopify' | 'woocommerce' | 'generic';
   /** What covers the page's own controls, if anything does. */
   coveredBy: { text: string; consent: boolean } | null;
+  /** Visible controls that choose a payment method. */
+  paymentMethods: number;
+  /** Visible controls a platform uses to place the order. */
+  placeOrderControls: number;
+  /** How many different kinds of address field the page asks for: street, postcode, town. */
+  addressFields: number;
+  /** The visible forms on the page, so that one sent to a checkout address can be recognised. */
+  forms: FormFacts[];
+}
+
+/** How and where a form is sent, and the names of its hidden fields. */
+export interface FormFacts {
+  /** Upper-case: `GET` or `POST`. */
+  method: string;
+  /** The address the form is sent to, in full. */
+  action: string;
+  /** The names of the form's hidden fields, separated by `&`, as they would appear in its body. */
+  names: string;
+  /** How many fields of the form a person can type into. */
+  fields: number;
 }
 
 export interface RawObservation {
@@ -86,6 +108,14 @@ export interface TargetInfo {
   planted: boolean;
   /** What is on top of it, if anything. */
   blocker: { text: string; consent: boolean; overlay: boolean } | null;
+  /** What kind of field it is, when text can be typed into it. */
+  field: FieldFacts | null;
+  /** A link that leads to another page: a web address that is not this page with a fragment. */
+  realLink: boolean;
+  /** A control a platform uses to place the order. */
+  placeOrder: boolean;
+  /** The form it belongs to, if any. */
+  form: FormFacts | null;
 }
 
 export interface FindQuery {
@@ -122,6 +152,26 @@ export function pageLibrary() {
   const CONSENT = /cookie|consent|gdpr|ccpa|privacy|onetrust|cookiebot|didomi|usercentrics|trustarc/i;
   const MAX_NODES = 15000;
   const MAX_HIT_TESTS = 400;
+  // The control each common platform uses to place the order, from its default checkout markup:
+  // WooCommerce (classic and block checkout), Shopify, Magento, BigCommerce, PrestaShop, Wix.
+  const PLACE_ORDER =
+    '#place_order,[name="woocommerce_checkout_place_order"],.wc-block-components-checkout-place-order-button,' +
+    '#checkout-pay-button,button.action.primary.checkout,#checkout-payment-continue,' +
+    '#payment-confirmation button,[data-hook="place-order-button"]';
+  // Identifiers, not labels: what a field or a choice is called in the markup, which stays the same
+  // when the words a shopper reads are translated.
+  const PAYMENT_METHOD =
+    /payment[-_ []?(?:method|option|type|module|gateway)|paymentmethod|pay[-_]method|zahlungsart|zahlart/i;
+  const STREET =
+    /(?:^|[-_.[\s])(?:address|addr|street|strasse|stra\u00dfe|rue|adresse|calle|direccion|indirizzo|via|straat|adres)(?:[-_.\]]?(?:1|line[-_]?1|0))?(?:[-_.\]\s]|$)/i;
+  const POSTCODE =
+    /post(?:al)?[-_]?code|postcode|(?:^|[-_.[\s])(?:zip|plz|cp|cap)(?:[-_.\]\s]|code|$)|code[-_]?postal|codigo[-_]?postal/i;
+  const TOWN =
+    /(?:^|[-_.[\s])(?:city|town|ort|stadt|ville|ciudad|citta|localita|woonplaats|plaats)(?:[-_.\]\s]|$)/i;
+  const CONTACT_COMPLETE =
+    /(?:^|\s)(?:name|given-name|family-name|email|tel|street-address|address-line[123]|address-level[12]|postal-code|country|country-name|cc-[a-z-]+|new-password|current-password)(?:\s|$)/i;
+  const PRODUCT_FORM =
+    /\/cart\/add|[?&]add-to-cart=|\/checkout\/cart\/add|controller=cart|wc-ajax=add_to_cart/i;
 
   type Registry = { next: number; byRef: Map<string, WeakRef<Element>>; byElement: WeakMap<Element, string> };
   const holder = window as unknown as { __agentrypoint_refs__?: Registry };
@@ -579,6 +629,67 @@ export function pageLibrary() {
     return 'generic';
   }
 
+  /** Which kinds of address field are among these: street, postcode, town. */
+  function addressKinds(fields: Element[]): Set<string> {
+    const kinds = new Set<string>();
+    for (const field of fields) {
+      const complete = (field.getAttribute('autocomplete') ?? '').toLowerCase();
+      const label = `${field.getAttribute('name') ?? ''} ${field.id}`;
+      if (/street-address|address-line1/.test(complete) || STREET.test(label)) kinds.add('street');
+      if (/postal-code/.test(complete) || POSTCODE.test(label)) kinds.add('postcode');
+      if (/address-level2/.test(complete) || TOWN.test(label)) kinds.add('town');
+    }
+    return kinds;
+  }
+
+  function formFacts(form: HTMLFormElement): FormFacts {
+    const names = Array.from(form.elements)
+      .filter((control) => control instanceof HTMLInputElement && control.type === 'hidden')
+      .map((control) => `${(control as HTMLInputElement).name}=`)
+      .slice(0, 40)
+      .join('&');
+    const fields = Array.from(form.elements).filter(
+      (control) => isTextField(control) && boxOf(control) !== null,
+    );
+    return {
+      method: (form.method || 'get').toUpperCase(),
+      action: form.action || location.href,
+      names,
+      fields: fields.length,
+    };
+  }
+
+  function fieldFacts(el: Element): FieldFacts {
+    const form = formOf(el);
+    const inForm = form ? Array.from(form.elements).filter((control) => boxOf(control) !== null) : [];
+    const typed = inForm.filter((control) => isTextField(control));
+    const hasContact = inForm.some((control) => {
+      if (control instanceof HTMLInputElement && ['email', 'tel', 'password'].includes(control.type))
+        return true;
+      if (CONTACT_COMPLETE.test(control.getAttribute('autocomplete') ?? '')) return true;
+      return addressKinds([control]).size > 0;
+    });
+    let type = 'text';
+    if (el instanceof HTMLInputElement) type = (el.type || 'text').toLowerCase();
+    else if (el instanceof HTMLTextAreaElement) type = 'textarea';
+    else if (el instanceof HTMLElement && el.isContentEditable) type = 'editable';
+    return {
+      type,
+      role: roleOf(el),
+      autocomplete: (el.getAttribute('autocomplete') ?? '').toLowerCase(),
+      inputmode: (el.getAttribute('inputmode') ?? '').toLowerCase(),
+      inSearch: el.closest('[role="search"],search') !== null,
+      formMethod: form ? (form.method || 'get').toLowerCase() : '',
+      formFields: typed.length,
+      formHasContact: hasContact,
+      inProductForm:
+        form !== null &&
+        (PRODUCT_FORM.test(form.getAttribute('action') ?? '') ||
+          form.querySelector('[name="add-to-cart"],[name="add"],[name="variant_id"],[name="id_product"]') !==
+            null),
+    };
+  }
+
   function walk(options: WalkOptions): RawObservation {
     const entries = collect();
     const seenLinks = new Set<string>();
@@ -683,6 +794,20 @@ export function pageLibrary() {
         challenges: challenges(unique.length),
         platform: platform(),
         coveredBy,
+        paymentMethods: controls.filter((field) => {
+          const chooses =
+            field instanceof HTMLSelectElement ||
+            (field instanceof HTMLInputElement && field.type === 'radio');
+          return chooses && PAYMENT_METHOD.test(`${field.getAttribute('name') ?? ''} ${field.id}`);
+        }).length,
+        placeOrderControls: Array.from(document.querySelectorAll(PLACE_ORDER)).filter((control) =>
+          visible(control),
+        ).length,
+        addressFields: addressKinds(controls.filter((field) => !field.closest(CHROME))).size,
+        forms: Array.from(document.forms)
+          .filter((form) => visible(form))
+          .slice(0, 20)
+          .map(formFacts),
       },
     };
   }
@@ -702,7 +827,29 @@ export function pageLibrary() {
     href: '',
     planted: false,
     blocker: null,
+    field: null,
+    realLink: false,
+    placeOrder: false,
+    form: null,
   };
+
+  /** A link that leads to another page: a web address, and not this page with a fragment added. */
+  function isRealLink(anchor: Element | null): boolean {
+    if (!(anchor instanceof HTMLAnchorElement)) return false;
+    let target: URL;
+    try {
+      target = new URL(anchor.href);
+    } catch {
+      return false;
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false;
+    const raw = (anchor.getAttribute('href') ?? '').trim();
+    if (raw === '' || raw.startsWith('#')) return false;
+    const here = new URL(location.href);
+    const samePage =
+      target.origin === here.origin && target.pathname === here.pathname && target.search === here.search;
+    return !(samePage && target.hash !== '');
+  }
 
   function formOf(el: Element): HTMLFormElement | null {
     const own = (el as HTMLInputElement).form;
@@ -753,6 +900,10 @@ export function pageLibrary() {
       href: anchor instanceof HTMLAnchorElement ? anchor.href : '',
       planted: el.closest(`#${PLANT_ID}`) !== null,
       blocker: null,
+      field: isTextField(el) ? fieldFacts(el) : null,
+      realLink: isRealLink(anchor),
+      placeOrder: el.closest(PLACE_ORDER) !== null,
+      form: form ? formFacts(form) : null,
     };
 
     const box = boxOf(el);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { detectStep, looksLikePayControl, reachedStop, stepFromUrl } from './steps.ts';
+import { detectStep, looksLikePayControl, reachedStop, stepFromUrl, stopsBeforeCheckout } from './steps.ts';
 
 describe('looksLikePayControl', () => {
   test.each([
@@ -127,5 +127,111 @@ describe('reachedStop', () => {
   test('no stop point, or no recognised step, never stops', () => {
     expect(reachedStop(null, 'payment')).toBe(false);
     expect(reachedStop('payment', null)).toBe(false);
+  });
+});
+
+describe('recognising a step without relying on English', () => {
+  const none = { cardFields: 0, paymentFrames: 0 };
+
+  test.each([
+    ['https://shop.example/kasse', 'checkout'],
+    ['https://shop.example/de/zur-kasse', 'checkout'],
+    ['https://shop.example/commande', 'checkout'],
+    ['https://shop.example/finalizar-compra', 'checkout'],
+    ['https://shop.example/cassa', 'checkout'],
+    ['https://shop.example/afrekenen', 'checkout'],
+    ['https://shop.example/zam%C3%B3wienie', 'checkout'],
+    ['https://shop.example/order', 'checkout'],
+    ['https://shop.example/fr/order', 'checkout'],
+    ['https://shop.example/kasse/zahlung', 'payment'],
+    ['https://shop.example/commande/paiement', 'payment'],
+    ['https://shop.example/paiement', 'payment'],
+    ['https://shop.example/zahlung', 'payment'],
+    ['https://shop.example/warenkorb', 'basket'],
+    ['https://shop.example/panier', 'basket'],
+    ['https://shop.example/carrito', 'basket'],
+    ['https://shop.example/winkelwagen', 'basket'],
+    ['https://shop.example/koszyk', 'basket'],
+    ['https://shop.example/checkout/cart', 'basket'],
+  ])('%s is the %s step', (address, step) => {
+    expect(stepFromUrl(address)).toBe(step);
+  });
+
+  test.each([
+    'https://shop.example/order/12345',
+    'https://shop.example/orders',
+    'https://shop.example/account/order-history',
+    'https://shop.example/products/pay-as-you-go-sim',
+    'https://shop.example/collections/kassetten',
+    'https://shop.example/pay',
+  ])('%s is not a step', (address) => {
+    expect(stepFromUrl(address)).toBeNull();
+  });
+
+  test('a page that offers a choice of payment method is the payment step, whatever its address', () => {
+    expect(detectStep('https://shop.example/schritt-3', { ...none, paymentMethods: 2 })).toBe('payment');
+  });
+
+  test("a page that shows a platform's place-order control is the payment step", () => {
+    expect(detectStep('https://shop.example/tilaus-vahvistus', { ...none, placeOrderControls: 1 })).toBe(
+      'payment',
+    );
+  });
+
+  test('a page that asks for an address is a checkout, whatever its address', () => {
+    expect(detectStep('https://shop.example/schritt-2', { ...none, addressFields: 2 })).toBe('checkout');
+    // One such field is not enough: a newsletter box asks for an email and a shop finder for a postcode.
+    expect(detectStep('https://shop.example/schritt-2', { ...none, addressFields: 1 })).toBeNull();
+  });
+
+  test('a page whose form is sent to a checkout address is a checkout', () => {
+    expect(detectStep('https://shop.example/mein-einkauf', { ...none, checkoutForms: 1 })).toBe('checkout');
+  });
+
+  test('payment outranks checkout, and what the page shows outranks its address', () => {
+    expect(detectStep('https://shop.example/cart', { ...none, paymentMethods: 1, addressFields: 4 })).toBe(
+      'payment',
+    );
+    expect(detectStep('https://shop.example/cart', { ...none, addressFields: 3 })).toBe('checkout');
+    expect(detectStep('https://shop.example/cart', none)).toBe('basket');
+  });
+
+  test.each([
+    'Commander',
+    'Bestellen',
+    'Jetzt bestellen',
+    'Kauf abschließen',
+    'Kauf abschliessen',
+    'Bestellung abschicken',
+    'Valider la commande',
+    'Confirmer ma commande',
+    'Finalizar compra',
+    'Confirmar pedido',
+    'Conferma ordine',
+    "Invia l'ordine",
+    'Bestelling plaatsen',
+    'Slutför köp',
+    'Gennemfør køb',
+    'Kupuję i płacę',
+    'Zamawiam',
+  ])('"%s" is a control that would place an order', (name) => {
+    expect(looksLikePayControl(name)).toBe(true);
+  });
+
+  test.each([
+    'Commandes précédentes',
+    'Bestellübersicht',
+    'Kaufberatung',
+    'Comprar más tarde',
+    'Paiement sécurisé',
+  ])('"%s" is not', (name) => {
+    expect(looksLikePayControl(name)).toBe(false);
+  });
+
+  test('a journey that stops at the basket or the checkout is one that enters no customer details', () => {
+    expect(stopsBeforeCheckout('basket')).toBe(true);
+    expect(stopsBeforeCheckout('checkout')).toBe(true);
+    expect(stopsBeforeCheckout('payment')).toBe(false);
+    expect(stopsBeforeCheckout(null)).toBe(false);
   });
 });
