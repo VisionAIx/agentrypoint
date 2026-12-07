@@ -160,13 +160,16 @@ const BASKET_SEGMENTS = new Set([
   'kosik',
 ]);
 const LOCALE = /^[a-z]{2}(?:-[a-z]{2})?$/;
-/** A shopper's own account, where past orders and saved payment methods live. */
+/**
+ * A shopper's own account, where past orders and saved payment methods live. ("customer" is not
+ * one: OroCommerce's checkout is at /customer/checkout, and Magento's account pages also say
+ * "account".)
+ */
 const ACCOUNT_SEGMENTS = new Set([
   'account',
   'accounts',
   'my-account',
   'myaccount',
-  'customer',
   // German, French, Spanish, Portuguese, Italian, Dutch, Scandinavian, Polish, Czech, Finnish
   'konto',
   'mein-konto',
@@ -207,9 +210,21 @@ function isOrderNumber(segment: string | undefined): boolean {
   return (segment.match(/\d/g)?.length ?? 0) >= 3;
 }
 
-/** An account page, or the page of an order already placed: none of the steps of a purchase. */
+/**
+ * An account page, or the page of an order already placed: none of the steps of a purchase.
+ *
+ * An account word counts only before the first checkout word (or with none): after it, it is a
+ * step of the checkout, such as signing in. And paying for an order already placed is a payment
+ * step, so a payment word after the checkout word wins over both rules. (`order-pay` is decided
+ * before this is asked.)
+ */
 function isPastOrder(segments: string[]): boolean {
-  if (segments.some((segment) => ACCOUNT_SEGMENTS.has(segment))) return true;
+  const checkout = segments.findIndex((segment) => CHECKOUT_SEGMENTS.has(segment));
+  if (checkout >= 0 && segments.slice(checkout + 1).some((segment) => PAYMENT_SEGMENTS.has(segment))) {
+    return false;
+  }
+  const before = checkout >= 0 ? segments.slice(0, checkout) : segments;
+  if (before.some((segment) => ACCOUNT_SEGMENTS.has(segment))) return true;
   return segments.some((segment, index) => ORDER_WORDS.has(segment) && isOrderNumber(segments[index + 1]));
 }
 
@@ -222,12 +237,13 @@ export function stepFromUrl(address: string): JourneyStep | null {
     return null;
   }
   const segments = url.pathname.split('/').filter(Boolean).map(plainSegment);
+  // WooCommerce's page for paying an order already placed, wherever it is.
+  if (segments.includes('order-pay')) return 'payment';
   // "Bestellung", "commande" and "pedido" name a checkout and also an order of the past.
   if (isPastOrder(segments)) return null;
   const last = segments.at(-1);
   const inCheckout = segments.some((segment) => CHECKOUT_SEGMENTS.has(segment));
 
-  if (segments.includes('order-pay')) return 'payment';
   if (inCheckout) {
     if (segments.some((segment) => PAYMENT_SEGMENTS.has(segment))) return 'payment';
     if (/(?:^|[?&])step=pay/i.test(url.search.slice(1))) return 'payment';

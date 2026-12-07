@@ -59,7 +59,9 @@ fields, a choice of payment method or a platform's own place-order control is th
 a page that asks for an address is a checkout, whatever its own address says and whatever language
 it is in. An address is read in the same way, with one exception: a shopper's account pages, and the
 page of an order already placed (`/mein-konto/bestellung/123`, `/commande/FR-2024-00123`), are not a
-step, though "Bestellung" and "commande" also name a checkout.
+step, though "Bestellung" and "commande" also name a checkout. An account word after the checkout
+word is still the checkout (`/checkout/account`), and a page that pays for an order already placed
+(`/pedido/123456/pago`) is still the payment step.
 
 The stop point also decides how much the agent may do on the way:
 
