@@ -185,7 +185,7 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
     expect(block).not.toMatch(/\d+ not completed/);
     expect(block).not.toContain('Not completed</dt>');
     // The rule itself is on every report, so a reader of "4 of 4" knows what the 4 is.
-    expect(html).toContain('A run the engine could not finish is shown as not completed');
+    expect(html).toContain('is shown as not completed and is in neither number.');
   });
 
   it('calls a run the engine could not finish "not completed", not a failure of the agent', async () => {

@@ -16,6 +16,7 @@ import type { AgentRef, Journey, RunResult, ScriptedAction } from '@agentrypoint
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
+  killRunBrowsers,
   liveBrowserPids,
   RUN_OVERRUN_LIMIT_SECONDS,
   type RunOptions,
@@ -368,7 +369,6 @@ describe("the caller is told which process is a run's browser", () => {
     const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
       limits: { max_steps: 5, timeout_seconds: 20 },
     });
-    const pids: number[] = [];
     const mine: number[] = [];
     const others: number[] = [];
     const tuning = { stepTimeoutMs: 6000 };
@@ -438,6 +438,55 @@ describe("the caller is told which process is a run's browser", () => {
     );
     for (const result of [noModel, planned, cancelled]) expect(result.status).toBe('error');
     expect(called).toBe(0);
+  });
+});
+
+describe("a signal is the caller's to answer", () => {
+  test('a run adds no signal handler of its own while its browser is up', async () => {
+    // The browser library, left to its defaults, listens for these itself and ends the whole
+    // process on the first one, before a run has written anything.
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    const listeners = (): number[] => signals.map((signal) => process.listenerCount(signal));
+    const before = listeners();
+    let during: number[] = [];
+    const journey = { ...demoJourney({ baseUrl: store.url, fault: 'none' }), stop_before: 'basket' as const };
+    const result = await runOnce(
+      journey,
+      journey.agents[0] as AgentRef,
+      options({
+        onBrowser: () => {
+          during = listeners();
+        },
+      }),
+    );
+    expect(result.ended_by).toBe('stop_point');
+    expect(during).toHaveLength(3);
+    expect(during).toEqual(before);
+  });
+
+  test('killRunBrowsers ends every browser the engine has running, and each run still returns a result', async () => {
+    const slow = await site((path) =>
+      path === '/hang' ? null : { body: '<!doctype html><title>Slow</title><h1>Slow</h1>' },
+    );
+    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
+      limits: { max_steps: 5, timeout_seconds: 20 },
+    });
+    const pids: number[] = [];
+    const tuning = { stepTimeoutMs: 6000 };
+    const runs = [1, 2].map(() =>
+      runOnceWithTuning(journey, agent, options({ onBrowser: (info) => pids.push(info.pid) }), tuning),
+    );
+    await expect.poll(() => pids.length, { timeout: 20_000 }).toBe(2);
+    expect(pids.every(isAlive)).toBe(true);
+
+    killRunBrowsers();
+    await expect.poll(() => pids.filter(isAlive), { timeout: 3000 }).toEqual([]);
+    expect(liveBrowserPids()).toEqual([]);
+    for (const result of await Promise.all(runs)) {
+      expect(result).toMatchObject({ status: 'error', ended_by: 'error', cause: null });
+      expect(written(result, 'result.json')).toBe(true);
+    }
+    expect(pids.flatMap((pid) => stillRunning(pid))).toEqual([]);
   });
 });
 

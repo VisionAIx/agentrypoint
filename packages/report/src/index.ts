@@ -136,8 +136,9 @@ const ENDED_BY: Record<RunResult['ended_by'], string> = {
   timeout: 'ran out of time',
   gave_up: 'gave up',
   refused: 'refused',
-  // The engine's doing, not the agent's and not the site's.
-  error: 'did not finish: engine fault',
+  // Not the agent's doing and not the site's: the engine could not finish the run, or it was stopped.
+  // The run's own error text, shown below, says which.
+  error: 'did not finish',
 };
 
 function statusChip(status: RunResult['status']): string {
@@ -342,7 +343,7 @@ function agentFacts(summary: AgentSummary, runs: RunResult[]): string {
     const all = summary.total + notCompleted;
     rows.push([
       'Not completed',
-      `${notCompleted} of ${all} ${plural(all, 'run', 'runs')}. The engine could not finish ${plural(notCompleted, 'it', 'them')}; that is not a result about the site.`,
+      `${notCompleted} of ${all} ${plural(all, 'run', 'runs')}. Not in the pass rate, and not a result about the site.`,
     ]);
   }
   if (summary.top_cause) rows.push(['Most common cause', FAILURE_CAUSES[summary.top_cause].label]);
@@ -390,7 +391,7 @@ export async function renderReport(summary: CheckSummary, opts: ReportOptions): 
     `<dt>Generated</dt><dd class="mono">${esc(summary.generated_at)}</dd></dl>` +
     (blocks.length > 0 ? blocks.join('') : '<p>No runs were recorded for this journey.</p>') +
     `<footer>Each result is a pass rate for one agent on this journey, with the model, fidelity and origin shown. It is not a score for the site. ` +
-    `A pass rate counts the runs that finished with a verdict, passed or failed. A run the engine could not finish is shown as not completed and is in neither number.</footer>` +
+    `A pass rate counts the runs that finished with a verdict, passed or failed. A run that did not finish with a verdict, because the engine could not finish it or the check was stopped, is shown as not completed and is in neither number.</footer>` +
     `</main></body></html>\n`
   );
 }

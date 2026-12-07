@@ -1,14 +1,27 @@
 #!/usr/bin/env node
+import { killRunBrowsers } from '@agentrypoint/runner';
 import { main } from './main.ts';
 
-// The first Ctrl+C ends the run in progress cleanly: the browser is closed and what has finished is
-// still reported. A second one stops the process at once.
+// The first Ctrl+C ends the run in progress cleanly: its browser is closed, its result is written,
+// and what has finished is still reported. A second one stops the process at once, and takes every
+// browser with it. The engine starts its browsers so that they leave these signals to this handler:
+// left to itself, the browser library would end the process on the first one, before anything was
+// written.
 const controller = new AbortController();
-process.on('SIGINT', () => {
-  if (controller.signal.aborted) process.exit(130);
-  controller.abort();
-  process.stderr.write('\nStopping. Press Ctrl+C again to stop at once.\n');
-});
+const stopOn = (signal: NodeJS.Signals, code: number): void => {
+  process.on(signal, () => {
+    if (controller.signal.aborted) {
+      killRunBrowsers();
+      process.exit(code);
+    }
+    controller.abort();
+    process.stderr.write('\nStopping. Press Ctrl+C again to stop at once.\n');
+  });
+};
+// The exit code for a process ended by a signal is 128 plus the signal's number.
+stopOn('SIGINT', 130);
+stopOn('SIGTERM', 143);
+stopOn('SIGHUP', 129);
 
 process.exitCode = await main(process.argv.slice(2), {
   cwd: process.cwd(),

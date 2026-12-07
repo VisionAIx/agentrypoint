@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { CheckSummary } from '@agentrypoint/spec';
@@ -77,15 +77,23 @@ async function cli(
   return { code, out: out.join('\n'), err: err.join('\n'), all: [...out, ...err].join('\n') };
 }
 
-/** Run the real entry point under plain Node, with the named variables removed from its environment. */
-function bin(argv: string[], cwd: string, unset: string[] = []): Promise<Result> {
+/**
+ * Run the real entry point under plain Node, with the named variables removed from its environment.
+ * `nodeOptions` go to Node itself, before the entry point.
+ */
+function bin(argv: string[], cwd: string, unset: string[] = [], nodeOptions: string[] = []): Promise<Result> {
   const env = { ...process.env };
   for (const name of unset) delete env[name];
   return new Promise((done) => {
-    execFile(process.execPath, [BIN, ...argv], { cwd, env, timeout: 90_000 }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
-      done({ code, out: stdout, err: stderr, all: `${stdout}\n${stderr}` });
-    });
+    execFile(
+      process.execPath,
+      [...nodeOptions, BIN, ...argv],
+      { cwd, env, timeout: 90_000 },
+      (error, stdout, stderr) => {
+        const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+        done({ code, out: stdout, err: stderr, all: `${stdout}\n${stderr}` });
+      },
+    );
   });
 }
 
@@ -294,7 +302,7 @@ describe('run', () => {
     );
     expect(result.out).not.toMatch(/\d+ of \d+ passed/);
     expect(result.out).toContain(
-      '1 run was not completed: the engine could not finish it. That is not a result about the site.',
+      '1 run was not completed. It is not in the pass rate and is not a result about the site.',
     );
   });
 
@@ -387,14 +395,14 @@ success:
         '  4 of 4 passed (1 not completed): agent generic, model custom/alpha, fidelity "Generic agent", origin local',
       );
       expect(result.out).toContain(
-        '      1 run was not completed: the engine could not finish it. That is not a result about the site.',
+        '      1 run was not completed. It is not in the pass rate and is not a result about the site.',
       );
       // Five engine faults: no rate at all.
       expect(result.out).toContain(
         '  No run completed (5 not completed): agent generic, model custom/beta, fidelity "Generic agent", origin local',
       );
       expect(result.out).toContain(
-        '      5 runs were not completed: the engine could not finish them. That is not a result about the site.',
+        '      5 runs were not completed. They are not in the pass rate and are not results about the site.',
       );
       expect(result.out).not.toMatch(/of 5 passed|of 10 passed|0 of \d+ passed/);
       expect(result.out).not.toContain('6 runs were not completed');
@@ -498,6 +506,104 @@ success:
     expect(result.code).toBe(1);
     expect(result.err).toContain('  goal:');
     expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+  });
+});
+
+describe('stopping a check', () => {
+  // A parent process cannot send a child a real Ctrl+C on Windows: killing it with SIGINT there
+  // ends it outright and no handler runs. So these tests load a small module before the entry
+  // point that stands in for the person at the keyboard. Once the first run has been reported and
+  // the next run's browser is up, it raises the signal inside the process, which is what Node does
+  // when a console sends Ctrl+C. Every listener for the signal runs: the command's own, and the
+  // browser library's too if the engine had left that one on.
+  const PROCESSES = pathToFileURL(resolve(HERE, '../../runner/src/processes.ts')).href;
+
+  async function presser(name: string, signal: string, times: number): Promise<{ cwd: string; url: string }> {
+    const text = `const write = process.stdout.write.bind(process.stdout);
+let pressed = false;
+process.stdout.write = (chunk, ...rest) => {
+  if (!pressed && String(chunk).includes('run 1 of 3')) {
+    pressed = true;
+    void press();
+  }
+  return write(chunk, ...rest);
+};
+async function press() {
+  const { liveBrowserPids } = await import(${JSON.stringify(PROCESSES)});
+  const giveUp = Date.now() + 30000;
+  while (liveBrowserPids().length === 0 && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 20));
+  process.stderr.write('browsers when the signal came: ' + JSON.stringify(liveBrowserPids()) + '\\n');
+  for (let n = 0; n < ${times}; n++) {
+    process.emit(${JSON.stringify(signal)});
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+`;
+    const cwd = await folder(name, { 'press.mjs': text });
+    return { cwd, url: pathToFileURL(join(cwd, 'press.mjs')).href };
+  }
+
+  /** The browsers the command had running when the signal came, as the module above reported them. */
+  function browsersAtSignal(err: string): number[] {
+    const found = /browsers when the signal came: (\[[\d,]*\])/.exec(err)?.[1];
+    return found ? (JSON.parse(found) as number[]) : [];
+  }
+
+  function running(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  test.each([
+    ['SIGINT', 'Ctrl+C'],
+    ['SIGTERM', 'a request to end'],
+  ])('one %s (%s) ends the run in progress, and what finished is still reported', async (signal) => {
+    const { cwd, url } = await presser(`stop-once-${signal}`, signal, 1);
+    const result = await bin(['run', '--demo', '--runs', '3', '--out', 'check'], cwd, [], ['--import', url]);
+
+    expect(result.err).toContain('Stopping. Press Ctrl+C again to stop at once.');
+    // The second run was in progress. It was ended, its result was written, and the third never began.
+    expect(result.out).toMatch(/run 1 of 3 {2}passed {2}scripted/);
+    expect(result.out).toContain('run 2 of 3  error   scripted  The run was cancelled.');
+    expect(result.out).not.toContain('run 3 of 3');
+    expect(result.out).toContain('1 of 1 passed (1 not completed): agent scripted, model none');
+    expect(result.err).toContain('Stopped early: 2 of 3 runs were started.');
+    expect(result.code).toBe(1);
+
+    const summary = JSON.parse(await readFile(join(cwd, 'check', 'summary.json'), 'utf8')) as CheckSummary;
+    expect(summary.runs.map((run) => run.status)).toEqual(['passed', 'error']);
+    expect(summary.per_agent[0]).toMatchObject({ passed: 1, total: 1, not_completed: 1 });
+    for (const run of summary.runs) {
+      expect(existsSync(join(cwd, 'check', run.run_id, 'result.json')), run.run_id).toBe(true);
+    }
+    const html = await readFile(join(cwd, 'check', 'report.html'), 'utf8');
+    expect(html).toContain('<div class="rate">1 of 1 passed');
+    expect(html).toContain('The run was cancelled.');
+
+    // The browser that was up when the signal came was closed by its own run.
+    const browsers = browsersAtSignal(result.err);
+    expect(browsers).toHaveLength(1);
+    expect(browsers.filter(running)).toEqual([]);
+  });
+
+  test('a second Ctrl+C stops at once, with exit code 130, and leaves no browser', async () => {
+    const { cwd, url } = await presser('stop-twice', 'SIGINT', 2);
+    const result = await bin(['run', '--demo', '--runs', '3', '--out', 'check'], cwd, [], ['--import', url]);
+
+    expect(result.err).toContain('Stopping. Press Ctrl+C again to stop at once.');
+    expect(result.code).toBe(130);
+    // At once: nothing was summed up, and nothing more was run.
+    expect(result.all).not.toContain('Stopped early');
+    expect(result.out).not.toContain('Results');
+    expect(existsSync(join(cwd, 'check', 'summary.json'))).toBe(false);
+
+    const browsers = browsersAtSignal(result.err);
+    expect(browsers).toHaveLength(1);
+    await expect.poll(() => browsers.filter(running), { timeout: 5000 }).toEqual([]);
   });
 });
 

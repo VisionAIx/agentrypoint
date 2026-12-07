@@ -98,14 +98,15 @@ Report: .agentrypoint/add-to-basket-20261207-101500/report.html
 ### What the pass rate counts
 
 A pass rate is over the runs that finished with a verdict: passed or failed. A run the engine could
-not finish, for example because the model could not be reached, says nothing about the store. Its
-line has the status `error`, and it is in neither number of the rate. It is counted beside the rate
-as not completed. With four passes and one such run, the result is "4 of 4", not "4 of 5":
+not finish, for example because the model could not be reached, says nothing about the store, and
+neither does a run that was [stopped](#stopping-a-run) before it finished. Its line has the status
+`error`, and it is in neither number of the rate. It is counted beside the rate as not completed.
+With four passes and one such run, the result is "4 of 4", not "4 of 5":
 
 ```
 Results
   4 of 4 passed (1 not completed): agent generic, model openai/<model name>, fidelity "Generic agent", origin local
-      1 run was not completed: the engine could not finish it. That is not a result about the site.
+      1 run was not completed. It is not in the pass rate and is not a result about the site.
 ```
 
 If no run finished with a verdict there is no rate to give, and the line says so:
@@ -113,7 +114,7 @@ If no run finished with a verdict there is no rate to give, and the line says so
 ```
 Results
   No run completed (5 not completed): agent generic, model openai/<model name>, fidelity "Generic agent", origin local
-      5 runs were not completed: the engine could not finish them. That is not a result about the site.
+      5 runs were not completed. They are not in the pass rate and are not results about the site.
 ```
 
 Each agent has its own line. Two models on the same profile are two agents, each with its own rate.
@@ -172,8 +173,30 @@ The default folder, `.agentrypoint`, is one to keep out of version control.
 
 ### Stopping a run
 
-Press Ctrl+C once to stop cleanly: the run in progress is ended, its browser is closed, and what
-has finished is still reported. Press it again to stop at once.
+Press Ctrl+C once to stop cleanly. The run in progress is ended and its browser is closed, no
+further run is started, and what has finished is still reported: `summary.json` and `report.html`
+are written, the results are printed, and a last line says how many runs were started.
+
+```
+Stopping. Press Ctrl+C again to stop at once.
+  run 2 of 3  error   scripted  The run was cancelled.
+
+Results
+  1 of 1 passed (1 not completed): agent scripted, model none, fidelity "Generic agent", origin local
+      1 run was not completed. It is not in the pass rate and is not a result about the site.
+
+Report: .agentrypoint/demo-store-none-20261207-101500/report.html
+Stopped early: 2 of 3 runs were started.
+```
+
+The run that was cut short is counted as not completed, not as a failure. A check that was stopped
+early exits with 1.
+
+Press Ctrl+C a second time to stop at once. Every browser the command started is ended, nothing
+more is written, and the exit code is 130.
+
+A request to end the process (`SIGTERM`) or the loss of its terminal (`SIGHUP`) is treated the same
+way as Ctrl+C, with exit codes 143 and 129 on the second one.
 
 ## report
 

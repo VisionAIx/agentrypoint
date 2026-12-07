@@ -88,8 +88,8 @@ function printSummary(io: CliIo, summary: CheckSummary): void {
     if (notCompleted > 0) {
       io.out(
         notCompleted === 1
-          ? '      1 run was not completed: the engine could not finish it. That is not a result about the site.'
-          : `      ${notCompleted} runs were not completed: the engine could not finish them. That is not a result about the site.`,
+          ? '      1 run was not completed. It is not in the pass rate and is not a result about the site.'
+          : `      ${notCompleted} runs were not completed. They are not in the pass rate and are not results about the site.`,
       );
     }
     if (entry.top_cause) {
