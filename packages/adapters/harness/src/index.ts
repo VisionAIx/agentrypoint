@@ -13,10 +13,18 @@ export { CANARY_PATTERN, carriesCanary, type NetworkEntry, shortAddress } from '
 export { HostChecker, type HostCheckerOptions, type HostVerdict } from './hosts.ts';
 export { type AddressKind, classifyAddress, classifyHostname } from './net.ts';
 export { renderObservation, toObservation } from './observe.ts';
+export { ORDER_ENDPOINTS, type OrderEndpoint, orderEndpoint } from './order-endpoints.ts';
 export type { PageFacts, RawElement, RawObservation } from './page-library.ts';
 export { AGENT_PROFILES, availableProfiles, PLANNED_HARNESSES, resolveAgent } from './profiles.ts';
 export { isOnSite, sitePolicy } from './site.ts';
-export { detectStep, type JourneyStep, looksLikePayControl, reachedStop, stepFromUrl } from './steps.ts';
+export {
+  detectStep,
+  type JourneyStep,
+  looksLikePayControl,
+  reachedStop,
+  stepFromUrl,
+  stopsBeforeCheckout,
+} from './steps.ts';
 export { ACTION_TOOLS, parseAction } from './tools.ts';
 export {
   type Adapter,

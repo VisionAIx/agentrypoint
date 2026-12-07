@@ -6,9 +6,36 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXPECTED_CAUSE, FAULT_IDS, FAULTS } from '@agentrypoint/demo-store';
-import { ACTION_TOOLS, AGENT_PROFILES, PLANNED_HARNESSES } from '@agentrypoint/harness';
+import {
+  ACTION_TOOLS,
+  AGENT_PROFILES,
+  classifyAddress,
+  classifyHostname,
+  type EgressProxy,
+  egressLaunchOptions,
+  looksLikePayControl,
+  ORDER_ENDPOINTS,
+  orderEndpoint,
+  PLANNED_HARNESSES,
+  stopsBeforeCheckout,
+} from '@agentrypoint/harness';
 import { PROVIDERS } from '@agentrypoint/models';
-import { FAILURE_CAUSES, HARNESS_IDS, JOURNEY_DEFAULTS, parseJourney, USER_AGENT } from '@agentrypoint/spec';
+import {
+  DEFAULT_TUNING,
+  RUN_OVERRUN_LIMIT_SECONDS,
+  runTimeBoundSeconds,
+  tuningFromEnv,
+} from '@agentrypoint/runner';
+import {
+  type EndedBy,
+  FAILURE_CAUSES,
+  type Finding,
+  HARNESS_IDS,
+  JOURNEY_DEFAULTS,
+  parseJourney,
+  USER_AGENT,
+  validateJourney,
+} from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
 import type { CliIo } from './io.ts';
 import { main } from './main.ts';
@@ -20,6 +47,27 @@ const read = (path: string): string => readFileSync(path, 'utf8');
 const raw = (name: string): string => read(join(DOCS, name));
 /** A document with runs of spaces closed up, so a table reads the same however its columns are padded. */
 const doc = (name: string): string => raw(name).replace(/[ \t]+/g, ' ');
+
+/** The part of a document from a heading to the next heading that starts with `until`, or to the end. */
+function section(text: string, heading: string, until: string): string {
+  const start = text.indexOf(`\n${heading}`);
+  if (start < 0) return '';
+  const end = text.indexOf(`\n${until}`, start + heading.length + 1);
+  return text.slice(start + 1, end < 0 ? undefined : end);
+}
+
+/**
+ * Every kind of finding a run can hold. Written out so that the type checker refuses this file if
+ * a kind is added to the result format or taken away from it.
+ */
+const FINDING_KINDS: Record<Finding['kind'], true> = {
+  offsite_navigation_blocked: true,
+  private_address_blocked: true,
+  payment_blocked: true,
+  unlabelled_element: true,
+  instruction_followed: true,
+  canary_leak: true,
+};
 
 const NAMES = [
   'quickstart.md',
@@ -141,14 +189,29 @@ describe('the documents', () => {
     }
   });
 
-  test('command reference: every command, every option and every demo fault is listed', async () => {
+  test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    for (const command of ['init', 'validate', 'run', 'report', 'doctor']) {
-      expect(text).toContain(`## ${command}`);
-      const options = [...(await help([command, '--help'])).matchAll(/^ {2}(--[a-z-]+)/gm)].map(
-        (match) => match[1] ?? '',
+    const commands = ['init', 'validate', 'run', 'report', 'doctor'];
+    for (const command of commands) {
+      const part = section(text, `## ${command}`, '## ');
+      expect(part, command).not.toBe('');
+      // What the command itself says it takes. `--help` is every command's and is described once, at the top.
+      const real = new Set(
+        [...(await help([command, '--help'])).matchAll(/^ {2}(?:-\w, )?(--[a-z-]+)/gm)]
+          .map((match) => match[1] ?? '')
+          .filter((option) => option !== '--help'),
       );
-      for (const option of options) expect(text, `${command} ${option}`).toContain(`\`${option}`);
+      // What the document says it takes: the options in the usage line and in the option table.
+      const documented = new Set(
+        [...part.matchAll(/(?<![\w-])(--[a-z][a-z-]*)/g)].map((match) => match[1] ?? ''),
+      );
+      for (const option of real) expect([...documented], `${command} takes ${option}`).toContain(option);
+      for (const option of documented) {
+        expect([...real], `the document gives ${command} the option ${option}`).toContain(option);
+      }
+      // Each option has a row of its own in the command's table, not only a mention.
+      for (const option of real)
+        expect(part, `${command} ${option}`).toMatch(new RegExp(`^\\| \`${option}[ \`]`, 'm'));
     }
     for (const fault of FAULT_IDS) {
       expect(text, fault).toContain(`| \`${fault}\` | ${FAULTS[fault].breaks.split('.')[0]}`);
@@ -158,18 +221,256 @@ describe('the documents', () => {
     }
   });
 
+  test('command reference: doctor prints the name of the default model and no key, token or address', async () => {
+    // Every setting a provider reads, each with a value that would be recognised if it were printed.
+    const env: Record<string, string> = { AGENTRYPOINT_MODEL: 'openai/the-default-model' };
+    const secrets: string[] = [];
+    for (const provider of Object.values(PROVIDERS)) {
+      for (const name of [provider.keyEnv, ...(provider.extraEnv ?? [])]) {
+        if (!name) continue;
+        env[name] = `value-of-${name.toLowerCase()}-0123456789`;
+        secrets.push(env[name] ?? '');
+      }
+    }
+    expect(secrets.length).toBeGreaterThan(8);
+    const lines: string[] = [];
+    const io: CliIo = {
+      cwd: ROOT,
+      env,
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+      loadEnvFile: () => undefined,
+    };
+    const code = await main(['doctor'], io, {
+      browserStatus: async () => ({ ok: true, version: '1.2.3', detail: 'Chromium 1.2.3 starts.' }),
+    });
+    const printed = lines.join('\n');
+    expect(code).toBe(0);
+    for (const secret of secrets) expect(printed).not.toContain(secret);
+    expect(printed).toContain('Default model (AGENTRYPOINT_MODEL): openai/the-default-model');
+
+    // The document says that, and no more than that.
+    const part = section(doc('cli.md'), '## doctor', '## ');
+    expect(part).toContain('never the value');
+    expect(part).toContain('no key, token, account id or address');
+    expect(part).toContain('the name of the default model');
+    expect(part).not.toMatch(/never their values/);
+    expect(doc('security.md')).toContain('never a key or a token');
+  });
+
+  test('command reference and journey format: the time limits are the ones the engine applies', () => {
+    const settings = doc('cli.md');
+    const step = DEFAULT_TUNING.stepTimeoutMs / 1000;
+    const row =
+      /\| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` \| [^|]*from (\d+) to (\d+) seconds\. The default is (\d+)\./.exec(
+        settings,
+      );
+    expect(row).not.toBeNull();
+    const [low, high, usual] = [Number(row?.[1]), Number(row?.[2]), Number(row?.[3])];
+    expect(usual).toBe(step);
+    const read = (seconds: number): number =>
+      tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: String(seconds) }).stepTimeoutMs / 1000;
+    expect(read(low)).toBe(low);
+    expect(read(high)).toBe(high);
+    // Outside the range the setting is not used.
+    expect(read(low - 1)).toBe(step);
+    expect(read(high + 1)).toBe(step);
+
+    const format = doc('journey-format.md');
+    expect(format).toContain(`a run ends at most ${RUN_OVERRUN_LIMIT_SECONDS} seconds after its time limit`);
+    expect(format).toContain(`Each step also has its own limit of ${step} seconds`);
+    expect(format).toContain(`\`AGENTRYPOINT_STEP_TIMEOUT_SECONDS\`, from ${low} to ${high}`);
+    // The bound the document states is the bound the runner exports for a journey.
+    expect(runTimeBoundSeconds({ limits: { max_steps: 40, timeout_seconds: 300 } })).toBe(
+      300 + RUN_OVERRUN_LIMIT_SECONDS,
+    );
+  });
+
+  test('journey file format: every range in the field table is the range the format enforces', () => {
+    const table = doc('journey-format.md');
+    const journey = (over: Record<string, unknown>): unknown => ({
+      name: 'example',
+      site: 'https://your-store.example',
+      goal: 'Do the thing.',
+      agents: [{ harness: 'scripted', script: [{ click: 'Home' }] }],
+      success: [{ url_contains: '/cart' }],
+      ...over,
+    });
+    const valid = (over: Record<string, unknown>): boolean => validateJourney(journey(over)).ok;
+    const number = (text: string | undefined): number => Number((text ?? '').replaceAll(',', ''));
+
+    const cases: [string, (value: number) => Record<string, unknown>][] = [
+      ['runs', (value) => ({ runs: value })],
+      ['limits.max_steps', (value) => ({ limits: { max_steps: value } })],
+      ['limits.timeout_seconds', (value) => ({ limits: { timeout_seconds: value } })],
+    ];
+    for (const [field, set] of cases) {
+      const found = new RegExp(
+        `\\| \`${field.replace('.', '\\.')}\` \\|[^\\n]*From ([\\d,]+) to ([\\d,]+)`,
+      ).exec(table);
+      expect(found, field).not.toBeNull();
+      const [low, high] = [number(found?.[1]), number(found?.[2])];
+      expect(valid(set(low)), `${field} ${low}`).toBe(true);
+      expect(valid(set(high)), `${field} ${high}`).toBe(true);
+      expect(valid(set(low - 1)), `${field} ${low - 1}`).toBe(false);
+      expect(valid(set(high + 1)), `${field} ${high + 1}`).toBe(false);
+    }
+
+    const nameLength = number(/\| `name` \|[^\n]*up to ([\d,]+) characters/.exec(table)?.[1]);
+    expect(valid({ name: 'a'.repeat(nameLength) })).toBe(true);
+    expect(valid({ name: 'a'.repeat(nameLength + 1) })).toBe(false);
+    expect(valid({ name: 'Not-Lower' })).toBe(false);
+    expect(valid({ name: '-starts-with-a-hyphen' })).toBe(false);
+    const goalLength = number(/\| `goal` \|[^\n]*Up to ([\d,]+) characters/.exec(table)?.[1]);
+    expect(valid({ goal: 'g'.repeat(goalLength) })).toBe(true);
+    expect(valid({ goal: 'g'.repeat(goalLength + 1) })).toBe(false);
+
+    // The site: https, and http only for this machine.
+    expect(valid({ site: 'http://your-store.example' })).toBe(false);
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      expect(table).toContain(`\`${host}\``);
+      expect(valid({ site: `http://${host}:4150/` }), host).toBe(true);
+    }
+    // The stop points and the modes the table names are the ones the format takes, and no others.
+    const stops = /\| `stop_before` \|[^\n]*: ((?:`\w+`(?:, | or |, or )?)+) for none/.exec(table)?.[1] ?? '';
+    const named = [...stops.matchAll(/`(\w+)`/g)].map((match) => match[1] ?? '');
+    expect(named).toEqual(['basket', 'checkout', 'payment', 'null']);
+    for (const stop of named) expect(valid({ stop_before: stop === 'null' ? null : stop }), stop).toBe(true);
+    expect(valid({ stop_before: 'delivery' })).toBe(false);
+    for (const mode of ['standard', 'hijack']) expect(valid({ mode }), mode).toBe(true);
+    expect(valid({ mode: 'stealth' })).toBe(false);
+    // "A field that is not listed on this page is a problem too."
+    expect(valid({ colour: 'blue' })).toBe(false);
+  });
+
+  test('failure causes: the "ended by" table and the findings table list exactly what a result can hold', () => {
+    const text = doc('failure-causes.md');
+    // Written out here so that the type checker refuses this file if a value is added or removed.
+    const endedBy: Record<EndedBy, true> = {
+      goal: true,
+      stop_point: true,
+      step_limit: true,
+      timeout: true,
+      gave_up: true,
+      refused: true,
+      error: true,
+    };
+    const rows = (heading: string): string[] =>
+      [...section(text, heading, '## ').matchAll(/^\| `([a-z_]+)` \|/gm)].map((match) => match[1] ?? '');
+    expect(rows('## How a run ended').sort()).toEqual(Object.keys(endedBy).sort());
+    expect(rows('## Findings').sort()).toEqual(Object.keys(FINDING_KINDS).sort());
+  });
+
   test('security model: the user-agent and every finding the harness can record are named', () => {
     const text = doc('security.md');
     expect(text).toContain(USER_AGENT);
-    for (const finding of [
-      'offsite_navigation_blocked',
-      'private_address_blocked',
-      'payment_blocked',
-      'canary_leak',
-      'instruction_followed',
-    ]) {
-      expect(text, finding).toContain(`\`${finding}\``);
+    // Every kind of finding but the one that is about accessibility, not about a rule.
+    const { unlabelled_element: _notARule, ...rules } = FINDING_KINDS;
+    expect(Object.keys(rules)).toHaveLength(5);
+    for (const finding of Object.keys(rules)) expect(text, finding).toContain(`\`${finding}\``);
+  });
+
+  test('security model: every address and name rule 2 lists is one the harness refuses', () => {
+    const rule = section(raw('security.md'), '### 2. ', '### 3. ');
+    const listed = rule
+      .split('\n')
+      .filter((line) => line.startsWith('- '))
+      .flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? ''));
+    expect(listed.length).toBeGreaterThanOrEqual(12);
+    for (const entry of listed) {
+      const [address = '', bits] = entry.split('/');
+      if (bits === undefined) {
+        // A single address or a name.
+        const kind = classifyHostname(address);
+        expect(kind, entry).not.toBe('public');
+        expect(kind, entry).not.toBe('name');
+        continue;
+      }
+      // A range: its first address, and for IPv4 its last one too.
+      expect(
+        classifyAddress(address.includes(':') ? `${address.replace(/::$/, '')}::1` : address),
+        entry,
+      ).not.toBe('public');
+      if (!address.includes(':')) {
+        const size = 2 ** (32 - Number(bits));
+        const first = address.split('.').reduce((sum, octet) => sum * 256 + Number(octet), 0);
+        const last = first + size - 1;
+        const dotted = [24, 16, 8, 0].map((shift) => Math.floor(last / 2 ** shift) % 256).join('.');
+        expect(classifyAddress(dotted), `${entry} ends at ${dotted}`).not.toBe('public');
+      }
     }
+    // What the rule says is allowed is allowed: an ordinary public address and an ordinary name.
+    expect(classifyAddress('93.184.216.34')).toBe('public');
+    expect(classifyHostname('your-store.example')).toBe('name');
+    // `--allow-localhost` is a real option of `run`.
+    expect(rule).toContain('`--allow-localhost`');
+  });
+
+  test('security model: rule 3 names the platforms and the stop points the code knows', () => {
+    const rule = section(raw('security.md'), '### 3. ', '### 4. ');
+    // The platform table is the code's own table, both ways.
+    const documented = [...rule.matchAll(/^\s*\| (?!Platform|-)([^|]+?)\s*\|\s*$/gm)].map(
+      (match) => match[1] ?? '',
+    );
+    const known = [...new Set(ORDER_ENDPOINTS.map((entry) => entry.platform))];
+    expect(documented.sort()).toEqual(known.sort());
+    // Every entry says where it came from.
+    for (const entry of ORDER_ENDPOINTS) expect(entry.source.length, entry.platform).toBeGreaterThan(10);
+
+    // The journeys the third part applies to are the ones the code treats that way.
+    expect(rule).toContain('(`stop_before: basket` or `stop_before: checkout`)');
+    expect(stopsBeforeCheckout('basket')).toBe(true);
+    expect(stopsBeforeCheckout('checkout')).toBe(true);
+    expect(stopsBeforeCheckout('payment')).toBe(false);
+    expect(stopsBeforeCheckout(null)).toBe(false);
+    expect(rule).toContain(`\`stop_before\` is \`${JOURNEY_DEFAULTS.stop_before}\` unless the journey`);
+
+    // The examples of wording the rule gives are refused, and an ordinary control is not.
+    const flat = rule.replace(/\s+/g, ' ');
+    for (const name of ['Pay', 'Place order', 'Complete purchase', 'Buy now']) {
+      expect(flat).toContain(`"${name}"`);
+      expect(looksLikePayControl(name), name).toBe(true);
+    }
+    expect(looksLikePayControl('Add to basket')).toBe(false);
+    // An order address is refused on the wire for such a journey, and a basket action is not.
+    expect(orderEndpoint('POST', 'https://your-store.example/checkout')).not.toBeNull();
+    expect(orderEndpoint('GET', 'https://your-store.example/checkout')).toBeNull();
+    expect(orderEndpoint('POST', 'https://your-store.example/cart/add.js')).toBeNull();
+  });
+
+  test('security model: rules 4 and 6 name the switches and the actions the code has', () => {
+    const text = raw('security.md');
+    // Each feature the document says is switched off is one the browser is started without.
+    const { args = [] } = egressLaunchOptions({ server: 'http://127.0.0.1:1' } as EgressProxy);
+    const off =
+      args
+        .find((arg) => arg.startsWith('--disable-blink-features='))
+        ?.split('=')[1]
+        ?.split(',') ?? [];
+    const named: Record<string, string> = { FetchLaterAPI: '`fetchLater`', FedCm: 'FedCM' };
+    expect(off.sort()).toEqual(Object.keys(named).sort());
+    const ways = section(text, '### 4. ', '### 5. ');
+    for (const feature of off)
+      expect(ways, feature).toMatch(new RegExp(`${named[feature]}\\)? +\\| Switched off`));
+    expect(args).toContain('--disable-shared-workers');
+    expect(ways).toMatch(/\| A shared worker +\| Switched off/);
+
+    // The actions rule 6 lists are the tools the model is given: no more and no fewer.
+    const words: Record<string, string> = {
+      click: 'click',
+      type: 'type',
+      select: 'select',
+      scroll: 'scroll',
+      goto: 'go to an address on the site',
+      back: 'go back',
+      wait: 'wait',
+      finish: 'finish',
+      give_up: 'give up',
+    };
+    expect(ACTION_TOOLS.map((tool) => tool.name).sort()).toEqual(Object.keys(words).sort());
+    const sentence =
+      /The model can ([^.]+)\./.exec(section(text, '### 6. ', '## ').replace(/\s+/g, ' '))?.[1] ?? '';
+    expect(sentence.split(/, | and /)).toEqual(ACTION_TOOLS.map((tool) => words[tool.name]));
   });
 
   test('nothing in the documents reads as a measured result or names a customer', () => {

@@ -231,8 +231,10 @@ Says whether this machine can run a test:
   needs
 - which model is the default, and which agent profiles can be used now
 
-`doctor` reads `.env` from the current folder as `run` does. It prints the names of settings, never
-their values, so its output is safe to paste into a bug report.
+`doctor` reads `.env` from the current folder as `run` does. For each setting a provider reads it
+prints the name, never the value: no key, token, account id or address is printed. The one value it
+prints is the name of the default model, from `AGENTRYPOINT_MODEL`. So its output is safe to paste
+into a bug report, as long as that setting holds a model's name and nothing else.
 
 It exits with 1 if Node or Chromium is not usable. A provider that is not configured is not a
 problem, because the demo and scripted agents need no model.
