@@ -25,6 +25,7 @@ export { renderObservation, toObservation } from './observe.ts';
 export { ORDER_ENDPOINTS, type OrderEndpoint, orderEndpoint } from './order-endpoints.ts';
 export type { PageFacts, RawElement, RawObservation } from './page-library.ts';
 export { AGENT_PROFILES, availableProfiles, PLANNED_HARNESSES, resolveAgent } from './profiles.ts';
+export { SITE_NOT_OPENED } from './session.ts';
 export { isOnSite, sitePolicy } from './site.ts';
 export {
   detectStep,

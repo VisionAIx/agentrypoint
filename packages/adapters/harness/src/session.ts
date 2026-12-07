@@ -28,6 +28,9 @@ export interface ActResult {
   target?: StepRecord['target'];
 }
 
+/** How every fault that means the site could not be opened begins. The reason follows it. */
+export const SITE_NOT_OPENED = 'The site could not be opened.';
+
 /** Said when typing is refused on a journey that stops before checkout. Nothing was typed. */
 export const TYPING_REFUSED =
   'Typing was refused. This journey stops before checkout, so the harness enters no customer details: only a search box, a quantity or a product option can be typed into.';
@@ -133,7 +136,7 @@ export class Session {
         verdict.kind === 'private_address_blocked' && !this.#allowLocalhost
           ? ' A site on this machine can only be tested with allowLocalhost (the command-line flag is --allow-localhost).'
           : '';
-      throw new Error(`The site could not be opened. ${verdict.detail}${hint}`);
+      throw new Error(`${SITE_NOT_OPENED} ${verdict.detail}${hint}`);
     }
     const refusedBefore = this.#guard.refusedNavigations.length;
     try {
@@ -143,7 +146,7 @@ export class Session {
       });
     } catch (error) {
       const refused = this.#guard.refusedNavigations[refusedBefore];
-      throw new Error(`The site could not be opened. ${refused ?? brief(error)}`);
+      throw new Error(`${SITE_NOT_OPENED} ${refused ?? brief(error)}`);
     }
     await this.settle();
   }
