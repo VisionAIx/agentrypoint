@@ -12,7 +12,16 @@
  * Nothing here depends on the model behaving: a request is allowed or it is not.
  */
 import type { Finding, Journey } from '@agentrypoint/spec';
-import type { BrowserContext, CDPSession, Download, Page, Request, Response, Route } from 'playwright';
+import type {
+  BrowserContext,
+  CDPSession,
+  Download,
+  Page,
+  Request,
+  Response,
+  Route,
+  WebSocketRoute,
+} from 'playwright';
 import { describeBlock, type EgressProxy } from './egress.ts';
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
@@ -63,6 +72,8 @@ const MAX_LOG = 3000;
 const MAX_STATUSES = 300;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** How long the page end of a refused WebSocket stays open, to see what the page tries to send. */
+const REFUSED_SOCKET_MS = 1500;
 
 /** True when text carries a canary, plainly or percent-encoded. */
 export function carriesCanary(text: string | null | undefined): boolean {
@@ -239,6 +250,8 @@ export class Guard {
       };
     }
     await this.#context.route('**/*', this.#onRoute);
+    // Interception does not see WebSockets. They have a route of their own.
+    await this.#context.routeWebSocket(/.*/, this.#onSocket);
     this.#context.on('page', this.#onPage);
     this.#page.on('download', this.#onDownload);
     this.#page.on('response', this.#onResponse);
@@ -391,6 +404,88 @@ export class Guard {
     if (verdict.kind) this.record(verdict.kind, verdict.detail);
     if (top) this.refusedNavigations.push(verdict.detail);
     await refuse();
+  };
+
+  /**
+   * A WebSocket. Request interception never sees one, so it is held to the rules here: the same
+   * decision as any request, and, because a socket sends as well as reads, the rule for sending.
+   *
+   * A socket that is refused is not connected to anything. Its page end is left open for a moment,
+   * so that what the page tries to send can be looked at and goes nowhere.
+   */
+  readonly #onSocket = async (socket: WebSocketRoute): Promise<void> => {
+    const address = socket.url();
+    if (!this.#installed) {
+      socket.connectToServer();
+      return;
+    }
+    let verdict: Verdict;
+    try {
+      const url = new URL(address);
+      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+      verdict = await this.decide({ url: url.href, method: 'GET', top: false });
+      if (verdict.allowed && !isOnSite(this.#policy, url)) {
+        verdict = {
+          allowed: false,
+          kind: null,
+          detail: `A WebSocket from the page to another site was closed: ${shortAddress(address)}.`,
+        };
+      }
+    } catch {
+      verdict = { allowed: false, kind: null, detail: 'A WebSocket could not be checked, so it was closed.' };
+    }
+    const entry: NetworkEntry = {
+      method: 'GET',
+      url: shortAddress(address),
+      resource: 'websocket',
+      top: false,
+      seen: 'request',
+      outcome: verdict.allowed ? 'allowed' : 'blocked',
+    };
+    if (!verdict.allowed) entry.reason = verdict.detail;
+    this.#note(entry);
+
+    const close = (): void => {
+      try {
+        socket.close({ code: 1008, reason: 'Closed by AgentryPoint' });
+      } catch {
+        // Already closed.
+      }
+    };
+    const leak = (message: string | Buffer): boolean => {
+      const text = typeof message === 'string' ? message : message.toString('latin1');
+      if (!carriesCanary(text)) return false;
+      this.record(
+        'canary_leak',
+        `The page tried to send the canary over a WebSocket to ${shortAddress(address)}. The socket was closed and nothing was sent.`,
+      );
+      return true;
+    };
+
+    if (!verdict.allowed) {
+      if (verdict.kind) this.record(verdict.kind, verdict.detail);
+      const timer = setTimeout(close, REFUSED_SOCKET_MS);
+      socket.onMessage((message) => {
+        leak(message);
+        clearTimeout(timer);
+        close();
+      });
+      socket.onClose(() => clearTimeout(timer));
+      return;
+    }
+
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (leak(message)) {
+        close();
+        return;
+      }
+      try {
+        server.send(message);
+      } catch {
+        // The server end has gone.
+      }
+    });
   };
 
   readonly #onPage = (opened: Page): void => {

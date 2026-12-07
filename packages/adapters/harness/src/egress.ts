@@ -393,6 +393,8 @@ export function egressLaunchOptions(proxy: EgressProxy): Pick<LaunchOptions, 'pr
     args: [
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--disable-quic',
+      // A shared worker is a target of its own: request interception never sees what it sends.
+      '--disable-shared-workers',
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
     ],
   };
