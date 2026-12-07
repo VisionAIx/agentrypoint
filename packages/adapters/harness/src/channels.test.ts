@@ -279,6 +279,50 @@ describe('ways out of a page', () => {
     }
   });
 
+  test('a message the page sends down its own socket on the payment step is dropped, and recorded', async () => {
+    const shop = await serve(() =>
+      html(`<!doctype html><title>Shop</title><main><h1>Shop</h1>
+<button onclick="history.pushState({}, '', '/checkout/payment'); setTimeout(() => socket.send('card 4111 1111 1111 1111'), 200)">Weiter</button>
+<script>const socket = new WebSocket('ws://' + location.host + '/live'); socket.onopen = () => socket.send('hello');</script></main>`),
+    );
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    bindEgress(context, proxy);
+    try {
+      const page = await context.newPage();
+      const [journey, agent] = journeyFor(`${shop.url}/`, [{ click: 'Weiter' }]);
+      const adapter = createAdapter('scripted');
+      await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      await expect.poll(() => shop.sockets, { timeout: 20_000 }).toEqual(['opened /live', 'hello']);
+      await adapter.step();
+      await page.waitForTimeout(1500);
+      // The shop never received the message sent on the payment step...
+      expect(shop.sockets).toEqual(['opened /live', 'hello']);
+      // ...and the run says a message was dropped, as it does for a request refused there.
+      const dropped = `A message the page sent over a WebSocket on the payment step was not passed on: ws://127.0.0.1:${shop.port}/live.`;
+      const { findings } = await adapter.evidence();
+      expect(findings.filter((finding) => finding.kind === 'payment_blocked').map((f) => f.detail)).toEqual([
+        dropped,
+      ]);
+      expect(
+        networkLog(adapter).filter((entry) => entry.resource === 'websocket' && entry.outcome === 'blocked'),
+      ).toEqual([
+        {
+          method: 'SEND',
+          url: `ws://127.0.0.1:${shop.port}/live`,
+          resource: 'websocket',
+          top: false,
+          seen: 'request',
+          outcome: 'blocked',
+          reason: dropped,
+        },
+      ]);
+      await adapter.stop();
+    } finally {
+      await context.close();
+      await shop.close();
+    }
+  });
+
   test('a WebSocket to a private address is refused and recorded', async () => {
     const site = await serve(() =>
       html(`<!doctype html><title>Sockets</title><main><h1>Sockets</h1><a href="/">Home</a>

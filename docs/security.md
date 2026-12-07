@@ -74,7 +74,7 @@ stops before the checkout.
   like a button. Enter is refused in every field.
 - Every request that is not a plain read is stopped before it leaves the browser, whether a form
   sends it or a script does, and whether it goes to the store or anywhere else. Nothing the page
-  sends down a WebSocket is passed on.
+  sends down a WebSocket is passed on, and each message held back is recorded as `payment_blocked`.
 
 A page is the payment step if it shows any of these, none of which depends on the language of the
 store: card fields, a payment provider's card form, a choice of payment method, or a platform's

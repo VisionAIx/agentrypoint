@@ -505,8 +505,22 @@ export class Guard {
         close();
         return;
       }
-      // Nothing is sent from the payment step, down a socket or any other way.
-      if (this.paying) return;
+      // Nothing is sent from the payment step, down a socket or any other way, and what was not
+      // sent is on the record, as a request refused there is.
+      if (this.paying) {
+        const detail = `A message the page sent over a WebSocket on the payment step was not passed on: ${shortAddress(address)}.`;
+        this.record('payment_blocked', detail);
+        this.#note({
+          method: 'SEND',
+          url: shortAddress(address),
+          resource: 'websocket',
+          top: false,
+          seen: 'request',
+          outcome: 'blocked',
+          reason: detail,
+        });
+        return;
+      }
       try {
         server.send(message);
       } catch {
