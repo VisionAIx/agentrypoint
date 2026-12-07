@@ -1,0 +1,49 @@
+/**
+ * What a command may touch. The real command line passes the process's own; tests pass their own,
+ * so every command can be run in-process and its output read.
+ */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { BrowserStatus } from '@agentrypoint/runner';
+
+export interface CliIo {
+  /** The folder the command was run in. Relative paths are read against it. */
+  cwd: string;
+  /** The environment. Holds keys: a value from it is never printed. */
+  env: Record<string, string | undefined>;
+  /** Print one line of output. */
+  out: (line: string) => void;
+  /** Print one line to the error stream. */
+  err: (line: string) => void;
+  /** Read an environment file into `env`. Values already set are kept. */
+  loadEnvFile: (path: string) => void;
+  /** Ends a run in progress, for example on Ctrl+C. */
+  signal?: AbortSignal;
+}
+
+/** The parts of the engine a command starts, replaceable in tests. */
+export interface CliDeps {
+  browserStatus: () => Promise<BrowserStatus>;
+}
+
+/** Exit codes. `FAILED` covers a bad journey file and a check in which not every run passed. */
+export const EXIT = { OK: 0, FAILED: 1, USAGE: 2 } as const;
+
+/** Load `.env` from the current folder, if there is one. Nothing in it is ever printed. */
+export function loadEnvironment(io: CliIo): Record<string, string | undefined> {
+  const file = join(io.cwd, '.env');
+  if (existsSync(file)) {
+    try {
+      io.loadEnvFile(file);
+    } catch {
+      io.err('The .env file in this folder could not be read. Carrying on without it.');
+    }
+  }
+  return io.env;
+}
+
+/** The first line of an error, short enough to print. */
+export function brief(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return (message.split('\n')[0] ?? '').trim().slice(0, 300) || 'Unknown error.';
+}

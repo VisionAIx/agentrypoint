@@ -1,0 +1,84 @@
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { JourneyValidationError, parseJourney } from '@agentrypoint/spec';
+import { brief, type CliIo, EXIT } from '../io.ts';
+
+export interface InitFlags {
+  site?: string;
+  force?: boolean;
+}
+
+const PLACEHOLDER_SITE = 'https://your-store.example';
+
+/** A starter journey: short enough to read in one go, with every field a first run needs. */
+export function starterJourney(site: string): string {
+  return `# An AgentryPoint journey: one task an AI agent should be able to finish on your store.
+# Check it with:  agentrypoint validate journey.yaml
+# Run it with:    agentrypoint run journey.yaml
+
+name: add-to-basket
+site: ${JSON.stringify(site)}
+goal: Find a t-shirt, choose size M, add it to the basket and open the basket.
+
+# The run ends as soon as this step is reached: basket, checkout or payment.
+# Whatever is set here, the harness never pays and never places an order.
+stop_before: checkout
+
+# A result is a pass rate, so each agent runs several times.
+runs: 5
+
+agents:
+  # A model drives a browser. "default" uses the model named in AGENTRYPOINT_MODEL.
+  - harness: playwright
+    model: default
+
+# Every check must hold on the final page for a run to pass.
+success:
+  - basket_has: { text: "t-shirt", size: "M" }
+
+limits:
+  max_steps: 30
+  timeout_seconds: 240
+
+# Other domains the agent may navigate to, for example a checkout on another domain.
+allow_domains: []
+`;
+}
+
+/** `agentrypoint init [file]`: write a starter journey file. */
+export async function initCommand(io: CliIo, file: string | undefined, flags: InitFlags): Promise<number> {
+  const name = file ?? 'journey.yaml';
+  const path = resolve(io.cwd, name);
+  const site = flags.site?.trim() || PLACEHOLDER_SITE;
+  const text = starterJourney(site);
+
+  try {
+    parseJourney(text);
+  } catch (error) {
+    // Everything but the site is fixed text, so only the site can be wrong.
+    const reason =
+      error instanceof JourneyValidationError
+        ? (error.issues.find((issue) => issue.path === 'site')?.message ?? brief(error))
+        : brief(error);
+    io.err(`"${site}" cannot be used as the site: it ${reason}.`);
+    return EXIT.FAILED;
+  }
+  if (existsSync(path) && !flags.force) {
+    io.err(`${name} already exists. Use --force to replace it, or give another file name.`);
+    return EXIT.FAILED;
+  }
+  try {
+    await writeFile(path, text, 'utf8');
+  } catch (error) {
+    io.err(`${name} could not be written: ${brief(error)}`);
+    return EXIT.FAILED;
+  }
+
+  io.out(`Wrote ${name}.`);
+  if (site === PLACEHOLDER_SITE) io.out('Next: set "site" to your store and "goal" to the task to test.');
+  io.out(`Then check it with: agentrypoint validate ${name}`);
+  io.out(`And run it with:    agentrypoint run ${name}`);
+  io.out('To see a run without a store or a model: agentrypoint run --demo');
+  return EXIT.OK;
+}
