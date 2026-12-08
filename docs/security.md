@@ -85,7 +85,10 @@ stops before the checkout.
   addresses (see below) marks these. A read the shop's own page makes there by itself is left
   alone. An address is read as the shop's server reads it: the path decoded once, the query
   parameter by parameter in any order, and neither by case. `?controller=validation&fc=module` and
-  `/module/x/%76alidation` are that controller too.
+  `/module/x/%76alidation` are that controller too. A parameter's name is read as PHP reads it, so
+  `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them
+  before the query. A form whose fields cannot be read, sent to `/` or to a `.php` script, is
+  refused.
 
 **On the payment step**, nothing can be sent at all:
 

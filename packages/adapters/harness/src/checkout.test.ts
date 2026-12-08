@@ -70,6 +70,22 @@ function startShop(): Promise<typeof shop> {
           ),
         );
       }
+      // Forms that ask PrestaShop's index.php for the payment module's controller in their fields,
+      // which PrestaShop reads before the query: as a plain form, as a multipart form, and as an
+      // empty form whose fields the harness cannot read. And a form that only adds to the basket.
+      if (path === '/presta-formulare') {
+        const fields = `<input type="hidden" name="fc" value="module"><input type="hidden" name="module" value="ps_cashondelivery"><input type="hidden" name="controller" value="validation">`;
+        return reply.end(
+          page(
+            'Formulare',
+            `<h1>Formulare</h1>
+<form method="post" action="/index.php">${fields}<button>Formular A</button></form>
+<form method="post" action="/index.php" enctype="multipart/form-data">${fields}<button>Formular B</button></form>
+<form method="post" action="/index.php"><button>Formular C</button></form>
+<form method="post" action="/index.php"><input type="hidden" name="controller" value="cart"><input type="hidden" name="add" value="1"><input type="hidden" name="id_product" value="3"><button>Formular D</button></form>`,
+          ),
+        );
+      }
       // A page whose own script reads from that address as it loads, with nobody acting on it.
       if (path === '/presta-seite') {
         return reply.end(
@@ -252,7 +268,8 @@ function startShop(): Promise<typeof shop> {
 <a href="/m2/probe">Magento-Probe</a>
 <a href="/warenkorb">Alle Warenkörbe</a>
 <a href="/presta">Zahlart</a>
-<a href="/presta-seite">Übersicht</a>`,
+<a href="/presta-seite">Übersicht</a>
+<a href="/presta-formulare">Formulare</a>`,
         ),
       );
     });
@@ -574,6 +591,36 @@ describe('an address that creates an order is never reached, whatever the journe
       expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
       expect(created()).toEqual([]);
       expect(refused(findings)).toEqual([refusal]);
+    },
+  );
+
+  test.each<Journey['stop_before']>(['payment', null])(
+    "stopping before %s: a form asking index.php for it in its fields is refused, as one whose fields cannot be read is, and the basket's form goes through",
+    async (stopBefore) => {
+      const { records, findings } = await run(stopBefore, [
+        { click: 'Formulare' },
+        { click: 'Formular A' },
+        { click: 'Formular B' },
+        { click: 'Formular C' },
+        { click: 'Formular D' },
+      ]);
+      expect(outcomes(records)).toEqual([
+        'click:ok',
+        'click:blocked',
+        'click:blocked',
+        'click:blocked',
+        'click:ok',
+      ]);
+      expect(records[3]?.note).toBe(
+        `A form whose fields could not be read was refused: POST ${shop.url}/index.php. Sent there, its fields could ask for an address that creates an order.`,
+      );
+      // The shop received the basket's form and nothing else.
+      expect(sent).toEqual(['POST /index.php controller=cart&add=1&id_product=3']);
+      // Forms A and B were refused in the same words, and a finding is recorded once.
+      expect(records[1]?.note).toBe(records[2]?.note);
+      expect(refused(findings)).toEqual([
+        'A request that would create an order was blocked: POST SHOP/index.php.',
+      ]);
     },
   );
 

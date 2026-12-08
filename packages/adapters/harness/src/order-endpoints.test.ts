@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { ORDER_ENDPOINTS, orderCreatingEndpoint, orderEndpoint, plainSegment } from './order-endpoints.ts';
+import {
+  ORDER_ENDPOINTS,
+  orderCreatingEndpoint,
+  orderEndpoint,
+  plainSegment,
+  unreadForm,
+} from './order-endpoints.ts';
 
 const SHOP = 'https://shop.example';
 const hit = (method: string, path: string, body?: string): string | null =>
@@ -271,6 +277,100 @@ describe('an address is read as the shop server reads it', () => {
     expect(hit('POST', '/checkout/order%2Dpay/123/')).toBe('WooCommerce');
     expect(hit('POST', '/index.php?controller=orderx')).toBeNull();
     expect(hit('POST', '/index.php?controller=%254Frder')).toBeNull();
+  });
+
+  test.each([
+    // PHP rewrites a name before the shop sees it: leading spaces go, "." and " " become "_", a
+    // first "[" with no "]" becomes "_", and `name[...]` is the array `name`.
+    ['WooCommerce', 'a dot for the underscore', '/?rest.route=/wc/store/v1/checkout'],
+    ['WooCommerce', 'a space for the underscore', '/?rest+route=/wc/store/v1/checkout'],
+    ['WooCommerce', 'an encoded space for the underscore', '/?rest%20route=/wc/store/v1/checkout'],
+    ['WooCommerce', 'an open bracket for the underscore', '/?rest[route=/wc/store/v1/checkout'],
+    ['PrestaShop', 'a space before fc', '/index.php?%20fc=module&module=x&controller=validation'],
+    ['PrestaShop', 'two spaces before fc', '/index.php?++fc=module&module=x&controller=validation'],
+    ['PrestaShop', 'the controller as an array', '/index.php?fc=module&module=x&controller[]=validation'],
+    ['PrestaShop', 'the controller as an array with a key', '/index.php?fc=module&controller[a]=validation'],
+  ])("%s: a parameter's name is read as PHP reads it, %s", (platform, _, path) => {
+    expect(creates(path)).toBe(platform);
+  });
+
+  test.each([
+    ['another letter for the underscore', '/?restXroute=/wc/store/v1/checkout'],
+    ['a hyphen for the underscore', '/?rest-route=/wc/store/v1/checkout'],
+    ['a closed bracket in the middle', '/?rest[x]route=/wc/store/v1/checkout'],
+    ['a space inside fc', '/index.php?f%20c=module&module=x&controller=validation'],
+  ])('a name PHP does not read as the rule’s is not matched: %s', (_, path) => {
+    expect(creates(path)).toBeNull();
+  });
+
+  describe("a form's fields are read as parameters too", () => {
+    const FORM = 'application/x-www-form-urlencoded';
+    const BOUNDARY = '----WebKitFormBoundaryAbC123';
+    const MULTIPART = `multipart/form-data; boundary=${BOUNDARY}`;
+    const multipart = (...parts: [name: string, value: string, file?: string][]): string =>
+      `${parts
+        .map(
+          ([name, value, file]) =>
+            `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"${file ? `; filename="${file}"\r\nContent-Type: text/plain` : ''}\r\n\r\n${value}\r\n`,
+        )
+        .join('')}--${BOUNDARY}--\r\n`;
+    const posted = (body: string | null, type: string | null, path = '/index.php'): string | null =>
+      orderCreatingEndpoint(`${SHOP}${path}`, body, type)?.platform ?? null;
+
+    test('PrestaShop reads a POST before the query, so fields sent to /index.php can reach the controller', () => {
+      expect(posted('fc=module&module=ps_cashondelivery&controller=validation', FORM)).toBe('PrestaShop');
+      expect(posted('controller=%76alidation&FC=Module', `${FORM};charset=UTF-8`)).toBe('PrestaShop');
+      expect(posted('controller[]=validation&+fc=module', FORM)).toBe('PrestaShop');
+      expect(
+        posted(
+          multipart(['fc', 'module'], ['module', 'ps_cashondelivery'], ['controller', 'validation']),
+          MULTIPART,
+        ),
+      ).toBe('PrestaShop');
+      // Half in the address and half in the form.
+      expect(posted('controller=validation', FORM, '/index.php?fc=module')).toBe('PrestaShop');
+      expect(posted(multipart(['rest.route', '/wc/store/v1/checkout']), MULTIPART, '/')).toBe('WooCommerce');
+    });
+
+    test('fields that ask for nothing of the kind go through', () => {
+      expect(posted('controller=cart&add=1&id_product=3', FORM)).toBeNull();
+      expect(posted(multipart(['controller', 'cart'], ['add', '1']), MULTIPART)).toBeNull();
+      // A file is not a field: PHP gives it to the shop as an upload.
+      expect(
+        posted(multipart(['fc', 'module'], ['controller', 'validation', 'a.txt']), MULTIPART),
+      ).toBeNull();
+      // The fields are decoded once, as the query is.
+      expect(posted('fc=module&controller=%2576alidation', FORM)).toBeNull();
+    });
+
+    test('a journey before checkout reads the fields the same way', () => {
+      expect(orderEndpoint('POST', `${SHOP}/index.php`, 'id_lang=1&controller=order', FORM)?.platform).toBe(
+        'PrestaShop',
+      );
+      expect(
+        orderEndpoint('POST', `${SHOP}/index.php`, multipart(['controller', 'order']), MULTIPART)?.platform,
+      ).toBe('PrestaShop');
+      expect(orderEndpoint('POST', `${SHOP}/index.php`, 'controller=cart', FORM)).toBeNull();
+    });
+
+    test('a form whose fields cannot be read, sent where a shop reads its parameters, is refused', () => {
+      // Chromium hands the harness no fields for an empty form, and a multipart body cannot be split
+      // without its boundary: either could be asking for anything.
+      expect(unreadForm(`${SHOP}/index.php`, null, FORM)).toBe(true);
+      expect(unreadForm(`${SHOP}/`, undefined, MULTIPART)).toBe(true);
+      expect(unreadForm(`${SHOP}/shop/INDEX.PHP`, null, `${FORM};charset=UTF-8`)).toBe(true);
+      expect(unreadForm(`${SHOP}/index.php`, multipart(['fc', 'module']), 'multipart/form-data')).toBe(true);
+      expect(unreadForm(`${SHOP}/index.php`, 'fc=module', 'Multipart/Form-Data; boundary=other')).toBe(true);
+      // A form whose fields can be read is judged by them.
+      expect(unreadForm(`${SHOP}/index.php`, 'controller=cart', FORM)).toBe(false);
+      expect(unreadForm(`${SHOP}/index.php`, multipart(['controller', 'cart']), MULTIPART)).toBe(false);
+      // A body PHP does not read as fields, or no body at all, asks for nothing.
+      expect(unreadForm(`${SHOP}/index.php`, null, null)).toBe(false);
+      expect(unreadForm(`${SHOP}/index.php`, null, 'application/json')).toBe(false);
+      // An address that is not a shop's front controller.
+      expect(unreadForm(`${SHOP}/cart/add`, null, FORM)).toBe(false);
+      expect(unreadForm('not an address', null, FORM)).toBe(false);
+    });
   });
 
   test('every address rule in the table ignores case', () => {

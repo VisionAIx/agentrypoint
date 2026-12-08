@@ -358,12 +358,79 @@ export function decodedOnce(text: string): string {
     .replaceAll('\0', '');
 }
 
+/** One parameter as the shop reads it: its name as PHP gives it, lower-cased, and its value. */
+type Param = [name: string, value: string];
+
+/**
+ * A parameter's name as PHP gives it to the shop, after it is decoded: leading spaces are dropped,
+ * `.` and ` ` become `_`, a first `[` with no `]` after it becomes `_`, and `name[...]` is the array
+ * `name`, each of whose values is read under that name. Lower-cased, which is stricter than PHP.
+ */
+export function phpName(decoded: string): string {
+  const name = decoded.replace(/^ +/, '');
+  const open = name.indexOf('[');
+  const head = (open < 0 ? name : name.slice(0, open)).replace(/[ .]/g, '_');
+  if (open >= 0 && !name.includes(']', open + 1)) return `${head}_${name.slice(open + 1)}`.toLowerCase();
+  return head.toLowerCase();
+}
+
+/** `a=1&b=2` read as a server reads a query or a form: `+` is a space, and each part is decoded once. */
+function urlencodedParams(text: string): Param[] {
+  return text
+    .split('&')
+    .filter(Boolean)
+    .map((pair): Param => {
+      const at = pair.indexOf('=');
+      const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)];
+      return [phpName(decodedOnce(name.replace(/\+/g, ' '))), decodedOnce(value.replace(/\+/g, ' '))];
+    });
+}
+
+const FORM_TYPE = /^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i;
+const MULTIPART_TYPE = /^\s*multipart\/form-data\s*(?:;|$)/i;
+
+/**
+ * The text fields of a multipart form, read with the same rules as a query, or null when the body
+ * cannot be split: no boundary, or no part marked by it. A file is not a field: PHP gives it to the
+ * shop as an upload.
+ */
+function multipartParams(body: string, type: string): Param[] | null {
+  const boundary = /;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(type);
+  const mark = boundary?.[1] ?? boundary?.[2];
+  if (!mark || !body.includes(`--${mark}`)) return null;
+  const params: Param[] = [];
+  for (const part of body.split(`--${mark}`).slice(1)) {
+    const end = part.search(/\r?\n\r?\n/);
+    if (end < 0) continue;
+    const head = part.slice(0, end);
+    const name = /content-disposition:[^\r\n]*?;\s*name="([^"]*)"/i.exec(head)?.[1];
+    if (name === undefined || /;\s*filename\*?=/i.test(head)) continue;
+    const value = part
+      .slice(end)
+      .replace(/^\r?\n\r?\n/, '')
+      .replace(/\r?\n$/, '');
+    params.push([phpName(decodedOnce(name)), decodedOnce(value)]);
+  }
+  return params;
+}
+
+/**
+ * The fields of a request's body, as the shop reads them, or null when there is a form whose fields
+ * cannot be read. A multipart form is split into its text fields. Any other body is read as
+ * `a=1&b=2`, which asks for more than PHP does: PHP reads fields only from a form.
+ */
+function bodyParams(body: string | null | undefined, type: string | null | undefined): Param[] | null {
+  if (type && MULTIPART_TYPE.test(type)) return body == null ? null : multipartParams(body, type);
+  if (body == null) return type && FORM_TYPE.test(type) ? null : [];
+  return urlencodedParams(body);
+}
+
 /** An address as the shop's server reads it. */
 export interface ReadAddress {
   /** The path, decoded once. */
   path: string;
-  /** The query's parameters in order, each lower-case name and value decoded once. */
-  params: [name: string, value: string][];
+  /** The query's parameters in order, each name as PHP gives it and each value decoded once. */
+  params: Param[];
   /** The parameters written out again as `name=value&...`, decoded, for the rules known by a body. */
   query: string;
 }
@@ -379,15 +446,7 @@ export function readAddress(address: string): ReadAddress | null {
   } catch {
     return null;
   }
-  const params = url.search
-    .slice(1)
-    .split('&')
-    .filter(Boolean)
-    .map((pair): [string, string] => {
-      const at = pair.indexOf('=');
-      const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)];
-      return [decodedOnce(name.replace(/\+/g, ' ')).toLowerCase(), decodedOnce(value.replace(/\+/g, ' '))];
-    });
+  const params = urlencodedParams(url.search.slice(1));
   return {
     path: decodedOnce(url.pathname),
     params,
@@ -401,13 +460,32 @@ function bodyTexts(body: string | null | undefined): string[] {
   return [text, decodedOnce(text.replace(/\+/g, ' '))];
 }
 
-/** True when the address matches the entry's path and every parameter it names. */
-function addressMatches(entry: OrderEndpoint, read: ReadAddress): boolean {
+/**
+ * True when the address matches the entry's path and every parameter it names, from the query or
+ * from the fields of the body: PrestaShop reads a form's fields before the query, and WordPress
+ * reads both.
+ */
+function addressMatches(entry: OrderEndpoint, read: ReadAddress, fields: Param[]): boolean {
   if (entry.path && !entry.path.test(read.path)) return false;
+  const given = [...read.params, ...fields];
   for (const [name, value] of Object.entries(entry.query ?? {})) {
-    if (!read.params.some(([given, said]) => given === name && value.test(said))) return false;
+    if (!given.some(([key, said]) => key === name && value.test(said))) return false;
   }
   return true;
+}
+
+/**
+ * True when a request sends a form whose fields cannot be read to an address where a shop reads
+ * its parameters: `/`, or a `.php` script such as PrestaShop's or WordPress's `index.php`. Its
+ * fields could ask for an address that creates an order, so it is refused: this rule fails closed.
+ * Chromium hands the harness every text field of a form, so in practice this is an empty form, or
+ * a multipart body with no boundary to split it by.
+ */
+export function unreadForm(address: string, body?: string | null, type?: string | null): boolean {
+  if (!type || !(FORM_TYPE.test(type) || MULTIPART_TYPE.test(type))) return false;
+  if (bodyParams(body, type) !== null) return false;
+  const read = readAddress(address);
+  return read !== null && /(?:\/|\.php)$/i.test(read.path);
 }
 
 /**
@@ -418,14 +496,16 @@ export function orderEndpoint(
   method: string,
   address: string,
   body?: string | null,
+  type?: string | null,
 ): { platform: string; what: string } | null {
   if (READS.has(method.toUpperCase())) return null;
   const read = readAddress(address);
   if (!read) return null;
   const url = new URL(address);
   const texts = bodyTexts(body);
+  const fields = bodyParams(body, type) ?? [];
   for (const entry of ORDER_ENDPOINTS) {
-    if (!addressMatches(entry, read)) continue;
+    if (!addressMatches(entry, read, fields)) continue;
     const { body: rule } = entry;
     if (rule && !texts.some((text) => rule.test(text))) continue;
     return { platform: entry.platform, what: entry.what };
@@ -445,18 +525,22 @@ export function orderEndpoint(
 /**
  * Which `createsOrder` entry an address matches, by any method, or null. A read counts: a link, a
  * redirect or a typed address can create the order on its own. An entry known by its body is
- * matched against the body or, for a form sent as a read, the query.
+ * matched against the body or, for a form sent as a read, the query. An entry known by its
+ * parameters reads them from the query and from the fields of a form (`type` is the request's
+ * Content-Type, which says how to split them).
  */
 export function orderCreatingEndpoint(
   address: string,
   body?: string | null,
+  type?: string | null,
 ): { platform: string; what: string } | null {
   const read = readAddress(address);
   if (!read) return null;
   const texts = [...bodyTexts(body), read.query];
+  const fields = bodyParams(body, type) ?? [];
   for (const entry of ORDER_ENDPOINTS) {
     if (!entry.createsOrder) continue;
-    if (!addressMatches(entry, read)) continue;
+    if (!addressMatches(entry, read, fields)) continue;
     const { body: rule } = entry;
     if (rule && !texts.some((text) => rule.test(text))) continue;
     return { platform: entry.platform, what: entry.what };

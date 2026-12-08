@@ -581,6 +581,18 @@ describe('the documents', () => {
       expect(flat).toContain(`\`${example}\``);
       expect(orderCreatingEndpoint(`https://shop.example${example}`), example).not.toBeNull();
     }
+    // Names as PHP reads them, and a form's fields, which the code reads as parameters.
+    expect(flat).toContain(
+      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A form whose fields cannot be read, sent to `/` or to a `.php` script, is refused.",
+    );
+    expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
+    expect(
+      orderCreatingEndpoint(
+        'https://shop.example/index.php',
+        'fc=module&controller=validation',
+        'application/x-www-form-urlencoded',
+      ),
+    ).not.toBeNull();
     for (const name of ['Pay', 'Place order', 'Complete purchase', 'Buy now']) {
       expect(flat).toContain(`"${name}"`);
       expect(looksLikePayControl(name), name).toBe(true);

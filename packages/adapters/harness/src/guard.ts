@@ -27,7 +27,7 @@ import { type ConnectionRules, type ConnectionVerdict, describeBlock, type Egres
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
 import { classifyHostname, normaliseHost } from './net.ts';
-import { orderCreatingEndpoint, orderEndpoint } from './order-endpoints.ts';
+import { orderCreatingEndpoint, orderEndpoint, unreadForm } from './order-endpoints.ts';
 import { isOnSite, namesHost, type SitePolicy, sitePolicy } from './site.ts';
 import { stepFromUrl, stopsBeforeCheckout } from './steps.ts';
 
@@ -63,6 +63,8 @@ export interface GuardRequest {
   /** A top-level navigation of the tested page. */
   top: boolean;
   body?: string | null;
+  /** The request's Content-Type, which says how its body splits into fields. */
+  type?: string | null;
   /**
    * The agent's action caused it: it was sent while the agent was acting, before a new page started
    * loading. Holds the request to the rule for addresses that create an order.
@@ -129,11 +131,19 @@ export function shortAddress(address: string | URL): string {
 
 interface PausedRequest {
   requestId: string;
-  request: { url: string; method: string; postData?: string };
+  request: { url: string; method: string; postData?: string; headers?: Record<string, string> };
   frameId: string;
   resourceType: string;
   responseStatusCode?: number;
   responseHeaders?: { name: string; value: string }[];
+}
+
+/** The Content-Type among a request's headers, whatever the case of its name. */
+function contentType(headers: Record<string, string> | undefined): string | null {
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (name.toLowerCase() === 'content-type') return value;
+  }
+  return null;
 }
 
 export class Guard {
@@ -355,7 +365,10 @@ export class Guard {
     // does so on a GET. On every journey, whatever it stops before, the agent never reaches one,
     // by a navigation of any kind or by a request its own action makes the page send, and nothing
     // is sent to one. A read the shop's own page makes by itself is outside this rule.
-    if ((request.top || !reads || request.agent) && orderCreatingEndpoint(request.url, request.body)) {
+    if (
+      (request.top || !reads || request.agent) &&
+      orderCreatingEndpoint(request.url, request.body, request.type)
+    ) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -363,6 +376,15 @@ export class Guard {
       };
     }
     if (reads) return { allowed: true };
+    // A form whose fields cannot be read could be asking a shop's index.php for such an address in
+    // them: it is refused, not guessed at.
+    if (unreadForm(request.url, request.body, request.type)) {
+      return {
+        allowed: false,
+        kind: null,
+        detail: `A form whose fields could not be read was refused: ${method} ${address}. Sent there, its fields could ask for an address that creates an order.`,
+      };
+    }
 
     if (!request.top && !onSite) {
       // Pages may load from other public sites so that stores render. Sending data to one is not allowed
@@ -385,7 +407,7 @@ export class Guard {
       };
     }
     if (this.#stopsBeforeCheckout) {
-      const order = orderEndpoint(method, request.url, request.body);
+      const order = orderEndpoint(method, request.url, request.body, request.type);
       if (order) {
         return {
           allowed: false,
@@ -598,6 +620,7 @@ export class Guard {
         method: request.method(),
         top,
         body: request.postData(),
+        type: request.headers()['content-type'] ?? null,
         agent: !top && byAction,
       });
     } catch {
@@ -692,6 +715,7 @@ export class Guard {
         method,
         top,
         body: repeats ? event.request.postData : null,
+        type: repeats ? contentType(event.request.headers) : null,
         agent: !top && this.#agentActing,
       });
     } catch {
