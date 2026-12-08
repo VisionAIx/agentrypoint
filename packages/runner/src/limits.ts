@@ -93,6 +93,21 @@ export function modelWasTooSlow(
   return ended === 'step_timeout' || callAgeMs >= stepTimeoutMs;
 }
 
+/**
+ * How a run's `error` opens, word for word, when the agent's model did not answer within the step
+ * limit: the model was the slow part, not the site. A caller that sorts faults can match on it, as
+ * on `JUDGE_NO_VERDICT`.
+ */
+export const AGENT_MODEL_TOO_SLOW = "The agent's model did not answer within the step limit.";
+
+/**
+ * The fault for an agent's model that was too slow. What is fixed comes first and the model's name
+ * last, so a fault cut short loses only the end of the name.
+ */
+export function agentModelTooSlow(stepTimeoutMs: number, ref: string): string {
+  return `${AGENT_MODEL_TOO_SLOW} This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS. The run was stopped after ${Math.round(stepTimeoutMs / 1000)} seconds waiting for ${ref}.`;
+}
+
 export type Bounded<T> =
   | { kind: 'done'; value: T }
   | { kind: 'failed'; error: unknown }

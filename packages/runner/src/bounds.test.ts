@@ -24,6 +24,7 @@ import {
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
+  AGENT_MODEL_TOO_SLOW,
   JUDGE_NO_VERDICT,
   JUDGING_CAP_MS,
   judgeCallLimitMs,
@@ -548,10 +549,11 @@ describe('what ran out of time decides what the run is', () => {
       fix: null,
       false_success: false,
     });
-    expect(result.error).toContain(
-      'The model did not answer within the step limit of 2 seconds (openai/slow-model)',
+    // It opens with the sentence a caller sorts on, and what is fixed comes before the model's name.
+    expect(AGENT_MODEL_TOO_SLOW).toBe("The agent's model did not answer within the step limit.");
+    expect(result.error).toBe(
+      `${AGENT_MODEL_TOO_SLOW} This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS. The run was stopped after 2 seconds waiting for openai/slow-model.`,
     );
-    expect(result.error).toContain('not a result about the site');
     expect(result.cause).not.toBe('limit_reached');
     expect(written(result, 'result.json')).toBe(true);
     expect(written(result, 'trace.json')).toBe(true);

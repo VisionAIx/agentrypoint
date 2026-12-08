@@ -49,6 +49,7 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import { launchRunBrowser, openRunPage } from './browser.ts';
 import { CLOSE_LIMITS, closeLimitMs, closeRun } from './close.ts';
 import {
+  agentModelTooSlow,
   allowance,
   bounded,
   DEFAULT_TUNING,
@@ -459,9 +460,7 @@ export async function runOnceWithTuning(
         // limit ran out. A call still inside the step limit when the journey's time ran out is not:
         // the journey ran out of time, as it does when the page is the slow part.
         if (model?.waiting() && modelWasTooSlow(outcome.kind, model.callAgeMs(), tuning.stepTimeoutMs)) {
-          throw new Error(
-            `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`,
-          );
+          throw new Error(agentModelTooSlow(tuning.stepTimeoutMs, model.client.ref));
         }
 
         // It ran out of time on the page, or with the model inside its limit. The step is recorded,

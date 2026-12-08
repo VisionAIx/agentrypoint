@@ -10,6 +10,11 @@ import type { RunOptions } from './types.ts';
 export { JUDGE_NO_VERDICT } from '@agentrypoint/judge';
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
 export {
+  /**
+   * How a run's `error` opens, word for word, when the agent's model did not answer within the
+   * step limit: the model, not the site. A caller that sorts faults can match on it.
+   */
+  AGENT_MODEL_TOO_SLOW,
   DEFAULT_TUNING,
   JUDGE_CALL_LIMIT_MS,
   JUDGING_CAP_MS,

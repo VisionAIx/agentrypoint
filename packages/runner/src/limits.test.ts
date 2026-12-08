@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
+  AGENT_MODEL_TOO_SLOW,
+  agentModelTooSlow,
   allowance,
   bounded,
   DEFAULT_TUNING,
@@ -23,6 +25,17 @@ afterEach(() => {
 });
 
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+describe("the fault for an agent's model that was too slow", () => {
+  test('opens with the sentence a caller sorts on, and keeps every fixed sentence inside the cap however long the name', () => {
+    const said = agentModelTooSlow(30_000, `custom/${'m'.repeat(1000)}`);
+    expect(said.startsWith(`${AGENT_MODEL_TOO_SLOW} `)).toBe(true);
+    const kept = said.slice(0, 400);
+    expect(kept).toContain('This is not a result about the site.');
+    expect(kept).toContain('A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.');
+    expect(kept).toContain('The run was stopped after 30 seconds waiting for custom/mmm');
+  });
+});
 
 describe('bounded', () => {
   test('returns the value when the work finishes in time', async () => {
