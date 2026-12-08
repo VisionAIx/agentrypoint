@@ -74,7 +74,9 @@ function startShop(): Promise<typeof shop> {
       // Forms that ask PrestaShop for the payment module's controller in their fields, which it
       // reads before the query: a plain form to index.php, and a multipart form to an address
       // behind it. An empty form, whose fields the harness cannot read. A script sending the same
-      // words as JSON, which PHP does not read as fields. And a form that only adds to the basket.
+      // words as JSON, which PHP does not read as fields. A script sending the fields with no
+      // Content-Type, read as a form all the same, and one naming two Content-Types, which the
+      // browser joins into one with a comma. And a form that only adds to the basket.
       if (path === '/presta-formulare') {
         const fields = `<input type="hidden" name="fc" value="module"><input type="hidden" name="module" value="ps_cashondelivery"><input type="hidden" name="controller" value="validation">`;
         return reply.end(
@@ -85,6 +87,8 @@ function startShop(): Promise<typeof shop> {
 <form method="post" action="/index.php/x" enctype="multipart/form-data">${fields}<button>Formular B</button></form>
 <form method="post" action="/konto/abmelden"><button>Formular C</button></form>
 <button type="button" onclick="fetch('/index.php', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fc: 'module', controller: 'validation' }) })">Formular E</button>
+<button type="button" onclick="fetch('/fr/commande', { method: 'POST', body: new Blob(['fc=module&amp;module=ps_cashondelivery&amp;controller=validation']) })">Formular F</button>
+<button type="button" onclick="fetch('/konto/profil', { method: 'POST', headers: [['content-type', 'application/json'], ['content-type', 'application/json']], body: '{}' })">Formular G</button>
 <form method="post" action="/index.php"><input type="hidden" name="controller" value="cart"><input type="hidden" name="add" value="1"><input type="hidden" name="id_product" value="3"><button>Formular D</button></form>`,
           ),
         );
@@ -611,6 +615,8 @@ describe('an address that creates an order is never reached, whatever the journe
         { click: 'Formular B' },
         { click: 'Formular C' },
         { click: 'Formular E' },
+        { click: 'Formular F' },
+        { click: 'Formular G' },
         { click: 'Formular D' },
       ]);
       expect(outcomes(records)).toEqual([
@@ -618,6 +624,8 @@ describe('an address that creates an order is never reached, whatever the journe
         'click:blocked',
         'click:blocked',
         'click:blocked',
+        'click:ok',
+        'click:ok',
         'click:ok',
         'click:ok',
       ]);
@@ -632,11 +640,14 @@ describe('an address that creates an order is never reached, whatever the journe
       expect(refused(findings)).toEqual([
         'A request that would create an order was blocked: POST SHOP/index.php.',
         'A request that would create an order was blocked: POST SHOP/index.php/x.',
+        'A request that would create an order was blocked: POST SHOP/fr/commande.',
       ]);
       expect(refusals).toEqual([
         'POST /index.php -',
         'POST /index.php/x -',
         'POST /konto/abmelden unreadable_form_refused',
+        'POST /fr/commande -',
+        'POST /konto/profil unreadable_form_refused',
       ]);
     },
   );

@@ -390,42 +390,91 @@ function urlencodedPairs(text: string): [name: string, value: string][] {
 const asParams = (pairs: [string, string][]): Param[] =>
   pairs.map(([name, value]): Param => [phpName(name), plainValue(value)]);
 
-const FORM_TYPE = /^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i;
-const MULTIPART_TYPE = /^\s*multipart\/form-data\s*(?:;|$)/i;
+const URLENCODED = 'application/x-www-form-urlencoded';
+const MULTIPART = 'multipart/form-data';
+/** Types whose bodies PHP never reads into `$_POST`: they are not read as forms. */
+const NOT_FORMS = new Set([
+  'application/json',
+  'text/plain',
+  'application/octet-stream',
+  'application/graphql',
+  'application/csp-report',
+]);
+const JSON_TYPE = /^application\/[^/]+\+json$/;
+
+/** ASCII letters lower-cased and nothing else, as PHP lower-cases a type's bytes. */
+const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+/**
+ * A request's media type as PHP takes it from the Content-Type: lower-cased and cut at the first
+ * `;`, `,` or space ('' when there is none). Null when the type holds a comma, which is also how
+ * two Content-Type headers reach the harness: such a type is not read at all.
+ */
+function mediaType(type: string | null | undefined): string | null {
+  if (type == null) return '';
+  if (type.includes(',')) return null;
+  return asciiLower(type.trim()).split(/[;\s]/, 1)[0] ?? '';
+}
+
+/** The one multipart type read: `multipart/form-data; boundary=...`, bare or quoted, and nothing more. */
+const MULTIPART_TYPE = /^(multipart\/form-data[ \t]*;[ \t]*)boundary=(?:"([^"]*)"|([^"\s;]*))$/i;
 /** What a multipart boundary may hold (RFC 2046): 1 to 70 of these, not ending in a space. */
 const BOUNDARY = /^[0-9A-Za-z'()+_,\-./:=? ]{0,69}[0-9A-Za-z'()+_,\-./:=?]$/;
 /** The one header shape a browser writes for a part: a double-quoted name, then a file's name. */
-const DISPOSITION = /^Content-Disposition: form-data; name="([^"\r\n]*)"(?:; filename="([^"\r\n]*)")?$/i;
-const PART_TYPE = /^Content-Type: [^\r\n]+$/i;
+const DISPOSITION = /^Content-Disposition: form-data; name="([^"]*)"(?:; filename="([^"]*)")?$/i;
+const PART_TYPE = /^Content-Type: .+$/i;
+
+/**
+ * The boundary a multipart type names, or null unless it names one cleanly, and PHP finds that
+ * one: PHP takes the first "boundary" in the whole type, looking for it in lower case before any
+ * other case, so the word must first appear as the parameter's own name.
+ */
+function boundaryOf(type: string): string | null {
+  const text = type.trim();
+  const given = MULTIPART_TYPE.exec(text);
+  if (!given) return null;
+  const found = text.includes('boundary') ? text.indexOf('boundary') : asciiLower(text).indexOf('boundary');
+  if (found !== (given[1] ?? '').length) return null;
+  const mark = given[2] ?? given[3] ?? '';
+  return BOUNDARY.test(mark) ? mark : null;
+}
 
 /**
  * The text fields of a multipart form, or null unless the body is exactly in the shape a browser
- * writes: the boundary the Content-Type names, each part's header `Content-Disposition: form-data;
- * name="..."` with a double-quoted name and no null byte, a file's part with its `filename="..."`
- * and an optional Content-Type, and one closing boundary at the end. Nothing is percent-decoded:
- * PHP decodes neither names nor values here. A file is not a field: PHP gives it to the shop as an
- * upload.
+ * writes: the boundary the Content-Type names, each delimiter CR LF and `--boundary`, each part's
+ * header `Content-Disposition: form-data; name="..."` with a double-quoted name and no null byte,
+ * a file's part with its `filename="..."` and an optional Content-Type, and one closing boundary at
+ * the end. PHP ends a value wherever "\n--boundary" begins, with or without the CR before it, and
+ * takes the line as a boundary whatever follows on it, and it ends a header line at a bare LF: so
+ * each "\n--boundary" must be a whole delimiter, and a header holds no CR or LF but the CR LF
+ * between its lines. Nothing is percent-decoded: PHP decodes neither names nor values here. A file
+ * is not a field: PHP gives it to the shop as an upload.
  */
 function multipartFields(body: string, type: string): Param[] | null {
-  const given = /;\s*boundary=(?:"([^"]*)"|([^;\s"]*))\s*(?:;|$)/i.exec(type);
-  const mark = given?.[1] ?? given?.[2] ?? '';
-  if (!BOUNDARY.test(mark)) return null;
-  const close = `--${mark}--`;
+  const mark = boundaryOf(type);
+  if (mark === null) return null;
+  const dash = `--${mark}`;
+  const close = `${dash}--`;
   if (body === close || body === `${close}\r\n`) return [];
-  const open = `--${mark}\r\n`;
-  const end = body.endsWith(`\r\n${close}\r\n`)
-    ? body.length - close.length - 4
-    : body.endsWith(`\r\n${close}`)
-      ? body.length - close.length - 2
-      : -1;
-  if (!body.startsWith(open) || end < open.length) return null;
-  const inner = body.slice(open.length, end);
-  if (inner.includes(`\r\n${close}`)) return null;
+  if (!body.startsWith(`${dash}\r\n`)) return null;
+  let end = -1;
+  for (let at = body.indexOf(`\n${dash}`); at >= 0; at = body.indexOf(`\n${dash}`, at + 1)) {
+    if (body[at - 1] !== '\r') return null;
+    const after = at + 1 + dash.length;
+    if (body.startsWith('\r\n', after)) continue;
+    // Not a delimiter between parts, so it must be the closing one, with nothing after it.
+    const rest = body.length - after;
+    if (!((rest === 2 && body.endsWith('--')) || (rest === 4 && body.endsWith('--\r\n')))) return null;
+    end = at - 1;
+  }
+  if (end < 0) return null;
   const fields: Param[] = [];
-  for (const part of inner.split(`\r\n--${mark}\r\n`)) {
+  for (const part of body.slice(dash.length + 2, end).split(`\r\n${dash}\r\n`)) {
     const blank = part.indexOf('\r\n\r\n');
     if (blank < 0) return null;
-    const [first, second, ...more] = part.slice(0, blank).split('\r\n');
+    const head = part.slice(0, blank);
+    if (/\r(?!\n)|(?<!\r)\n/.test(head)) return null;
+    const [first, second, ...more] = head.split('\r\n');
     const disposition = DISPOSITION.exec(first ?? '');
     if (!disposition || more.length > 0) return null;
     const name = disposition[1] ?? '';
@@ -438,27 +487,31 @@ function multipartFields(body: string, type: string): Param[] | null {
 }
 
 /**
- * The fields PHP reads from a request's body into `$_POST`, or null when the body is a form that
- * cannot be read exactly. Only a form has fields: a urlencoded form, decoded once, with no null
- * byte in a name, and a multipart form in the shape a browser writes (`multipartFields`). A form
- * whose body the harness was not given cannot be read. Any other body, such as JSON, has none.
- * `type` is the request's Content-Type, null when it has none; a caller that does not know it
- * leaves it out, and the body is then read as a urlencoded form.
+ * The fields of a request's body, read by its type as PHP takes it (`mediaType`), or null when the
+ * body cannot be read. A type with a comma is not read. JSON, plain text and the other types PHP
+ * never reads into `$_POST` have no fields. A multipart form is read only in the shape a browser
+ * writes (`multipartFields`). Anything else is read as a urlencoded form, decoded once, whatever
+ * its type, or with none: a body that is not a form simply holds no parameters. A urlencoded form
+ * as PHP reads one cannot be read with a null byte in a name, or when the harness was not given
+ * its body; a body of another type that the harness was not given has no fields PHP would read.
+ * `type` is the request's Content-Type: null when it has none, and left out when not known.
  */
 export function formFields(body: string | null | undefined, type?: string | null): Param[] | null {
-  if (type === undefined) return body == null ? [] : asParams(urlencodedPairs(body));
-  if (type !== null && MULTIPART_TYPE.test(type)) return body == null ? null : multipartFields(body, type);
-  if (type === null || !FORM_TYPE.test(type)) return [];
-  if (body == null) return null;
+  const media = mediaType(type);
+  if (media === null) return null;
+  if (media === MULTIPART) return body == null ? null : multipartFields(body, type ?? '');
+  if (NOT_FORMS.has(media) || JSON_TYPE.test(media)) return [];
+  if (body == null) return media === URLENCODED ? null : [];
   const pairs = urlencodedPairs(body);
-  return pairs.some(([name]) => name.includes('\0')) ? null : asParams(pairs);
+  if (media === URLENCODED && pairs.some(([name]) => name.includes('\0'))) return null;
+  return asParams(pairs);
 }
 
 /**
- * True when a request's body is a form that cannot be read exactly. Its fields could ask a shop's
- * index.php for an address that creates an order, so the guard refuses it on every address of the
- * site: this rule fails closed. Chromium hands the harness every text field of a form a page
- * builds, so in practice this is an empty form, or a body a script wrote in another shape.
+ * True when a request's body cannot be read as above. Its fields could ask a shop's index.php for
+ * an address that creates an order, so the guard refuses it on every address of the site: this
+ * rule fails closed. Chromium hands the harness every text field of a form a page builds, so in
+ * practice this is an empty form, a type with a comma, or a body a script wrote in another shape.
  */
 export function unreadableForm(body: string | null | undefined, type: string | null): boolean {
   return formFields(body, type) === null;

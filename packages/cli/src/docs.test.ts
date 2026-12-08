@@ -601,8 +601,16 @@ describe('the documents', () => {
     }
     // Names as PHP reads them, and a form's fields, which the code reads as parameters.
     expect(flat).toContain(
-      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A form is read only in the exact shapes a browser sends; one sent anywhere on the site that cannot be read so is refused, and logged as `unreadable_form_refused`.",
+      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as forms, a multipart form is read only in the exact shape a browser writes, and any other body is read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type holds a comma (two types), is refused, and logged as `unreadable_form_refused`.",
     );
+    // What the rule says of a body's type is what the code does with one.
+    const VALIDATION = 'fc=module&module=x&controller=validation';
+    expect(
+      orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, 'application/json'),
+    ).toBeNull();
+    expect(orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, 'text/plain')).toBeNull();
+    expect(orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, 'text/xml')).not.toBeNull();
+    expect(orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, null)).not.toBeNull();
     const code: NetworkEntry['code'] = 'unreadable_form_refused';
     expect(raw('security.md').replace(/\s+/g, ' ')).toContain(
       `A form refused because it could not be read is marked \`${code}\`, and is not a finding.`,

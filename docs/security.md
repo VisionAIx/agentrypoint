@@ -89,8 +89,10 @@ stops before the checkout.
   parameter by parameter in any order, and neither by case. `?controller=validation&fc=module` and
   `/module/x/%76alidation` are that controller too. A parameter's name is read as PHP reads it, so
   `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them
-  before the query. A form is read only in the exact shapes a browser sends; one sent anywhere on
-  the site that cannot be read so is refused, and logged as `unreadable_form_refused`.
+  before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as
+  forms, a multipart form is read only in the exact shape a browser writes, and any other body is
+  read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type
+  holds a comma (two types), is refused, and logged as `unreadable_form_refused`.
 
 **On the payment step**, nothing can be sent at all:
 

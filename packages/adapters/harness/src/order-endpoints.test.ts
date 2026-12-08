@@ -438,6 +438,168 @@ describe('an address is read as the shop server reads it', () => {
     ])('%s is not an unreadable form', (_, body, type) => {
       expect(unreadableForm(body, type)).toBe(false);
     });
+
+    describe('a body is read by its type, taken as PHP takes it', () => {
+      const FIELDS = 'fc=module&module=ps_cashondelivery&controller=validation';
+
+      // PHP lower-cases the type and cuts it at the first ";", "," or space.
+      test.each([
+        'APPLICATION/X-WWW-FORM-URLENCODED',
+        'application/x-www-form-urlencoded ',
+        ' application/x-www-form-urlencoded',
+        'application/x-www-form-urlencoded ;charset=UTF-8',
+        'application/x-www-form-urlencoded;   charset = utf-8',
+        'Application/X-Www-Form-Urlencoded\t; charset=utf-8',
+      ])('the type %j is a urlencoded form, read as one and refused when it cannot be', (type) => {
+        expect(posted(FIELDS, type)).toBe('PrestaShop');
+        expect(unreadableForm(null, type)).toBe(true);
+        expect(unreadableForm('fc=module&contr%00oller=validation', type)).toBe(true);
+      });
+
+      // Two Content-Type headers reach the harness as one, joined by ", ".
+      test.each([
+        ['a trailing comma', 'application/x-www-form-urlencoded,'],
+        ['two types, as two headers arrive', 'application/json, application/x-www-form-urlencoded'],
+        ['a comma in a multipart type', `${MULTIPART}, x`],
+      ])('a type with a comma is refused, whatever the body holds: %s', (_, type) => {
+        expect(unreadableForm(FIELDS, type)).toBe(true);
+        expect(unreadableForm('{}', type)).toBe(true);
+        expect(unreadableForm(multipart(...VALIDATION), type)).toBe(true);
+      });
+
+      test.each([
+        'application/json',
+        'APPLICATION/JSON; charset=utf-8',
+        'application/vnd.api+json',
+        'application/ld+json',
+        'application/reports+json',
+        'text/plain',
+        'text/plain;charset=UTF-8',
+        'application/octet-stream',
+        'application/graphql',
+        'application/csp-report',
+      ])('a body of the type %j is not read as a form: PHP fills no fields from it', (type) => {
+        expect(posted(FIELDS, type)).toBeNull();
+        expect(unreadableForm(null, type)).toBe(false);
+        expect(unreadableForm('fc=module&contr%00oller=validation', type)).toBe(false);
+      });
+
+      test.each([
+        ['no type', null],
+        ['a type not given', undefined],
+        ['XML', 'text/xml'],
+        ['a type like JSON that is not JSON', 'application/x-json'],
+        ['a type like plain text that is not plain text', 'text/plainer'],
+        ['a multipart type that is not a form', 'multipart/mixed; boundary=x'],
+        ['a type like a form that is not a form', 'application/x-www-form-urlencoded-x'],
+      ])('any other body is read as a urlencoded form, and its fields matched: %s', (_, type) => {
+        expect(orderCreatingEndpoint(`${SHOP}/index.php`, FIELDS, type)?.platform).toBe('PrestaShop');
+        expect(orderEndpoint('POST', `${SHOP}/index.php`, 'controller=order', type)?.platform).toBe(
+          'PrestaShop',
+        );
+        // PHP fills no fields from such a body, so one the harness was not given is not refused, and
+        // a name with a null byte in it is matched as PHP would read it, ending there.
+        expect(unreadableForm(null, type ?? null)).toBe(false);
+        expect(unreadableForm('fc%00x=module', type ?? null)).toBe(false);
+        expect(orderCreatingEndpoint(`${SHOP}/index.php`, `fc%00x=module&controller=validation`, type)).not.toBeNull();
+      });
+
+      test.each([
+        ['upper case', `MULTIPART/FORM-DATA; BOUNDARY=${BOUNDARY}`],
+        ['no space after the semicolon', `multipart/form-data;boundary=${BOUNDARY}`],
+        ['a space before the semicolon', `multipart/form-data ; boundary=${BOUNDARY}`],
+        ['a quoted boundary', `multipart/form-data; boundary="${BOUNDARY}"`],
+      ])('a multipart type that names one boundary cleanly is read: %s', (_, type) => {
+        expect(posted(multipart(...VALIDATION), type)).toBe('PrestaShop');
+      });
+
+      // Each body is written with every boundary a reader might take from the type. PHP takes the
+      // first "boundary" it finds in the type, looking for it in lower case before any other case.
+      test.each([
+        ['a boundary named twice', `${MULTIPART}; boundary=${BOUNDARY}`, [BOUNDARY]],
+        [
+          'another boundary first',
+          `multipart/form-data; boundary=other; boundary=${BOUNDARY}`,
+          ['other', BOUNDARY],
+        ],
+        [
+          'the word inside another parameter',
+          `multipart/form-data; xboundary=other; boundary=${BOUNDARY}`,
+          ['other', BOUNDARY],
+        ],
+        [
+          'the word inside the boundary, found by PHP before the name',
+          `multipart/form-data; BOUNDARY=a-boundary=${BOUNDARY}`,
+          [`a-boundary=${BOUNDARY}`, BOUNDARY],
+        ],
+        [
+          'another parameter before it',
+          `multipart/form-data; charset=utf-8; boundary=${BOUNDARY}`,
+          [BOUNDARY],
+        ],
+        ['another parameter after it', `${MULTIPART}; charset=utf-8`, [BOUNDARY]],
+        [
+          'spaces round the equals sign',
+          `multipart/form-data; boundary = ${BOUNDARY}`,
+          [BOUNDARY, ` ${BOUNDARY}`],
+        ],
+        ['a space after a bare boundary', `${MULTIPART} ;charset=utf-8`, [BOUNDARY]],
+        ['no semicolon', `multipart/form-data boundary=${BOUNDARY}`, [BOUNDARY]],
+        ['an unclosed quote', `multipart/form-data; boundary="${BOUNDARY}`, [BOUNDARY, `"${BOUNDARY}`]],
+        ['text after the closing quote', `multipart/form-data; boundary="${BOUNDARY}"x`, [BOUNDARY]],
+      ])('a multipart type that does not name one boundary cleanly is refused: %s', (_, type, marks) => {
+        for (const mark of marks) {
+          expect(unreadableForm(multipart(...VALIDATION).replaceAll(BOUNDARY, mark), type), mark).toBe(true);
+        }
+      });
+
+      const field = (name: string, value: string): string =>
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+      const CLOSE = `--${BOUNDARY}--\r\n`;
+
+      // PHP ends a value wherever "\n--boundary" begins, with or without a CR before it, and takes
+      // the line as a boundary whatever follows on it.
+      test.each([
+        [
+          '"\\n--boundary" with no CR before it in a value',
+          `${field('note', `x\n--${BOUNDARY}\r\nContent-Disposition: form-data; name="fc"\r\n\r\nmodule`)}${field('controller', 'validation')}${CLOSE}`,
+        ],
+        [
+          'the boundary with more after it in a value',
+          `${field('note', `x\r\n--${BOUNDARY}x\r\nContent-Disposition: form-data; name="fc"\r\n\r\nmodule`)}${field('controller', 'validation')}${CLOSE}`,
+        ],
+        [
+          'the boundary with a space after it',
+          `${field('note', `x\r\n--${BOUNDARY} \r\nContent-Disposition: form-data; name="fc"\r\n\r\nmodule`)}${field('controller', 'validation')}${CLOSE}`,
+        ],
+        ['more after the closing boundary', `${field('controller', 'validation')}--${BOUNDARY}--x`],
+        [
+          'a closing boundary with no CR before it',
+          `${field('controller', 'validation').slice(0, -2)}\n${CLOSE}`,
+        ],
+        [
+          'a bare LF ending a header line',
+          part('Content-Disposition: form-data; name="controller"\nX-Other: 1'),
+        ],
+        ['a bare LF inside a header line', part('Content-Disposition: form-data; name="contr\noller"')],
+        ['a bare CR inside a header line', part('Content-Disposition: form-data; name="contr\roller"')],
+        [
+          'a header that PHP ends at a bare LF',
+          `--${BOUNDARY}\r\nContent-Disposition: form-data; name="x"\n\ncontroller\r\n\r\nvalidation\r\n${CLOSE}`,
+        ],
+      ])('a multipart body that PHP would split another way is refused: %s', (_, body) => {
+        expect(unreadableForm(body, MULTIPART)).toBe(true);
+      });
+
+      test('a browser-shaped multipart form is read, CR LF in its values and all', () => {
+        const body = `${field('note', `a\r\nb\r\n--${BOUNDARY.slice(0, -1)}`)}${field('controller', 'cart')}${CLOSE}`;
+        expect(unreadableForm(body, MULTIPART)).toBe(false);
+        expect(posted(body, MULTIPART)).toBeNull();
+        expect(
+          posted(`${field('fc', 'module')}${field('controller', 'validation')}${CLOSE}`, MULTIPART),
+        ).toBe('PrestaShop');
+      });
+    });
   });
 
   test('every address rule in the table ignores case', () => {
