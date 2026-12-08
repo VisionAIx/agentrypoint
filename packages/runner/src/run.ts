@@ -69,7 +69,7 @@ import {
   screenshotName,
   within,
 } from './limits.ts';
-import { browserPid, forgetBrowser, isAlive, killBrowser, trackBrowser } from './processes.ts';
+import { browserPid, forgetBrowser, groupAlive, isAlive, killBrowser, trackBrowser } from './processes.ts';
 import { redactor } from './redact.ts';
 import type { RunOptions, RunTrace, TraceConnection } from './types.ts';
 import { ENGINE_VERSION } from './version.ts';
@@ -642,6 +642,8 @@ export async function runOnceWithTuning(
       kill: () => {
         if (pid !== null) killBrowser(pid, CLOSE_LIMITS.killMs);
       },
+      // Where the browser has a process group of its own (not on Windows), what it started too.
+      othersAlive: () => pid !== null && groupAlive(pid),
       ...(proxy ? { closeProxy: () => (proxy as EgressProxy).close() } : {}),
       // Last: the harness holds the page to its rules until there is no page.
       ...(usable ? { stop: () => usable.stop() } : {}),

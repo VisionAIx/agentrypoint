@@ -29,6 +29,8 @@ const start = vi.hoisted(() => ({
   closedWhenHandedOver: false,
   /** In place of asking the browser its id, when set. */
   browserPid: null as null | ((browser: Browser) => Promise<number | null>),
+  /** The ids whose process group the run asked after. */
+  groupsAsked: [] as number[],
 }));
 
 vi.mock('./processes.ts', async (importOriginal) => {
@@ -37,6 +39,10 @@ vi.mock('./processes.ts', async (importOriginal) => {
     ...real,
     browserPid: (browser: Browser, timeoutMs?: number) =>
       start.browserPid ? start.browserPid(browser) : real.browserPid(browser, timeoutMs),
+    groupAlive: (pid: number) => {
+      start.groupsAsked.push(pid);
+      return real.groupAlive(pid);
+    },
   };
 });
 
@@ -64,6 +70,7 @@ afterEach(() => {
   start.neverOpens = false;
   start.closedWhenHandedOver = false;
   start.browserPid = null;
+  start.groupsAsked = [];
 });
 
 afterAll(async () => {
@@ -123,6 +130,9 @@ test('a browser killed while its run is starting ends the run at once, though th
   expect(pids).toHaveLength(1);
   expect(isAlive(pids[0] ?? 0)).toBe(false);
   expect(liveBrowserPids()).toEqual([]);
+  // The browser went, and the close-up asked after what it started: its process group, where the
+  // system keeps one (on Windows there is none, and the answer is no).
+  expect(start.groupsAsked).toContain(pids[0]);
 });
 
 test('a browser that has already closed when its start hands it over is the same fault, at once', async () => {

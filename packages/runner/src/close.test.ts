@@ -123,6 +123,47 @@ describe('closeRun', () => {
     expect(calls).toEqual(['context', 'video', 'browser']);
   });
 
+  test('processes a browser that went leaves behind are ended too, before its way out is closed', async () => {
+    // On POSIX, the browser's process group: Chromium's own processes can outlive it a moment.
+    const { closing, calls } = parts();
+    let others = true;
+    const seen: string[] = [];
+    closing.othersAlive = () => others;
+    closing.kill = () => {
+      calls.push('kill');
+      setTimeout(() => {
+        others = false;
+      }, 200);
+    };
+    closing.closeProxy = async () => {
+      calls.push('proxy');
+      seen.push(others ? 'others still there' : 'others gone');
+    };
+    // The browser itself went when it was asked: it was not killed.
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
+    expect(calls).toEqual(['context', 'video', 'browser', 'kill', 'proxy', 'stop']);
+    expect(seen).toEqual(['others gone']);
+  });
+
+  test('a browser that went and left nothing behind is not killed', async () => {
+    const { closing, calls } = parts({ othersAlive: () => false });
+    expect(await finish(closeRun(closing))).toEqual({ killed: false, gone: true });
+    expect(calls).toEqual(['context', 'video', 'browser', 'proxy', 'stop']);
+  });
+
+  test('processes left behind that will not go are not waited for past the limit', async () => {
+    const { closing, calls } = parts({ othersAlive: () => true, kill: () => void calls.push('kill') });
+    let done = false;
+    const closed = closeRun(closing).then((result) => {
+      done = true;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(closeLimitMs());
+    expect(done).toBe(true);
+    expect(await closed).toEqual({ killed: false, gone: true });
+    expect(calls).toEqual(['context', 'video', 'browser', 'kill', 'proxy', 'stop']);
+  });
+
   test('a run that never got a browser has nothing to kill', async () => {
     const calls: string[] = [];
     const closing: Closing = { alive: () => false, kill: () => void calls.push('kill') };

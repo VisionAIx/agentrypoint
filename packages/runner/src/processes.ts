@@ -49,6 +49,34 @@ export function forgetBrowser(pid: number): void {
   LIVE.delete(pid);
 }
 
+/** How processes are asked about and ended: the system's own way, or a stand-in in a test. */
+export interface ProcessSystem {
+  platform: NodeJS.Platform;
+  kill: (pid: number, signal: NodeJS.Signals | number) => void;
+}
+
+const SYSTEM: ProcessSystem = {
+  platform: process.platform,
+  kill: (pid, signal) => void process.kill(pid, signal),
+};
+
+/**
+ * Whether any process of the browser's own process group still exists. On POSIX, Playwright starts
+ * the browser as the leader of a group of its own, whose id is the browser's, and the group is there
+ * as long as any process in it is, the browser or not. On Windows there is no such group to ask: this
+ * is false there, and only the browser itself is waited for (`isAlive`).
+ */
+export function groupAlive(pid: number, system: ProcessSystem = SYSTEM): boolean {
+  if (system.platform === 'win32') return false;
+  try {
+    system.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means some of it exists and belongs to someone else: still there.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /** True while a process with this id exists. */
 export function isAlive(pid: number): boolean {
   try {
@@ -65,11 +93,12 @@ const KILL_MS = 1500;
 
 /**
  * End a browser and every process it started, now. It does not wait and does not ask: this is for
- * a browser that was asked to close and did not. It returns within `timeoutMs`.
+ * a browser that was asked to close and did not, or that left processes of its own behind. It
+ * returns within `timeoutMs`.
  */
-export function killBrowser(pid: number, timeoutMs: number = KILL_MS): void {
+export function killBrowser(pid: number, timeoutMs: number = KILL_MS, system: ProcessSystem = SYSTEM): void {
   try {
-    if (process.platform === 'win32') {
+    if (system.platform === 'win32') {
       // /T ends the whole tree, /F does not ask.
       spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
@@ -77,11 +106,12 @@ export function killBrowser(pid: number, timeoutMs: number = KILL_MS): void {
         windowsHide: true,
       });
     } else {
-      // Playwright starts the browser as the leader of its own process group.
+      // Playwright starts the browser as the leader of its own process group: the whole group goes,
+      // whether or not the browser itself is still there. A group that has gone (ESRCH) is no error.
       try {
-        process.kill(-pid, 'SIGKILL');
+        system.kill(-pid, 'SIGKILL');
       } catch {
-        process.kill(pid, 'SIGKILL');
+        system.kill(pid, 'SIGKILL');
       }
     }
   } catch {

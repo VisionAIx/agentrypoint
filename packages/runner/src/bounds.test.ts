@@ -240,8 +240,16 @@ function ownBrowsers(): number[] {
 type OnBrowser = NonNullable<RunOptions['onBrowser']>;
 
 /**
- * Run something and say what is left of the browsers it started, at the moment it returns: the
- * ones the runner said it started, and any other browser this process has that it did not have before.
+ * How long the processes a browser started may take to go after the browser itself has. On Windows
+ * the run waits for the browser alone, and Chromium's own processes can outlive it a moment on a busy
+ * machine. Elsewhere the run waits for the browser's whole process group, so none is given.
+ */
+const CHILDREN_MS = process.platform === 'win32' ? 2000 : 0;
+
+/**
+ * Run something and say what is left of the browsers it started: the ones the runner said it
+ * started, and any other browser this process has that it did not have before, at the moment it
+ * returns; and what those browsers started, once that has had `CHILDREN_MS` to go.
  */
 async function browsersLeftBy<T>(
   work: (onBrowser: OnBrowser) => Promise<T>,
@@ -249,9 +257,16 @@ async function browsersLeftBy<T>(
   const before = new Set(ownBrowsers());
   const started: number[] = [];
   const result = await work((info) => started.push(info.pid));
-  // The run has returned. Nothing it started may still exist, now, not a moment later.
-  const left = new Set(started.flatMap((pid) => stillRunning(pid)));
-  for (const pid of ownBrowsers()) if (!before.has(pid)) left.add(pid);
+  // The run has returned. No browser it started may still exist, now, not a moment later.
+  const left = new Set([...started.filter(isAlive), ...ownBrowsers().filter((pid) => !before.has(pid))]);
+  // What a browser started may take a moment more, where the run waits for the browser alone.
+  const children = (): number[] => started.flatMap((pid) => stillRunning(pid));
+  let still = children();
+  for (const ends = performance.now() + CHILDREN_MS; still.length > 0 && performance.now() < ends; ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    still = children();
+  }
+  for (const pid of still) left.add(pid);
   return { result, started, left: [...left] };
 }
 

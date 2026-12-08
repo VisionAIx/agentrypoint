@@ -22,6 +22,12 @@ export interface Closing {
   alive: () => boolean;
   /** End the browser process and everything it started, without asking. Takes no longer than `killMs`. */
   kill: () => void;
+  /**
+   * Whether any other process the browser started is still there, where the system can say so at once
+   * (a POSIX process group). Asked once the browser itself has gone when it was asked to. Not given
+   * where there is no such group: on Windows only the browser itself is waited for.
+   */
+  othersAlive?: () => boolean;
   closeProxy?: () => Promise<void>;
   /** Remove the harness. Called last, when nothing is left for it to hold back. */
   stop?: () => Promise<void>;
@@ -96,6 +102,7 @@ export async function closeRun(closing: Closing, limits: CloseLimits = CLOSE_LIM
 
   let killed = false;
   let isGone = await gone(closing.alive, limits.exitMs);
+  const othersAlive = closing.othersAlive;
   if (!isGone) {
     killed = true;
     try {
@@ -104,6 +111,15 @@ export async function closeRun(closing: Closing, limits: CloseLimits = CLOSE_LIM
       // Nothing more can be done from here.
     }
     isGone = await gone(closing.alive, limits.killedMs);
+  } else if (othersAlive?.()) {
+    // The browser went when it was asked, but left processes of its own behind. They are ended too,
+    // and waited for within the kill's allowance, which a browser that went has not used.
+    try {
+      closing.kill();
+    } catch {
+      // Nothing more can be done from here.
+    }
+    await gone(othersAlive, limits.killedMs);
   }
   // With the proxy closed, a browser that outlived all of that can reach nothing.
   await attempt(closing.closeProxy, limits.proxyMs);
