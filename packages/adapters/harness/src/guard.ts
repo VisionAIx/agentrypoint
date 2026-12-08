@@ -157,9 +157,12 @@ interface PausedRequest {
   responseHeaders?: { name: string; value: string }[];
 }
 
-/** The network log's note on a request sent on with an empty body. */
+/**
+ * The network log's note on a request let go on with an empty body. It does not say the request went
+ * out: sending it on can fail inside the browser without an error reaching the harness.
+ */
 export const BODY_SENT_EMPTY =
-  "The harness could not see this request's body, so it sent the request with an empty body.";
+  "The harness could not see this request's body, so it let the request go on with an empty body.";
 
 const unreadableDetail = (method: string, address: string): string =>
   `A request whose body could not be read safely was stopped: it might have placed an order. The request was ${method} ${address}.`;
@@ -173,8 +176,10 @@ export interface Onward {
 /**
  * Send an allowed request on. One that is not a read, and whose body the browser did not show the
  * harness, is sent with an empty body, so the shop gets exactly what was judged: a form with no
- * fields loses nothing, and a body the harness could not see never reaches the shop. Should that
- * fail, the request is stopped instead.
+ * fields loses nothing, and a body the harness could not see does not reach the shop. Should that
+ * fail, the request is stopped instead. A read is sent on as it is, and OPTIONS is a read, so an
+ * OPTIONS request is the exception: a body the harness could not see does reach the shop with it.
+ * PHP fills no `$_POST` for OPTIONS, so no fields of that body are read as a form's.
  */
 export async function sendOn(
   route: Onward,
@@ -191,6 +196,29 @@ export async function sendOn(
   } catch {
     await route.abort('aborted').catch(() => undefined);
     return 'refused';
+  }
+}
+
+/**
+ * What the network log says of an allowed request once `sendOn` has dealt with it, from the entry
+ * already logged for it. One let go on with an empty body is marked so. One that could not be is
+ * refused instead, and this fails closed: it is logged as blocked, as a body that could not be read
+ * safely, and, if it was a top-level navigation, it is a refused navigation too.
+ */
+export function noteSent(
+  entry: NetworkEntry,
+  sent: Awaited<ReturnType<typeof sendOn>>,
+  refusedNavigations: string[],
+): void {
+  if (sent === 'empty') {
+    entry.code = 'body_sent_empty';
+    entry.reason = BODY_SENT_EMPTY;
+  } else if (sent === 'refused') {
+    const detail = unreadableDetail(entry.method.toUpperCase(), entry.url);
+    entry.outcome = 'blocked';
+    entry.code = 'unreadable_form_refused';
+    entry.reason = detail;
+    if (entry.top) refusedNavigations.push(detail);
   }
 }
 
@@ -728,16 +756,7 @@ export class Guard {
       }
       // The entry is in the log already, and says how the request was sent once it has been.
       const sent = await sendOn(route, request.method(), bodyShown);
-      if (sent === 'empty') {
-        entry.code = 'body_sent_empty';
-        entry.reason = BODY_SENT_EMPTY;
-      } else if (sent === 'refused') {
-        const detail = unreadableDetail(request.method().toUpperCase(), shortAddress(request.url()));
-        entry.outcome = 'blocked';
-        entry.code = 'unreadable_form_refused';
-        entry.reason = detail;
-        if (top) this.refusedNavigations.push(detail);
-      }
+      noteSent(entry, sent, this.refusedNavigations);
       return;
     }
     if (top) this.refusedNavigations.push(verdict.detail);

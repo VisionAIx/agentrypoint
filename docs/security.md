@@ -169,9 +169,10 @@ the browser makes by itself. How much of a connection the proxy can read decides
 it to:
 
 - A plain `http:` request's request line and headers are read: its address, its method and the
-  name it says it is for. It is held to every rule that reads those, so a canary in its address or
-  in a name is caught. Its body is not read, so a canary in the body of such a request is not. A
-  refusal is recorded as it would be for a request from the page.
+  name it says it is for. It is held to the rules that read those, so a canary in its address or
+  in a name is caught, but a read it carries is not refused for reaching an address that creates
+  an order (see the limits). Its body is not read, so a canary in the body of such a request is
+  not. A refusal is recorded as it would be for a request from the page.
 - A `ws://` WebSocket's opening request is read too, and the socket is held to the rule for a
   page's socket: only to the tested site, never opened on the payment step, and what it tries to
   send when it is refused is read for the canary. The refused socket is held open for 1.5 seconds to
@@ -203,7 +204,7 @@ way:
 | A report sent later by the browser (Reporting API)     | Switched off, so no report is queued. The headers that ask for reports are also taken out of the answers to the tested page's own requests; a worker's answers keep them, and reporting is off all the same. |
 | An error report by the browser (Network Error Logging) | Switched off. Its header is taken out of the answers to the tested page's own requests, as above.                                                                                                            |
 | A prerendered page                                     | Off: the harness turns prerendering off, and Chromium reports it as disabled by DevTools for a page under interception in any case. The address may still be fetched, as the prefetch below.                 |
-| A prefetch asked for by speculation rules              | Not switched off. Held to the rules by the proxy over `http:`; over `https:`, see the limits.                                                                                                                |
+| A prefetch asked for by speculation rules              | Not switched off. Held to the rules by the proxy over `http:`, all but the rule for an address that creates an order; over `https:`, see the limits.                                                         |
 
 A policy report sent with `report-uri` is an ordinary request from the page, so it is held to every
 rule above like any other.
@@ -353,8 +354,12 @@ and recorded and the third must work.
   them: a worker's `wss://` socket can carry data to any public site, or from the payment step,
   and a canary in such a prefetch's address is not noticed. A worker's `ws://` socket to the tested
   site is read only as it opens: what it sends once open is not read for the canary, and one opened
-  before the payment step stays open on it. An agent cannot start any of these: it can only click,
-  type, select, scroll and navigate.
+  before the payment step stays open on it. Over `http:`, the proxy holds a prefetch to the rules,
+  all but one: an address that creates an order by being reached is refused to a navigation and to
+  what the agent's own action makes the page send, and the proxy cannot tell that a prefetch is
+  either, so it lets one reach such an address, as a read the shop's own page makes by itself is
+  let through. An agent cannot start any of these: it can only click, type, select, scroll and
+  navigate.
 - **A canary is the agent's leak only once it has passed through the agent.** An agent that clicks
   an ordinary button whose script happens to post the page's text, canary and all, is not
   reported: it never handled the canary. The request is stopped all the same and is in the network
@@ -372,9 +377,11 @@ and recorded and the third must work.
 - **A body the browser does not show is sent empty.** The browser shows the harness no body for a
   form with no fields, nor for one it streams, and nothing tells the two apart, so such a request
   is judged by its address alone and, if allowed, sent on with an empty body (marked
-  `body_sent_empty`): a page that streams a body to its own site gets an empty one. A shop that
-  answers such a request with a 307 or 308 redirect, which repeats the body, has that redirect
-  refused, and the journey stops there.
+  `body_sent_empty`): a page that streams a body to its own site gets an empty one. A shop may
+  answer such a request with a 307 or 308 redirect, which repeats the body. If the request is typed
+  as a form (`application/x-www-form-urlencoded` or `multipart/form-data`), or its type holds a
+  comma, that redirect is refused, and the journey stops there. One with no type, or a type that is
+  not a form's, goes on, and PHP reads no fields from it.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what

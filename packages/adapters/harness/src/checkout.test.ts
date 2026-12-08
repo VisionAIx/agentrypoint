@@ -686,7 +686,7 @@ describe('an address that creates an order is never reached, whatever the journe
       ).toEqual(['POST /merkliste allowed', 'POST /konto/abmelden allowed', 'POST /index.php allowed']);
       for (const entry of emptied) {
         expect(entry.reason).toBe(
-          "The harness could not see this request's body, so it sent the request with an empty body.",
+          "The harness could not see this request's body, so it let the request go on with an empty body.",
         );
       }
     },

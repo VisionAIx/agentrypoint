@@ -634,15 +634,29 @@ describe('the documents', () => {
     );
     // The browser shows the harness no body for a form with no fields, nor for a body it streams,
     // so such a request is sent with an empty body: a limit, and the limits say so. A 307 or 308
-    // redirect repeats the body, and there it cannot be replaced, so the redirect is refused.
+    // redirect repeats the body, and there it cannot be replaced: the redirect is refused when PHP
+    // would read the body as a form (unreadableForm, tested in the harness with no body), and only then.
     const limits = section(raw('security.md'), '## Limits you should know about', '### ').replace(
       /\s+/g,
       ' ',
     );
     expect(limits).toContain(
-      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one. A shop that answers such a request with a 307 or 308 redirect, which repeats the body, has that redirect refused, and the journey stops there.`,
+      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one. A shop may answer such a request with a 307 or 308 redirect, which repeats the body. If the request is typed as a form (\`application/x-www-form-urlencoded\` or \`multipart/form-data\`), or its type holds a comma, that redirect is refused, and the journey stops there. One with no type, or a type that is not a form's, goes on, and PHP reads no fields from it.`,
     );
+    expect(limits).not.toContain('which repeats the body, has that redirect refused');
     expect(limits).not.toContain('A form with no fields is refused');
+    // The proxy cannot tell what started a read that escaped interception, such as a prefetch over
+    // http:, so it does not refuse one for reaching an address that creates an order.
+    expect(security).toContain(
+      'It is held to the rules that read those, so a canary in its address or in a name is caught, but a read it carries is not refused for reaching an address that creates an order (see the limits).',
+    );
+    expect(security).not.toContain('It is held to every rule that reads those');
+    expect(security).toContain(
+      'Not switched off. Held to the rules by the proxy over `http:`, all but the rule for an address that creates an order; over `https:`, see the limits.',
+    );
+    expect(limits).toContain(
+      "Over `http:`, the proxy holds a prefetch to the rules, all but one: an address that creates an order by being reached is refused to a navigation and to what the agent's own action makes the page send, and the proxy cannot tell that a prefetch is either, so it lets one reach such an address, as a read the shop's own page makes by itself is let through.",
+    );
     expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
     expect(
       orderCreatingEndpoint(

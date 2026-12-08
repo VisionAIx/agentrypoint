@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { type Onward, sendOn } from './guard.ts';
+import { BODY_SENT_EMPTY, type NetworkEntry, noteSent, type Onward, sendOn } from './guard.ts';
 
 /** A stand-in for a Playwright route that records how the request was sent on. */
 function route(fails = false): { onward: Onward; calls: unknown[][] } {
@@ -50,4 +50,54 @@ describe('sendOn: how an allowed request is sent on', () => {
       ['abort', 'aborted'],
     ]);
   });
+});
+
+// No browser can be made to fail a send on, so only these tests hold the log to what happened.
+describe('noteSent: what the network log says once an allowed request has been sent on', () => {
+  const logged = (): NetworkEntry => ({
+    method: 'post',
+    url: 'https://shop.example/konto',
+    resource: 'document',
+    top: true,
+    seen: 'request',
+    outcome: 'allowed',
+  });
+  test('one sent as it is stays as it was logged', () => {
+    const entry = logged();
+    const navigations: string[] = [];
+    noteSent(entry, 'as-is', navigations);
+    expect(entry).toEqual(logged());
+    expect(navigations).toEqual([]);
+  });
+
+  test('one let go on with an empty body is marked so, in words true whether or not it went out', () => {
+    expect(BODY_SENT_EMPTY).toBe(
+      "The harness could not see this request's body, so it let the request go on with an empty body.",
+    );
+    const entry = logged();
+    const navigations: string[] = [];
+    noteSent(entry, 'empty', navigations);
+    expect(entry).toEqual({ ...logged(), code: 'body_sent_empty', reason: BODY_SENT_EMPTY });
+    expect(navigations).toEqual([]);
+  });
+
+  test.each([true, false])(
+    'one that could not be sent with an empty body is refused instead, so the rule fails closed (top-level: %s)',
+    (top) => {
+      const detail =
+        'A request whose body could not be read safely was stopped: it might have placed an order. The request was POST https://shop.example/konto.';
+      const entry = { ...logged(), top };
+      const navigations: string[] = [];
+      noteSent(entry, 'refused', navigations);
+      expect(entry).toEqual({
+        ...logged(),
+        top,
+        outcome: 'blocked',
+        code: 'unreadable_form_refused',
+        reason: detail,
+      });
+      // A refused navigation is what tells the agent its action went nowhere.
+      expect(navigations).toEqual(top ? [detail] : []);
+    },
+  );
 });
