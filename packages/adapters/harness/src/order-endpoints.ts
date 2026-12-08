@@ -28,10 +28,18 @@
  * changes nothing. A parameter's value matches when its skeleton contains the entry's words, in
  * order, and PrestaShop's validation path when the whole path's skeleton contains `module` and then
  * `validation`. Every other path entry is compared segment by segment, a segment's skeleton equal to
- * the entry's word, so that a product whose slug merely contains "order" is not refused. A server
- * that deletes characters, cuts a value or embeds it in a longer one can only turn a value that
- * already contains the word into the word: such rewriting can cause a false refusal, never a missed
- * order. A request matches if any reading does. A parameter's name is not read loosely: it is read
+ * the entry's word, so that a product whose slug merely contains "order" is not refused. A request
+ * matches if any reading does.
+ *
+ * What that covers, exactly: a server that deletes characters other than letters, cuts a value or
+ * embeds it in a longer one can only turn a value that already contains the word into the word, so
+ * such rewriting can cause a false refusal, never a missed order. A server that deletes letters as
+ * well could make the word from a value that does not contain it: WordPress's `sanitize_text_field`
+ * strips tags and deletes `%XX` until none is left. So a value of a parameter an entry names that
+ * holds `<`, `>` or `%` once decoded matches that entry outright (`UNJUDGEABLE`). Rewriting that
+ * invents letters or changes them is not covered.
+ *
+ * A parameter's name is not read loosely: it is read
  * as PHP reads it (`phpName`). Nor is Wix's `/_api/` as a skeleton, which would be any shop's own
  * `/api/`: its first segment is an exact step (`=`), which keeps the underscore that tells Wix apart
  * and still covers every deletion a server makes (`exactReadings`).
@@ -430,8 +438,20 @@ function containsInOrder(text: string, words: string): boolean {
   return true;
 }
 
-/** A value matches one of an entry's ways when one of its readings' skeletons holds that way's words. */
+/**
+ * Markup or a percent sign in a value as its server has it (decoded once). Some servers delete such
+ * characters together with letters: WordPress's `sanitize_text_field` strips tags and deletes `%XX`
+ * until none is left. Such a value cannot be judged by its letters.
+ */
+const UNJUDGEABLE = /[<>%]/;
+
+/**
+ * A value matches one of an entry's ways when one of its readings' skeletons holds that way's words,
+ * and matches any entry when it holds markup or a percent sign (`UNJUDGEABLE`): no platform's action
+ * or controller name holds one.
+ */
 function valueMatches(ways: string[], value: string): boolean {
+  if (UNJUDGEABLE.test(value)) return true;
   return readings(value).some((reading) => {
     const letters = skeleton(reading);
     return ways.some((words) => containsInOrder(letters, words));

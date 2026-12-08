@@ -591,10 +591,27 @@ describe('the documents', () => {
       "a PrestaShop payment module's validation controller, which creates it on a plain read",
     );
     expect(orderCreatingEndpoint('https://shop.example/module/ps_wirepayment/validation')).not.toBeNull();
-    // It is matched loosely, so that no server's rewriting hides it, and the rule says what that costs.
+    // It is matched loosely, and the rule says exactly which rewriting that covers, and what it costs.
     expect(flat).toContain(
-      "Addresses are matched loosely, so that however a shop's server rewrites an address, an order address is refused: the path and each parameter's value are read decoded once, with every `%XX` deleted, and decoded twice, and compared by their letters alone, in any order of parameters and any case.",
+      "Addresses are matched loosely, so that a shop's server that rewrites an address does not hide an order address: the path and each parameter's value are read decoded once, with every `%XX` deleted, and decoded twice, and compared by their letters alone, in any order of parameters and any case. That covers a server that deletes characters other than letters, cuts a value short or embeds it in a longer one.",
     );
+    expect(flat).not.toContain("however a shop's server rewrites an address");
+    // A value under a parameter the table names that holds markup or a percent sign is refused
+    // outright, and the parameters the rule names are the table's own.
+    const outright =
+      'that holds `<`, `>` or `%` once decoded is refused outright, such as `?wc-ajax=check%3Cb%3Eout`: WordPress deletes tags and `%XX` runs, letters and all, so such a value cannot be judged by its letters. A server that invents letters or changes them is not covered.';
+    expect(flat).toContain(outright);
+    const named = [...new Set(ORDER_ENDPOINTS.flatMap((entry) => Object.keys(entry.query ?? {})))];
+    const before = flat.slice(0, flat.indexOf(outright));
+    const sentence = before.slice(before.lastIndexOf('. ') + 2);
+    expect(sentence).toBe(
+      `A value given for ${named
+        .sort()
+        .map((name) => `\`${name}\``)
+        .join(', ')
+        .replace(/, ([^,]+)$/, ' or $1')} `,
+    );
+    expect(orderCreatingEndpoint('https://shop.example/?wc-ajax=check%3Cb%3Eout')).not.toBeNull();
     expect(flat).toContain(
       'An address that merely contains such a word may be refused as well, such as a module controller named `emailvalidation`.',
     );

@@ -340,6 +340,50 @@ describe('an address is read as the shop server reads it', () => {
       expect(creates('/?wc-ajax=%20checkout')).toBe('WooCommerce');
     });
 
+    // WordPress's `_sanitize_text_fields`, which WooCommerce applies twice to `wc-ajax`, deletes
+    // `%XX` until none is left and strips tags, letters and all. So a value that holds `<`, `>` or `%`
+    // once decoded cannot be judged by its letters: under every parameter the table names, it is refused.
+    test.each([
+      'check%25%256F6Fout',
+      'check%3Cb%3Eout',
+      'check%3Cscript%3Ex%3C%2Fscript%3Eout',
+      'complete%3Ci%3E_order',
+    ])(
+      'wc-ajax=%s, which a sanitiser makes an order action, is refused as a query and as a field',
+      (value) => {
+        expect(creates(`/?wc-ajax=${value}`)).toBe('WooCommerce');
+        expect(hit('POST', `/?wc-ajax=${value}`)).toBe('WooCommerce');
+        expect(posted(`wc-ajax=${value}`, '/')).toBe('WooCommerce');
+        expect(orderEndpoint('POST', `${SHOP}/`, `wc-ajax=${value}`, FORM)?.platform).toBe('WooCommerce');
+      },
+    );
+
+    test('with `_wpnonce` for the nonce field, so that no body rule knows the form, it is still refused', () => {
+      const address = `${SHOP}/?wc-ajax=check%3Cb%3Eout&_wpnonce=abc123`;
+      const body = 'billing_first_name=A&billing_email=a%40b.c&payment_method=cod';
+      expect(orderEndpoint('POST', address, body, FORM)?.platform).toBe('WooCommerce');
+      expect(orderCreatingEndpoint(address, body, FORM)?.platform).toBe('WooCommerce');
+    });
+
+    test('markup or a percent sign under any parameter the table names is refused, and elsewhere it is not', () => {
+      expect(creates('/?rest_route=/wc/store/v1/check%3Cb%3Eout')).toBe('WooCommerce');
+      expect(creates('/index.php?fc=module&controller=valid%3Cb%3Eation')).toBe('PrestaShop');
+      expect(creates('/index.php?fc=mod%253Eule&controller=validation')).toBe('PrestaShop');
+      expect(hit('POST', '/index.php?controller=%3C')).toBe('PrestaShop');
+      expect(hit('POST', '/index.php?controller=%3E')).toBe('PrestaShop');
+      expect(hit('POST', '/index.php?controller=50%25')).toBe('PrestaShop');
+      // They count once decoded: an encoded underscore is an underscore, and judged by its letters.
+      expect(hit('POST', '/?wc-ajax=add%5Fto%5Fcart')).toBeNull();
+      expect(hit('POST', '/?wc-ajax=%253C')).toBe('WooCommerce');
+      // A percent sign that starts a code counts as itself: decoded once more, `%41` would be a letter.
+      expect(hit('POST', '/?wc-ajax=%2541')).toBe('WooCommerce');
+      // A parameter the table does not name is not read for them, and nor is an ordinary action.
+      expect(hit('POST', '/?wc-ajax=add_to_cart&note=50%25%3Cb%3E')).toBeNull();
+      expect(hit('POST', '/?wc-ajax=update_order_review')).toBeNull();
+      expect(hit('POST', '/?wc-ajax=add_to_cart')).toBeNull();
+      expect(hit('POST', '/?wc-ajax=get_refreshed_fragments')).toBeNull();
+    });
+
     test.each([
       '/module/ps_cashondelivery/valida-tion',
       '/module/ps_cashondelivery/validation%3F',

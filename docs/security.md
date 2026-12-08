@@ -85,12 +85,17 @@ stops before the checkout.
   is refused (an address the model asks for, a link, a form or a redirect hop), and so is any
   request the agent's own action makes the page send to one. The code's table of platform
   addresses (see below) marks these. A read the shop's own page makes there by itself is left
-  alone. Addresses are matched loosely, so that however a shop's server rewrites an address, an
-  order address is refused: the path and each parameter's value are read decoded once, with every
+  alone. Addresses are matched loosely, so that a shop's server that rewrites an address does not
+  hide an order address: the path and each parameter's value are read decoded once, with every
   `%XX` deleted, and decoded twice, and compared by their letters alone, in any order of parameters
-  and any case. So `?controller=valid-ation&fc=module`, `/module/x/%76alidation` and
-  `/module/x/module-x-validation` are that controller too. An address that merely contains such a
-  word may be refused as well, such as a module controller named `emailvalidation`. Other platforms'
+  and any case. That covers a server that deletes characters other than letters, cuts a value short
+  or embeds it in a longer one. So `?controller=valid-ation&fc=module`, `/module/x/%76alidation` and
+  `/module/x/module-x-validation` are that controller too. A value given for `controller`, `fc`,
+  `rest_route` or `wc-ajax` that holds `<`, `>` or `%` once decoded is refused outright, such as
+  `?wc-ajax=check%3Cb%3Eout`: WordPress deletes tags and `%XX` runs, letters and all, so such a value
+  cannot be judged by its letters. A server that invents letters or changes them is not covered. An
+  address that merely contains such a word may be refused as well, such as a module controller named
+  `emailvalidation`. Other platforms'
   paths are compared segment by segment, so a product whose name merely contains "order" is not
   refused. A parameter's name is read as PHP reads it, so
   `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them
