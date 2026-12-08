@@ -788,24 +788,29 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
       { success: [{ url_contains: '/f/none/' }, { judge: 'Is a blue t-shirt in the basket?' }] },
     );
 
-  test.each<[string, Reply | undefined, RegExp]>([
-    ['there is no model for it', undefined, /^No model is configured for judge checks/],
+  const NOT_THE_SITE = 'This is not a result about the site.';
+  test.each<[string, Reply | undefined, string]>([
     [
-      'the call to the model fails (the proxy says 429)',
+      'there is no model for it',
+      undefined,
+      `No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent. ${NOT_THE_SITE}`,
+    ],
+    [
+      'the call to the model fails (the proxy says 429): what the provider said comes last',
       { status: 429, type: 'application/json', body: '{"error":"token_budget_exceeded"}' },
-      /^The call to openai\/judge failed: The openai request failed with status 429\.$/,
+      `The call to openai/judge failed. ${NOT_THE_SITE} The openai request failed with status 429.`,
     ],
     [
       'the model declines',
       answer({ refusal: 'I cannot help with that.' }),
-      /^openai\/judge declined to answer\.$/,
+      `openai/judge declined to answer. ${NOT_THE_SITE}`,
     ],
     [
       'the model answers something else',
       answer({ content: 'Perhaps.' }),
-      /^openai\/judge gave no clear yes or no\.$/,
+      `openai/judge gave no clear yes or no. ${NOT_THE_SITE}`,
     ],
-  ])('%s', async (_, reply, reason) => {
+  ])('%s', async (_, reply, said) => {
     const model = reply ? await site(() => reply) : null;
     const [journey, agent] = claimed();
     const result = await runOnce(
@@ -821,12 +826,7 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
       ),
     );
     expect(result).toMatchObject({ ...NO_VERDICT, agent_claim: { success: true } });
-    const said = result.error ?? '';
-    expect(said.startsWith(`${JUDGE_NO_VERDICT} `)).toBe(true);
-    expect(said.endsWith(' This is not a result about the site.')).toBe(true);
-    expect(said.slice(JUDGE_NO_VERDICT.length + 1, -' This is not a result about the site.'.length)).toMatch(
-      reason,
-    );
+    expect(result.error).toBe(`${JUDGE_NO_VERDICT} ${said}`);
     expect(written(result, 'result.json')).toBe(true);
   });
 });

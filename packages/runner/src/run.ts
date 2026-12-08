@@ -24,7 +24,7 @@ import {
   shortAddress,
   startEgressProxy,
 } from '@agentrypoint/harness';
-import { evaluateChecks, isFalseSuccess, JudgeNoVerdictError } from '@agentrypoint/judge';
+import { evaluateChecks, FAULT_TEXT_LIMIT, isFalseSuccess, JudgeNoVerdictError } from '@agentrypoint/judge';
 import { createModelClient } from '@agentrypoint/models';
 import {
   type AgentIdentity,
@@ -93,9 +93,12 @@ const LAUNCH_BACKSTOP_MS = 250;
 const MAX_CONCURRENCY = 8;
 const CANCELLED = 'The run was cancelled.';
 
+/** A fault's first line, at most `FAULT_TEXT_LIMIT` characters: what a result's `error` holds. */
 function brief(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return (message.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 400) || 'Unknown error.';
+  return (
+    (message.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, FAULT_TEXT_LIMIT) || 'Unknown error.'
+  );
 }
 
 /** Who the agent is. An agent that cannot be worked out still gets a name, so the fault can be reported against it. */

@@ -125,14 +125,27 @@ async function pageText(page: Page): Promise<string> {
 export const JUDGE_NO_VERDICT = 'The judge model gave no verdict.';
 
 /**
+ * The most characters a fault's text keeps. The runner cuts a run's `error` here, so a fault puts
+ * its fixed sentences first and whatever a provider said last, where a cut can only shorten that.
+ */
+export const FAULT_TEXT_LIMIT = 400;
+
+/**
  * A `judge` check's model did not answer a clear yes or no: there was no model, the call failed,
  * no answer came in time, the model declined, or it answered something else. Nobody then knows
  * whether the check holds, so it is not a failed check. The run has no result.
+ *
+ * `reason` is the engine's own sentence. `said` is what someone else said, such as a provider's
+ * error message: it goes last, on one line, cut so that the whole fits `FAULT_TEXT_LIMIT`.
  */
 export class JudgeNoVerdictError extends Error {
-  constructor(reason: string) {
-    const said = /[.!?]$/.test(reason) ? reason : `${reason}.`;
-    super(`${JUDGE_NO_VERDICT} ${said} This is not a result about the site.`);
+  constructor(reason: string, said?: string) {
+    const ending = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+    const fixed = `${JUDGE_NO_VERDICT} ${ending} This is not a result about the site.`;
+    const extra = (said ?? '').replace(/\s+/g, ' ').trim();
+    const room = FAULT_TEXT_LIMIT - fixed.length - 1;
+    const kept = extra.length <= room ? extra : room > 1 ? `${extra.slice(0, room - 1)}…` : '';
+    super(kept ? `${fixed} ${kept}` : fixed);
     this.name = 'JudgeNoVerdictError';
   }
 }
@@ -215,7 +228,8 @@ async function askJudge(
       throw new JudgeNoVerdictError(`${model.ref} did not answer within ${seconds(callMs)}.`);
     }
     throw new JudgeNoVerdictError(
-      `The call to ${model.ref} failed: ${error instanceof Error ? error.message : String(error)}`,
+      `The call to ${model.ref} failed.`,
+      error instanceof Error ? error.message : String(error),
     );
   }
   if (response.refused) throw new JudgeNoVerdictError(`${model.ref} declined to answer.`);

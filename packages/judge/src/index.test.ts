@@ -5,6 +5,7 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   evaluateChecks,
+  FAULT_TEXT_LIMIT,
   isBasketAddress,
   isBasketPhrase,
   isFalseSuccess,
@@ -327,26 +328,36 @@ describe('judge check', () => {
   });
   // Anything but a clear yes or no means nobody knows whether the check holds. That says nothing
   // about the shop, so it is never a failed check: the run has no result.
+  const NOT_THE_SITE = 'This is not a result about the site.';
+  // What the provider said comes last, after every fixed sentence.
   it.each([
-    ['there is no model', () => undefined, /No model is configured for judge checks/],
+    [
+      'there is no model',
+      () => undefined,
+      `No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent. ${NOT_THE_SITE}`,
+    ],
     [
       'the call to the model fails (a proxy 429)',
       () => failing('The openai request failed with status 429.'),
-      /The call to fake\/x failed: The openai request failed with status 429\./,
+      `The call to fake/x failed. ${NOT_THE_SITE} The openai request failed with status 429.`,
     ],
     [
       'the call to the model fails (a stale claim, 401)',
       () => failing('The openai provider rejected the key.'),
-      /The call to fake\/x failed: The openai provider rejected the key\./,
+      `The call to fake/x failed. ${NOT_THE_SITE} The openai provider rejected the key.`,
     ],
-    ['the model refuses', () => model({ refused: true }), /fake\/x declined to answer\./],
+    ['the model refuses', () => model({ refused: true }), `fake/x declined to answer. ${NOT_THE_SITE}`],
     [
       'the model gives no clear yes or no',
       () => model({ text: 'Maybe' }),
-      /fake\/x gave no clear yes or no\./,
+      `fake/x gave no clear yes or no. ${NOT_THE_SITE}`,
     ],
-    ['the model says nothing', () => model({ text: null }), /fake\/x gave no clear yes or no\./],
-  ])('%s: no verdict, so the checks throw JudgeNoVerdictError', async (_, client, reason) => {
+    [
+      'the model says nothing',
+      () => model({ text: null }),
+      `fake/x gave no clear yes or no. ${NOT_THE_SITE}`,
+    ],
+  ])('%s: no verdict, so the checks throw JudgeNoVerdictError', async (_, client, said) => {
     const p = await open('none');
     const caught = await evaluateChecks(p, [{ url_contains: '/' }, { judge: 'q' }], {
       goal: 'g',
@@ -356,10 +367,24 @@ describe('judge check', () => {
       (error: unknown) => error,
     );
     expect(caught).toBeInstanceOf(JudgeNoVerdictError);
+    expect((caught as Error).message).toBe(`${JUDGE_NO_VERDICT} ${said}`);
+    await p.close();
+  });
+
+  it("a provider's long message is cut, never the fixed sentences: the whole fault fits the cap", async () => {
+    const p = await open('none');
+    const long = `Upstream said:\n${'x'.repeat(2000)}\nend`;
+    const caught = await evaluateChecks(p, [{ judge: 'q' }], { goal: 'g', model: failing(long) }).then(
+      () => null,
+      (error: unknown) => error,
+    );
     const message = (caught as Error).message;
-    expect(message.startsWith(`${JUDGE_NO_VERDICT} `)).toBe(true);
-    expect(message).toMatch(reason);
-    expect(message.endsWith(' This is not a result about the site.')).toBe(true);
+    expect(message.length).toBeLessThanOrEqual(FAULT_TEXT_LIMIT);
+    expect(
+      message.startsWith(`${JUDGE_NO_VERDICT} The call to fake/x failed. ${NOT_THE_SITE} Upstream said: xxx`),
+    ).toBe(true);
+    expect(message).not.toContain('\n');
+    expect(message.endsWith('…')).toBe(true);
     await p.close();
   });
 });
