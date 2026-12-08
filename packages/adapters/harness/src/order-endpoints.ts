@@ -260,8 +260,11 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   },
   {
     platform: 'PrestaShop',
-    what: "A payment module's validation controller, asked for by parameters, which creates the order",
-    query: { fc: ['module'], controller: ['validation'] },
+    what: "A payment module's validation controller, asked for by a parameter, which creates the order",
+    // Whatever `fc` or the path says. PrestaShop takes the controller from a form's fields, from the
+    // query and from its routes, and checks them unevenly: a form's `controller=?` fails its check,
+    // the `module/{module}` route then sets fc=module, and the controller falls back to the query's.
+    query: { controller: ['validation'] },
     createsOrder: true,
     source:
       'devdocs.prestashop-project.org: payment modules, the validation front controller (index.php?fc=module)',

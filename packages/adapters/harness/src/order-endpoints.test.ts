@@ -283,9 +283,8 @@ describe('an address is read as the shop server reads it', () => {
 
   test.each([
     // A parameter's name is read as PHP reads it, and no wider: only values and the path are.
-    ['a parameter name encoded twice', '/index.php?%2566c=module&module=x&controller=validation'],
+    ['a parameter name encoded twice', '/index.php?fc=module&module=x&%2563ontroller=validation'],
     ['a module named "validation", by parameters', '/index.php?fc=module&module=validation&controller=ajax'],
-    ['no fc at all', '/index.php?module=x&controller=validation'],
     ['the words inside another value', '/index.php?q=fc%3Dmodule%26controller%3Dvalidation'],
     ['wc-ajax for the basket', '/?wc-ajax=add_to_cart'],
     ['a Store API route for the basket', '/?rest_route=/wc/store/v1/cart'],
@@ -394,6 +393,30 @@ describe('an address is read as the shop server reads it', () => {
       '/de/MODULE/ps_wirepayment/Validation/',
     ])("PrestaShop's validation path %s is refused, on every journey", (path) => {
       expect(creates(path)).toBe('PrestaShop');
+    });
+
+    // PrestaShop takes the controller from the form, from the query and from its routes, and checks
+    // them unevenly. A form's `controller=?` fails its check, so the routes are used: the
+    // `module/{module}` route sets fc=module, and the controller falls back to the query's.
+    test('a controller whose reading holds "validation" is refused wherever it is given, whatever fc or the path says', () => {
+      expect(posted('controller=%3F', '/module/ps_cashondelivery?controller=validation')).toBe('PrestaShop');
+      expect(
+        orderEndpoint(
+          'POST',
+          `${SHOP}/module/ps_cashondelivery?controller=validation`,
+          'controller=%3F',
+          FORM,
+        )?.platform,
+      ).toBe('PrestaShop');
+      // The friendly form, as a query value and as a form's field.
+      expect(creates('/module/any?controller=module-ps_cashondelivery-validation')).toBe('PrestaShop');
+      expect(posted('controller=module-ps_cashondelivery-validation', '/module/any')).toBe('PrestaShop');
+      // With no fc, or another one.
+      expect(creates('/index.php?controller=validation')).toBe('PrestaShop');
+      expect(creates('/index.php?fc=cms&controller=valid-ation')).toBe('PrestaShop');
+      expect(posted('controller=%2576alidation', '/')).toBe('PrestaShop');
+      // A controller that is not the validation one is left alone, on a journey that goes on.
+      expect(creates('/index.php?controller=product&id_product=3')).toBeNull();
     });
 
     test('before checkout, the order controller and its rewritings are refused', () => {
@@ -526,12 +549,12 @@ describe('an address is read as the shop server reads it', () => {
     ['WooCommerce', 'a space for the underscore', '/?rest+route=/wc/store/v1/checkout'],
     ['WooCommerce', 'an encoded space for the underscore', '/?rest%20route=/wc/store/v1/checkout'],
     ['WooCommerce', 'an open bracket for the underscore', '/?rest[route=/wc/store/v1/checkout'],
-    ['PrestaShop', 'a space before fc', '/index.php?%20fc=module&module=x&controller=validation'],
-    ['PrestaShop', 'two spaces before fc', '/index.php?++fc=module&module=x&controller=validation'],
+    ['PrestaShop', 'a space before controller', '/index.php?%20controller=validation'],
+    ['PrestaShop', 'two spaces before controller', '/index.php?++controller=validation'],
     ['PrestaShop', 'the controller as an array', '/index.php?fc=module&module=x&controller[]=validation'],
     ['PrestaShop', 'the controller as an array with a key', '/index.php?fc=module&controller[a]=validation'],
     // PHP ends a name at a null byte.
-    ['PrestaShop', 'a null byte after fc', '/index.php?fc%00x=module&module=x&controller=validation'],
+    ['PrestaShop', 'a null byte after controller', '/index.php?controller%00x=validation'],
   ])("%s: a parameter's name is read as PHP reads it, %s", (platform, _, path) => {
     expect(creates(path)).toBe(platform);
   });
@@ -540,7 +563,7 @@ describe('an address is read as the shop server reads it', () => {
     ['another letter for the underscore', '/?restXroute=/wc/store/v1/checkout'],
     ['a hyphen for the underscore', '/?rest-route=/wc/store/v1/checkout'],
     ['a closed bracket in the middle', '/?rest[x]route=/wc/store/v1/checkout'],
-    ['a space inside fc', '/index.php?f%20c=module&module=x&controller=validation'],
+    ['a space inside controller', '/index.php?con%20troller=validation'],
   ])('a name PHP does not read as the rule’s is not matched: %s', (_, path) => {
     expect(creates(path)).toBeNull();
   });

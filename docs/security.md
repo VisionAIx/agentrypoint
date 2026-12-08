@@ -90,8 +90,11 @@ stops before the checkout.
   `%XX` deleted, and decoded twice, and compared by their letters alone, in any order of parameters
   and any case. That covers a server that deletes characters other than letters, cuts a value short
   or embeds it in a longer one. So `?controller=valid-ation&fc=module`, `/module/x/%76alidation` and
-  `/module/x/module-x-validation` are that controller too. A value given for `controller`, `fc`,
-  `rest_route` or `wc-ajax` that holds `<`, `>` or `%` once decoded is refused outright, such as
+  `/module/x/module-x-validation` are that controller too. A `controller` whose value holds
+  `validation` is refused wherever it is given, in the query or a form's fields, whatever `fc` or
+  the path says: PrestaShop takes the controller from either, and from its routes, and checks them
+  unevenly. A value given for `controller`, `rest_route` or `wc-ajax` that holds `<`, `>` or `%`
+  once decoded is refused outright, such as
   `?wc-ajax=check%3Cb%3Eout`: WordPress deletes tags and `%XX` runs, letters and all, so such a value
   cannot be judged by its letters. A server that invents letters or changes them is not covered. An
   address that merely contains such a word may be refused as well, such as a module controller named

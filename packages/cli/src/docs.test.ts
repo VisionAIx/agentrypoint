@@ -612,6 +612,17 @@ describe('the documents', () => {
         .replace(/, ([^,]+)$/, ' or $1')} `,
     );
     expect(orderCreatingEndpoint('https://shop.example/?wc-ajax=check%3Cb%3Eout')).not.toBeNull();
+    // PrestaShop's validation controller is refused wherever the controller is given.
+    expect(flat).toContain(
+      "A `controller` whose value holds `validation` is refused wherever it is given, in the query or a form's fields, whatever `fc` or the path says: PrestaShop takes the controller from either, and from its routes, and checks them unevenly.",
+    );
+    expect(
+      orderCreatingEndpoint(
+        'https://shop.example/module/x?controller=validation',
+        'controller=%3F',
+        'application/x-www-form-urlencoded',
+      ),
+    ).not.toBeNull();
     expect(flat).toContain(
       'An address that merely contains such a word may be refused as well, such as a module controller named `emailvalidation`.',
     );
