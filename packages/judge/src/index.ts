@@ -150,6 +150,18 @@ export class JudgeNoVerdictError extends Error {
   }
 }
 
+/**
+ * The fault for `judge` checks with no model to ask. `problem` says why the model that was named
+ * could not be set up (a missing key, an unknown provider); without it, no model was named.
+ */
+export function noJudgeModel(problem?: string): JudgeNoVerdictError {
+  return problem
+    ? new JudgeNoVerdictError("The judge's model could not be set up", problem)
+    : new JudgeNoVerdictError(
+        'No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent',
+      );
+}
+
 /** A limit ran out. */
 class TimeUp extends Error {}
 
@@ -192,11 +204,7 @@ async function askJudge(
   callMs: number,
 ): Promise<{ passed: boolean; detail: string }> {
   const model = ctx.model;
-  if (!model) {
-    throw new JudgeNoVerdictError(
-      'No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent',
-    );
-  }
+  if (!model) throw noJudgeModel();
   // Reading the page comes first, in the page checks' time. A page that cannot be read fails this
   // check as it fails any other.
   const text = (await onPage(() => pageText(page))).slice(0, PAGE_TEXT_LIMIT);

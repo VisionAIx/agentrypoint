@@ -789,12 +789,33 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
     );
 
   const NOT_THE_SITE = 'This is not a result about the site.';
-  test.each<[string, Reply | undefined, string]>([
+  test.each<[string, Record<string, string>, string]>([
     [
-      'there is no model for it',
-      undefined,
+      'no model is named for it',
+      {},
       `No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent. ${NOT_THE_SITE}`,
     ],
+    [
+      'the model named for it cannot be set up',
+      { AGENTRYPOINT_MODEL: 'nosuch/judge' },
+      `The judge's model could not be set up. ${NOT_THE_SITE} Unknown model provider "nosuch".`,
+    ],
+  ])('a journey with a judge check is refused before the browser starts when %s', async (_, env, said) => {
+    const browsers: number[] = [];
+    const [journey, agent] = claimed();
+    const result = await runOnce(
+      journey,
+      agent,
+      options({ env, onBrowser: ({ pid }) => browsers.push(pid) }),
+    );
+    expect(result).toMatchObject({ ...NO_VERDICT, agent_claim: null, steps: [] });
+    expect(result.error?.startsWith(`${JUDGE_NO_VERDICT} ${said}`)).toBe(true);
+    // No browser was started for a run that could not be judged.
+    expect(browsers).toEqual([]);
+    expect(written(result, 'result.json')).toBe(true);
+  });
+
+  test.each<[string, Reply, string]>([
     [
       'the call to the model fails (the proxy says 429): what the provider said comes last',
       { status: 429, type: 'application/json', body: '{"error":"token_budget_exceeded"}' },
@@ -811,19 +832,15 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
       `openai/judge gave no clear yes or no. ${NOT_THE_SITE}`,
     ],
   ])('%s', async (_, reply, said) => {
-    const model = reply ? await site(() => reply) : null;
+    const model = await site(() => reply);
     const [journey, agent] = claimed();
     const result = await runOnce(
       journey,
       agent,
-      options(
-        model
-          ? {
-              env: { AGENTRYPOINT_MODEL: 'openai/judge' },
-              modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
-            }
-          : {},
-      ),
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
     );
     expect(result).toMatchObject({ ...NO_VERDICT, agent_claim: { success: true } });
     expect(result.error).toBe(`${JUDGE_NO_VERDICT} ${said}`);

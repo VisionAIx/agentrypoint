@@ -111,9 +111,11 @@ Use `judge` only for a goal that the other checks cannot express. It needs a mod
 call for each run, and is less certain than a check on the page. The page text is shown to the model
 as untrusted data.
 
-Only a clear yes or no from the model is a verdict. If there is no model, the call to it fails, no
-answer comes in time, or the model declines or answers anything else, nobody knows whether the check
-holds. The run is then an engine fault, not a failed run.
+Only a clear yes or no from the model is a verdict. If the call to it fails, no answer comes in
+time, or the model declines or answers anything else, nobody knows whether the check holds. The run
+is then an engine fault, not a failed run. A journey with a `judge` check and no model to ask,
+because none is named or the one named cannot be set up, is refused before the browser starts, as
+an engine fault: the run could not be judged, so it is not started.
 
 ## Agents
 

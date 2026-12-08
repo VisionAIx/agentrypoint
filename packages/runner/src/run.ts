@@ -24,7 +24,13 @@ import {
   shortAddress,
   startEgressProxy,
 } from '@agentrypoint/harness';
-import { evaluateChecks, FAULT_TEXT_LIMIT, isFalseSuccess, JudgeNoVerdictError } from '@agentrypoint/judge';
+import {
+  evaluateChecks,
+  FAULT_TEXT_LIMIT,
+  isFalseSuccess,
+  JudgeNoVerdictError,
+  noJudgeModel,
+} from '@agentrypoint/judge';
 import { createModelClient } from '@agentrypoint/models';
 import {
   type AgentIdentity,
@@ -122,16 +128,21 @@ function identify(
   }
 }
 
-/** The model for `judge` checks: the agent's own, or the default model for an agent that has none. */
+/**
+ * The model for `judge` checks: the agent's own, or the default model for an agent that has none;
+ * none for a journey with no `judge` check. A journey that has one, and no model to ask, cannot be
+ * judged: it is refused (`JudgeNoVerdictError`), and the fault says whether no model was named or
+ * the one named could not be set up.
+ */
 function judgeModel(journey: Journey, agentModel: ModelClient | null, opts: RunOptions): ModelClient | null {
-  if (agentModel) return agentModel;
   if (!journey.success.some((check) => 'judge' in check)) return null;
+  if (agentModel) return agentModel;
   const ref = opts.env.AGENTRYPOINT_MODEL?.trim();
-  if (!ref) return null;
+  if (!ref) throw noJudgeModel();
   try {
     return createModelClient(ref, opts.env, opts.modelOverride);
-  } catch {
-    return null;
+  } catch (error) {
+    throw noJudgeModel(brief(error));
   }
 }
 
@@ -340,6 +351,9 @@ export async function runOnceWithTuning(
     }
     const model = own ? watched(own) : null;
     if (model) models.push(model);
+    // A run whose `judge` checks have no model to ask cannot be judged, so it is refused here,
+    // before the browser starts, not after the agent has spent its time.
+    const chosen = judgeModel(journey, own, opts);
 
     const deadline = clock + journey.limits.timeout_seconds * 1000;
     // The checks end no later than this, however the agent's part ended: the allowance is counted
@@ -510,8 +524,8 @@ export async function runOnceWithTuning(
     // when the run is closed, after the last check and the last screenshot, once the browser has gone.
     // Each call to its model has the step limit (inside `evaluateChecks`), and the page checks share
     // one limit, so the checks fit in their allowance. A judge model that gives no clear yes or no,
-    // or none within its limit, fails the judging (`JudgeNoVerdictError`): an engine fault.
-    const chosen = judgeModel(journey, own, opts);
+    // or none within its limit, fails the judging (`JudgeNoVerdictError`): an engine fault. Its
+    // model was chosen before the browser started.
     const judge = chosen ? watched(chosen) : null;
     if (judge) models.push(judge);
     if (late && !answering) {

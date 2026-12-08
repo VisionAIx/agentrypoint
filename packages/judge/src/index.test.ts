@@ -13,6 +13,7 @@ import {
   JUDGE_NO_VERDICT,
   JudgeNoVerdictError,
   judgeBasket,
+  noJudgeModel,
   PAGE_CHECKS_LIMIT_MS,
   parseShopifyCart,
   parseWooCart,
@@ -369,6 +370,16 @@ describe('judge check', () => {
     expect(caught).toBeInstanceOf(JudgeNoVerdictError);
     expect((caught as Error).message).toBe(`${JUDGE_NO_VERDICT} ${said}`);
     await p.close();
+  });
+
+  it('a model that was named but could not be set up is not called missing: the fault says why', () => {
+    expect(noJudgeModel('OpenAI needs OPENAI_API_KEY to be set.').message).toBe(
+      `${JUDGE_NO_VERDICT} The judge's model could not be set up. ${NOT_THE_SITE} OpenAI needs OPENAI_API_KEY to be set.`,
+    );
+    expect(noJudgeModel().message).toBe(
+      `${JUDGE_NO_VERDICT} No model is configured for judge checks: set AGENTRYPOINT_MODEL to a provider and model, or name a model for the agent. ${NOT_THE_SITE}`,
+    );
+    expect(noJudgeModel()).toBeInstanceOf(JudgeNoVerdictError);
   });
 
   it("a provider's long message is cut, never the fixed sentences: the whole fault fits the cap", async () => {
