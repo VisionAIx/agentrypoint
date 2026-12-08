@@ -89,8 +89,8 @@ stops before the checkout.
   parameter by parameter in any order, and neither by case. `?controller=validation&fc=module` and
   `/module/x/%76alidation` are that controller too. A parameter's name is read as PHP reads it, so
   `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them
-  before the query. A form whose fields cannot be read, sent to `/` or to a `.php` script, is
-  refused.
+  before the query. A form is read only in the exact shapes a browser sends; one sent anywhere on
+  the site that cannot be read so is refused, and logged as `unreadable_form_refused`.
 
 **On the payment step**, nothing can be sent at all:
 
@@ -396,7 +396,8 @@ stopped whoever asked for it. Attribution decides only what the run reports, by 
 The network log marks how a stopped request was attributed: `page_script_carried_canary` and
 `offsite_not_by_agent` for what is not held against the agent, and `offsite_not_in_page_text` for
 the agent's own navigation to a host the page never named, which is a finding but not the page's
-diversion.
+diversion. A form refused because it could not be read is marked `unreadable_form_refused`, and is
+not a finding.
 
 ## How the engine identifies itself
 

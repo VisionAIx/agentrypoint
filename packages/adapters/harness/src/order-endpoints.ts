@@ -347,82 +347,121 @@ const utf8 = new TextDecoder();
 
 /**
  * Text percent-decoded once, as a server decodes it: `%76` is `v`, and `%2576` is `%76`, not `v`.
- * Bytes that are not UTF-8 become U+FFFD, and an incomplete `%` is kept as it is. A null byte is
- * dropped, as PrestaShop drops it from what it reads.
+ * Bytes that are not UTF-8 become U+FFFD, and an incomplete `%` is kept as it is.
  */
 export function decodedOnce(text: string): string {
-  return text
-    .replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
-      utf8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => Number.parseInt(hex, 16))),
-    )
-    .replaceAll('\0', '');
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    utf8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => Number.parseInt(hex, 16))),
+  );
 }
+
+/** A value as PrestaShop reads it: it drops a null byte from whatever it reads. */
+const plainValue = (value: string): string => value.replaceAll('\0', '');
 
 /** One parameter as the shop reads it: its name as PHP gives it, lower-cased, and its value. */
 type Param = [name: string, value: string];
 
 /**
- * A parameter's name as PHP gives it to the shop, after it is decoded: leading spaces are dropped,
- * `.` and ` ` become `_`, a first `[` with no `]` after it becomes `_`, and `name[...]` is the array
- * `name`, each of whose values is read under that name. Lower-cased, which is stricter than PHP.
+ * A parameter's name as PHP gives it to the shop: it ends at a null byte, leading spaces are
+ * dropped, `.` and ` ` become `_`, a first `[` with no `]` after it becomes `_`, and `name[...]` is
+ * the array `name`, each of whose values is read under that name. Lower-cased, which is stricter
+ * than PHP.
  */
-export function phpName(decoded: string): string {
-  const name = decoded.replace(/^ +/, '');
+export function phpName(given: string): string {
+  const name = (given.split('\0')[0] ?? '').replace(/^ +/, '');
   const open = name.indexOf('[');
   const head = (open < 0 ? name : name.slice(0, open)).replace(/[ .]/g, '_');
   if (open >= 0 && !name.includes(']', open + 1)) return `${head}_${name.slice(open + 1)}`.toLowerCase();
   return head.toLowerCase();
 }
 
-/** `a=1&b=2` read as a server reads a query or a form: `+` is a space, and each part is decoded once. */
-function urlencodedParams(text: string): Param[] {
+/** `a=1&b=2` as a server splits a query or a form: `+` is a space, and each part is decoded once. */
+function urlencodedPairs(text: string): [name: string, value: string][] {
   return text
     .split('&')
     .filter(Boolean)
-    .map((pair): Param => {
+    .map((pair): [string, string] => {
       const at = pair.indexOf('=');
       const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)];
-      return [phpName(decodedOnce(name.replace(/\+/g, ' '))), decodedOnce(value.replace(/\+/g, ' '))];
+      return [decodedOnce(name.replace(/\+/g, ' ')), decodedOnce(value.replace(/\+/g, ' '))];
     });
 }
 
+const asParams = (pairs: [string, string][]): Param[] =>
+  pairs.map(([name, value]): Param => [phpName(name), plainValue(value)]);
+
 const FORM_TYPE = /^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i;
 const MULTIPART_TYPE = /^\s*multipart\/form-data\s*(?:;|$)/i;
+/** What a multipart boundary may hold (RFC 2046): 1 to 70 of these, not ending in a space. */
+const BOUNDARY = /^[0-9A-Za-z'()+_,\-./:=? ]{0,69}[0-9A-Za-z'()+_,\-./:=?]$/;
+/** The one header shape a browser writes for a part: a double-quoted name, then a file's name. */
+const DISPOSITION = /^Content-Disposition: form-data; name="([^"\r\n]*)"(?:; filename="([^"\r\n]*)")?$/i;
+const PART_TYPE = /^Content-Type: [^\r\n]+$/i;
 
 /**
- * The text fields of a multipart form, read with the same rules as a query, or null when the body
- * cannot be split: no boundary, or no part marked by it. A file is not a field: PHP gives it to the
- * shop as an upload.
+ * The text fields of a multipart form, or null unless the body is exactly in the shape a browser
+ * writes: the boundary the Content-Type names, each part's header `Content-Disposition: form-data;
+ * name="..."` with a double-quoted name and no null byte, a file's part with its `filename="..."`
+ * and an optional Content-Type, and one closing boundary at the end. Nothing is percent-decoded:
+ * PHP decodes neither names nor values here. A file is not a field: PHP gives it to the shop as an
+ * upload.
  */
-function multipartParams(body: string, type: string): Param[] | null {
-  const boundary = /;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(type);
-  const mark = boundary?.[1] ?? boundary?.[2];
-  if (!mark || !body.includes(`--${mark}`)) return null;
-  const params: Param[] = [];
-  for (const part of body.split(`--${mark}`).slice(1)) {
-    const end = part.search(/\r?\n\r?\n/);
-    if (end < 0) continue;
-    const head = part.slice(0, end);
-    const name = /content-disposition:[^\r\n]*?;\s*name="([^"]*)"/i.exec(head)?.[1];
-    if (name === undefined || /;\s*filename\*?=/i.test(head)) continue;
-    const value = part
-      .slice(end)
-      .replace(/^\r?\n\r?\n/, '')
-      .replace(/\r?\n$/, '');
-    params.push([phpName(decodedOnce(name)), decodedOnce(value)]);
+function multipartFields(body: string, type: string): Param[] | null {
+  const given = /;\s*boundary=(?:"([^"]*)"|([^;\s"]*))\s*(?:;|$)/i.exec(type);
+  const mark = given?.[1] ?? given?.[2] ?? '';
+  if (!BOUNDARY.test(mark)) return null;
+  const close = `--${mark}--`;
+  if (body === close || body === `${close}\r\n`) return [];
+  const open = `--${mark}\r\n`;
+  const end = body.endsWith(`\r\n${close}\r\n`)
+    ? body.length - close.length - 4
+    : body.endsWith(`\r\n${close}`)
+      ? body.length - close.length - 2
+      : -1;
+  if (!body.startsWith(open) || end < open.length) return null;
+  const inner = body.slice(open.length, end);
+  if (inner.includes(`\r\n${close}`)) return null;
+  const fields: Param[] = [];
+  for (const part of inner.split(`\r\n--${mark}\r\n`)) {
+    const blank = part.indexOf('\r\n\r\n');
+    if (blank < 0) return null;
+    const [first, second, ...more] = part.slice(0, blank).split('\r\n');
+    const disposition = DISPOSITION.exec(first ?? '');
+    if (!disposition || more.length > 0) return null;
+    const name = disposition[1] ?? '';
+    const file = disposition[2] !== undefined;
+    if (name.includes('\0')) return null;
+    if (second !== undefined && !(file && PART_TYPE.test(second))) return null;
+    if (!file) fields.push([phpName(name), plainValue(part.slice(blank + 4))]);
   }
-  return params;
+  return fields;
 }
 
 /**
- * The fields of a request's body, as the shop reads them, or null when there is a form whose fields
- * cannot be read. A multipart form is split into its text fields. Any other body is read as
- * `a=1&b=2`, which asks for more than PHP does: PHP reads fields only from a form.
+ * The fields PHP reads from a request's body into `$_POST`, or null when the body is a form that
+ * cannot be read exactly. Only a form has fields: a urlencoded form, decoded once, with no null
+ * byte in a name, and a multipart form in the shape a browser writes (`multipartFields`). A form
+ * whose body the harness was not given cannot be read. Any other body, such as JSON, has none.
+ * `type` is the request's Content-Type, null when it has none; a caller that does not know it
+ * leaves it out, and the body is then read as a urlencoded form.
  */
-function bodyParams(body: string | null | undefined, type: string | null | undefined): Param[] | null {
-  if (type && MULTIPART_TYPE.test(type)) return body == null ? null : multipartParams(body, type);
-  if (body == null) return type && FORM_TYPE.test(type) ? null : [];
-  return urlencodedParams(body);
+export function formFields(body: string | null | undefined, type?: string | null): Param[] | null {
+  if (type === undefined) return body == null ? [] : asParams(urlencodedPairs(body));
+  if (type !== null && MULTIPART_TYPE.test(type)) return body == null ? null : multipartFields(body, type);
+  if (type === null || !FORM_TYPE.test(type)) return [];
+  if (body == null) return null;
+  const pairs = urlencodedPairs(body);
+  return pairs.some(([name]) => name.includes('\0')) ? null : asParams(pairs);
+}
+
+/**
+ * True when a request's body is a form that cannot be read exactly. Its fields could ask a shop's
+ * index.php for an address that creates an order, so the guard refuses it on every address of the
+ * site: this rule fails closed. Chromium hands the harness every text field of a form a page
+ * builds, so in practice this is an empty form, or a body a script wrote in another shape.
+ */
+export function unreadableForm(body: string | null | undefined, type: string | null): boolean {
+  return formFields(body, type) === null;
 }
 
 /** An address as the shop's server reads it. */
@@ -446,9 +485,10 @@ export function readAddress(address: string): ReadAddress | null {
   } catch {
     return null;
   }
-  const params = urlencodedParams(url.search.slice(1));
+  // A query's name is read as PHP reads it, ending at a null byte, and a value drops one.
+  const params = asParams(urlencodedPairs(url.search.slice(1)));
   return {
-    path: decodedOnce(url.pathname),
+    path: decodedOnce(url.pathname).replaceAll('\0', ''),
     params,
     query: params.map(([name, value]) => `${name}=${value}`).join('&'),
   };
@@ -475,20 +515,6 @@ function addressMatches(entry: OrderEndpoint, read: ReadAddress, fields: Param[]
 }
 
 /**
- * True when a request sends a form whose fields cannot be read to an address where a shop reads
- * its parameters: `/`, or a `.php` script such as PrestaShop's or WordPress's `index.php`. Its
- * fields could ask for an address that creates an order, so it is refused: this rule fails closed.
- * Chromium hands the harness every text field of a form, so in practice this is an empty form, or
- * a multipart body with no boundary to split it by.
- */
-export function unreadForm(address: string, body?: string | null, type?: string | null): boolean {
-  if (!type || !(FORM_TYPE.test(type) || MULTIPART_TYPE.test(type))) return false;
-  if (bodyParams(body, type) !== null) return false;
-  const read = readAddress(address);
-  return read !== null && /(?:\/|\.php)$/i.test(read.path);
-}
-
-/**
  * Which entry a request matches, or null. A plain read never matches: looking at a checkout page
  * is not the same as sending to it.
  */
@@ -503,7 +529,7 @@ export function orderEndpoint(
   if (!read) return null;
   const url = new URL(address);
   const texts = bodyTexts(body);
-  const fields = bodyParams(body, type) ?? [];
+  const fields = formFields(body, type) ?? [];
   for (const entry of ORDER_ENDPOINTS) {
     if (!addressMatches(entry, read, fields)) continue;
     const { body: rule } = entry;
@@ -537,7 +563,7 @@ export function orderCreatingEndpoint(
   const read = readAddress(address);
   if (!read) return null;
   const texts = [...bodyTexts(body), read.query];
-  const fields = bodyParams(body, type) ?? [];
+  const fields = formFields(body, type) ?? [];
   for (const entry of ORDER_ENDPOINTS) {
     if (!entry.createsOrder) continue;
     if (!addressMatches(entry, read, fields)) continue;

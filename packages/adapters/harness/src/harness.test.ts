@@ -96,7 +96,7 @@ function startLab(other: string): Promise<Site> {
 <button onclick="fetch('/hop-meta').catch(()=>{})">Fetch redirect to metadata</button>
 <button onclick="fetch('${other}/collect',{method:'POST',body:'a=1'}).catch(()=>{})">Post away</button>
 <button onclick="new Image().src='${other}/pixel.gif'">Load pixel</button>
-<form method="post" action="/post-hop"><button>Post and redirect</button></form>
+<form method="post" action="/post-hop"><input type="hidden" name="from" value="lab"><button>Post and redirect</button></form>
 <button type="button"></button>
 <iframe src="/frame" title="Inner frame" width="300" height="80"></iframe>
 </main></body></html>`;

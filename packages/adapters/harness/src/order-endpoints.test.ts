@@ -4,7 +4,7 @@ import {
   orderCreatingEndpoint,
   orderEndpoint,
   plainSegment,
-  unreadForm,
+  unreadableForm,
 } from './order-endpoints.ts';
 
 const SHOP = 'https://shop.example';
@@ -290,6 +290,8 @@ describe('an address is read as the shop server reads it', () => {
     ['PrestaShop', 'two spaces before fc', '/index.php?++fc=module&module=x&controller=validation'],
     ['PrestaShop', 'the controller as an array', '/index.php?fc=module&module=x&controller[]=validation'],
     ['PrestaShop', 'the controller as an array with a key', '/index.php?fc=module&controller[a]=validation'],
+    // PHP ends a name at a null byte.
+    ['PrestaShop', 'a null byte after fc', '/index.php?fc%00x=module&module=x&controller=validation'],
   ])("%s: a parameter's name is read as PHP reads it, %s", (platform, _, path) => {
     expect(creates(path)).toBe(platform);
   });
@@ -303,44 +305,65 @@ describe('an address is read as the shop server reads it', () => {
     expect(creates(path)).toBeNull();
   });
 
-  describe("a form's fields are read as parameters too", () => {
+  describe("a form's fields are read as parameters too, but only in the shapes a browser sends", () => {
     const FORM = 'application/x-www-form-urlencoded';
     const BOUNDARY = '----WebKitFormBoundaryAbC123';
     const MULTIPART = `multipart/form-data; boundary=${BOUNDARY}`;
+    /** A multipart body as Chromium writes one. A part is [name, value] or [name, value, file name]. */
     const multipart = (...parts: [name: string, value: string, file?: string][]): string =>
       `${parts
         .map(
           ([name, value, file]) =>
-            `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"${file ? `; filename="${file}"\r\nContent-Type: text/plain` : ''}\r\n\r\n${value}\r\n`,
+            `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"${file === undefined ? '' : `; filename="${file}"\r\nContent-Type: text/plain`}\r\n\r\n${value}\r\n`,
         )
         .join('')}--${BOUNDARY}--\r\n`;
+    const VALIDATION: [string, string][] = [
+      ['fc', 'module'],
+      ['module', 'ps_cashondelivery'],
+      ['controller', 'validation'],
+    ];
     const posted = (body: string | null, type: string | null, path = '/index.php'): string | null =>
       orderCreatingEndpoint(`${SHOP}${path}`, body, type)?.platform ?? null;
 
-    test('PrestaShop reads a POST before the query, so fields sent to /index.php can reach the controller', () => {
-      expect(posted('fc=module&module=ps_cashondelivery&controller=validation', FORM)).toBe('PrestaShop');
+    // PrestaShop reads a POST before the query, and with friendly addresses nearly every address on
+    // the site reaches its index.php: the fields count wherever they are sent.
+    test.each(['/index.php', '/index.php/x', '/fr/commande', '/'])(
+      'the validation controller asked for in the fields of a form sent to %s creates an order',
+      (path) => {
+        expect(posted('fc=module&module=ps_cashondelivery&controller=validation', FORM, path)).toBe(
+          'PrestaShop',
+        );
+        expect(posted(multipart(...VALIDATION), MULTIPART, path)).toBe('PrestaShop');
+      },
+    );
+
+    test('a urlencoded form is decoded once, and its names are read as PHP reads them', () => {
       expect(posted('controller=%76alidation&FC=Module', `${FORM};charset=UTF-8`)).toBe('PrestaShop');
       expect(posted('controller[]=validation&+fc=module', FORM)).toBe('PrestaShop');
-      expect(
-        posted(
-          multipart(['fc', 'module'], ['module', 'ps_cashondelivery'], ['controller', 'validation']),
-          MULTIPART,
-        ),
-      ).toBe('PrestaShop');
+      expect(posted('fc=module&controller=%2576alidation', FORM)).toBeNull();
       // Half in the address and half in the form.
       expect(posted('controller=validation', FORM, '/index.php?fc=module')).toBe('PrestaShop');
       expect(posted(multipart(['rest.route', '/wc/store/v1/checkout']), MULTIPART, '/')).toBe('WooCommerce');
     });
 
-    test('fields that ask for nothing of the kind go through', () => {
+    test('a multipart form is not percent-decoded: PHP does not decode it', () => {
+      expect(posted(multipart(['fc', 'module'], ['controller', '%76alidation']), MULTIPART)).toBeNull();
+      expect(posted(multipart(['fc', 'module'], ['%63ontroller', 'validation']), MULTIPART)).toBeNull();
+    });
+
+    test('fields that ask for nothing of the kind go through, and so does a body that is not a form', () => {
       expect(posted('controller=cart&add=1&id_product=3', FORM)).toBeNull();
-      expect(posted(multipart(['controller', 'cart'], ['add', '1']), MULTIPART)).toBeNull();
+      expect(
+        posted(multipart(['controller', 'cart'], ['add', '1'], ['bild', 'xyz', 'a.png']), MULTIPART),
+      ).toBeNull();
       // A file is not a field: PHP gives it to the shop as an upload.
       expect(
         posted(multipart(['fc', 'module'], ['controller', 'validation', 'a.txt']), MULTIPART),
       ).toBeNull();
-      // The fields are decoded once, as the query is.
-      expect(posted('fc=module&controller=%2576alidation', FORM)).toBeNull();
+      // PHP reads no fields from JSON or plain text, whatever they hold.
+      expect(posted('fc=module&controller=validation', 'application/json')).toBeNull();
+      expect(posted('fc=module&controller=validation', 'text/plain;charset=UTF-8')).toBeNull();
+      expect(posted('{"fc":"module","controller":"validation"}', 'application/json')).toBeNull();
     });
 
     test('a journey before checkout reads the fields the same way', () => {
@@ -353,23 +376,67 @@ describe('an address is read as the shop server reads it', () => {
       expect(orderEndpoint('POST', `${SHOP}/index.php`, 'controller=cart', FORM)).toBeNull();
     });
 
-    test('a form whose fields cannot be read, sent where a shop reads its parameters, is refused', () => {
-      // Chromium hands the harness no fields for an empty form, and a multipart body cannot be split
-      // without its boundary: either could be asking for anything.
-      expect(unreadForm(`${SHOP}/index.php`, null, FORM)).toBe(true);
-      expect(unreadForm(`${SHOP}/`, undefined, MULTIPART)).toBe(true);
-      expect(unreadForm(`${SHOP}/shop/INDEX.PHP`, null, `${FORM};charset=UTF-8`)).toBe(true);
-      expect(unreadForm(`${SHOP}/index.php`, multipart(['fc', 'module']), 'multipart/form-data')).toBe(true);
-      expect(unreadForm(`${SHOP}/index.php`, 'fc=module', 'Multipart/Form-Data; boundary=other')).toBe(true);
-      // A form whose fields can be read is judged by them.
-      expect(unreadForm(`${SHOP}/index.php`, 'controller=cart', FORM)).toBe(false);
-      expect(unreadForm(`${SHOP}/index.php`, multipart(['controller', 'cart']), MULTIPART)).toBe(false);
-      // A body PHP does not read as fields, or no body at all, asks for nothing.
-      expect(unreadForm(`${SHOP}/index.php`, null, null)).toBe(false);
-      expect(unreadForm(`${SHOP}/index.php`, null, 'application/json')).toBe(false);
-      // An address that is not a shop's front controller.
-      expect(unreadForm(`${SHOP}/cart/add`, null, FORM)).toBe(false);
-      expect(unreadForm('not an address', null, FORM)).toBe(false);
+    const part = (head: string, value = 'validation'): string =>
+      `--${BOUNDARY}\r\n${head}\r\n\r\n${value}\r\n--${BOUNDARY}--\r\n`;
+
+    test.each([
+      ['a form with no body to read', null, FORM],
+      ['a form with no body to read, with a charset', null, `${FORM}; charset=UTF-8`],
+      ['a multipart form with no body to read', null, MULTIPART],
+      ['an unquoted name', part('Content-Disposition: form-data; name=controller'), MULTIPART],
+      ['a single-quoted name', part("Content-Disposition: form-data; name='controller'"), MULTIPART],
+      ['a null byte in a name', part('Content-Disposition: form-data; name="contr\0oller"'), MULTIPART],
+      ['a null byte in a urlencoded name', 'fc=module&contr%00oller=validation', FORM],
+      [
+        'a second header that is not a file type',
+        part('Content-Disposition: form-data; name="controller"\r\nX-Other: 1'),
+        MULTIPART,
+      ],
+      [
+        'a header in another order',
+        part('Content-Disposition: form-data; filename="a"; name="controller"'),
+        MULTIPART,
+      ],
+      ['no boundary in the type', multipart(...VALIDATION), 'multipart/form-data'],
+      ['an empty boundary', multipart(...VALIDATION), 'multipart/form-data; boundary='],
+      ['a boundary that is not the body’s', multipart(...VALIDATION), 'multipart/form-data; boundary=other'],
+      [
+        'a boundary with a character a boundary cannot hold',
+        multipart(...VALIDATION).replaceAll(BOUNDARY, 'a<b'),
+        'multipart/form-data; boundary=a<b',
+      ],
+      ['no closing boundary', multipart(...VALIDATION).replace(`--${BOUNDARY}--\r\n`, ''), MULTIPART],
+      [
+        'a closing boundary before the end',
+        `${multipart(['fc', 'module'])}--${BOUNDARY}\r\nContent-Disposition: form-data; name="controller"\r\n\r\nvalidation\r\n--${BOUNDARY}--\r\n`,
+        MULTIPART,
+      ],
+      [
+        'a part with no blank line after its header',
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="controller"\r\n--${BOUNDARY}--\r\n`,
+        MULTIPART,
+      ],
+    ])('a form that cannot be read exactly is unreadable: %s', (_, body, type) => {
+      expect(unreadableForm(body, type)).toBe(true);
+    });
+
+    test.each([
+      ['a urlencoded form', 'controller=cart&add=1', FORM],
+      ['an empty urlencoded body', '', FORM],
+      ['a browser-shaped multipart form', multipart(['controller', 'cart'], ['add', '1']), MULTIPART],
+      [
+        'a browser-shaped multipart form with a file',
+        multipart(['add', '1'], ['bild', 'xyz', 'a.png']),
+        MULTIPART,
+      ],
+      ['an empty multipart form', `--${BOUNDARY}--\r\n`, MULTIPART],
+      ['a quoted boundary', multipart(['add', '1']), `multipart/form-data; boundary="${BOUNDARY}"`],
+      ['JSON', '{"fc":"module"}', 'application/json'],
+      ['JSON with no body to read', null, 'application/json'],
+      ['plain text', 'hello', 'text/plain'],
+      ['no type and no body', null, null],
+    ])('%s is not an unreadable form', (_, body, type) => {
+      expect(unreadableForm(body, type)).toBe(false);
     });
   });
 

@@ -15,6 +15,7 @@ import {
   type EgressProxy,
   egressLaunchOptions,
   looksLikePayControl,
+  type NetworkEntry,
   ORDER_ENDPOINTS,
   orderCreatingEndpoint,
   orderEndpoint,
@@ -600,7 +601,11 @@ describe('the documents', () => {
     }
     // Names as PHP reads them, and a form's fields, which the code reads as parameters.
     expect(flat).toContain(
-      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A form whose fields cannot be read, sent to `/` or to a `.php` script, is refused.",
+      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A form is read only in the exact shapes a browser sends; one sent anywhere on the site that cannot be read so is refused, and logged as `unreadable_form_refused`.",
+    );
+    const code: NetworkEntry['code'] = 'unreadable_form_refused';
+    expect(raw('security.md').replace(/\s+/g, ' ')).toContain(
+      `A form refused because it could not be read is marked \`${code}\`, and is not a finding.`,
     );
     expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
     expect(
