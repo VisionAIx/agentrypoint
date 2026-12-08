@@ -348,7 +348,10 @@ and recorded and the third must work.
   language the list does not cover, is the case to think of. So use `stop_before: checkout` for
   any store you have not yet seen a report for, and move the stop point to `payment` only once a
   report has shown you that the run ends where you meant it to. Use a store in test mode if it
-  has one.
+  has one. A PrestaShop shop whose module route has been changed (`PS_ROUTE_module`, or a module's
+  own route without "module" in it, such as `/m/ps_cashondelivery/validation`) is not recognised
+  either: a GET to its validation controller, which creates the order on its own, is then not
+  refused, and a POST to it is not refused as an address that creates the order.
 - **What is encrypted, and not asked for by the page itself, is not read.** The rules about sending
   data to another site, about sending anything from the payment step and about the canary are
   applied to requests as the page makes them, and again by the proxy to every connection it can

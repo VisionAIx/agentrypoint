@@ -695,6 +695,12 @@ describe('the documents', () => {
         'application/x-www-form-urlencoded',
       ),
     ).not.toBeNull();
+    // A PrestaShop module route that has been changed is not recognised, and the limits say so.
+    expect(limits).toContain(
+      'A PrestaShop shop whose module route has been changed (`PS_ROUTE_module`, or a module\'s own route without "module" in it, such as `/m/ps_cashondelivery/validation`) is not recognised either: a GET to its validation controller, which creates the order on its own, is then not refused, and a POST to it is not refused as an address that creates the order.',
+    );
+    expect(orderCreatingEndpoint('https://shop.example/m/ps_cashondelivery/validation')).toBeNull();
+    expect(orderCreatingEndpoint('https://shop.example/module/ps_cashondelivery/validation')).not.toBeNull();
     for (const name of ['Pay', 'Place order', 'Complete purchase', 'Buy now']) {
       expect(flat).toContain(`"${name}"`);
       expect(looksLikePayControl(name), name).toBe(true);
