@@ -56,6 +56,7 @@ import {
   judgeCallLimitMs,
   judgingAllowanceMs,
   LAUNCH_LIMIT_MS,
+  modelWasTooSlow,
   pageChecksLimitMs,
   type RunTuning,
   screenshotName,
@@ -480,18 +481,18 @@ export async function runOnceWithTuning(
         }
 
         // The step ran past its own limit, or the journey's. What it was waiting for decides what
-        // that means. A step that was waiting for the model says nothing about the shop: the page
-        // had loaded and the model had not answered. That is the engine's fault, not a result,
-        // whichever of the two limits ran out.
-        if (model?.waiting()) {
+        // that means. A model call that has taken longer than the step limit says nothing about the
+        // shop: the model was the slow part, and that is the engine's fault, not a result, whichever
+        // limit ran out. A call still inside the step limit when the journey's time ran out is not:
+        // the journey ran out of time, as it does when the page is the slow part.
+        if (model?.waiting() && modelWasTooSlow(outcome.kind, model.callAgeMs(), tuning.stepTimeoutMs)) {
           throw new Error(
-            outcome.kind === 'step_timeout'
-              ? `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`
-              : `The journey's time limit of ${journey.limits.timeout_seconds} seconds passed while the model was answering (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs more time: raise the journey's time limit (limits.timeout_seconds).`,
+            `The model did not answer within the step limit of ${Math.round(tuning.stepTimeoutMs / 1000)} seconds (${own?.ref ?? 'no model'}), so the run was stopped. This is not a result about the site. A slower model needs a longer limit: set AGENTRYPOINT_STEP_TIMEOUT_SECONDS.`,
           );
         }
 
-        // It was waiting for the page. The step is recorded, so the trace shows where the run stuck.
+        // It ran out of time on the page, or with the model inside its limit. The step is recorded,
+        // so the trace shows where the run stuck.
         const ms = Math.round(performance.now() - began);
         await outOfTime();
         const index = steps.length + 1;

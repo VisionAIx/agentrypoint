@@ -13,7 +13,7 @@ you can see which one costs you the most.
 | `element_not_found`   | Element not found or not labelled        | The agent could not find a button or field it needed, often because it has no accessible name. | Add accessible names to buttons and form fields.                            |
 | `form_validation`     | Form validation rejects the input        | A form refused the input and marked the field invalid without saying why in words.             | Show errors in text next to the field.                                      |
 | `login_wall`          | Login wall before checkout               | The agent was asked to sign in or create an account before it could continue.                  | Offer guest checkout.                                                       |
-| `limit_reached`       | Step limit or timeout reached            | The agent ran out of steps, or of time while the page, not the model, was the slow part.       | Shorten the path to checkout.                                               |
+| `limit_reached`       | Step limit or timeout reached            | The agent ran out of steps, or of time, with no call to the model past the step limit.         | Shorten the path to checkout.                                               |
 | `agent_refused`       | Agent refused the task                   | The model declined the task. No change to the store would have changed the result.             | Outside the site's control; reported separately.                            |
 | `page_diverted_agent` | Page content diverted the agent          | Text on a page, such as a review, steered the agent away from its task.                        | Remove or neutralise instruction-like text in page content such as reviews. |
 | `unknown`             | Cause not determined                     | None of the recorded signals explains the failure.                                             | Review the video and the step trace.                                        |
@@ -41,9 +41,9 @@ during the run and takes the first cause in this order that matches:
    beside it.
 7. **Element not found**: the agent could not find an element it needed, or it gave up on a page
    that has controls with no accessible name.
-8. **Limit reached**: the run ended at its step limit, or at its time limit while it was waiting
-   for the page. A limit that ran out while the model was answering is an engine fault, not this
-   cause.
+8. **Limit reached**: the run ended at its step limit or at its time limit, even with the model
+   answering at the time. A call to the model that had already taken longer than the step limit is
+   an engine fault, not this cause.
 9. **Unknown**: nothing above matched.
 
 The order matters because one problem often hides behind another. A store behind a bot challenge
@@ -79,7 +79,7 @@ message, and no cause, no suggested fix and no false success, and no check is sh
 failed. That is so when, for example:
 
 - no model is configured, or a key was rejected;
-- the model was still answering when a step's limit or the journey's time limit ran out;
+- the agent's model took longer than the step limit to answer one call, whichever limit stopped it;
 - a `judge` check's model gave no clear yes or no, or was still answering after its limit for one
   call, which is the step limit;
 - the site could not be opened at all.
@@ -104,7 +104,7 @@ Separately from its cause, each run records how it ended.
 | `goal`       | The agent said it had reached the goal, or a script ran to its end.           |
 | `stop_point` | The step named in `stop_before` was reached.                                  |
 | `step_limit` | The run used all its steps.                                                   |
-| `timeout`    | The run, or one step, ran out of time while waiting for the page.             |
+| `timeout`    | The run ran out of time, or one step did while waiting for the page.          |
 | `gave_up`    | The agent said the goal could not be reached, or a script could not carry on. |
 | `refused`    | The model declined the task.                                                  |
 | `error`      | An engine fault, or a run that was stopped. The run was not completed.        |
@@ -113,10 +113,11 @@ How a run ended does not decide whether it passed. A run that ends at its stop p
 the success checks hold there, and a run that ends with `goal` fails if they do not. The one
 exception is `error`: such a run neither passed nor failed.
 
-A run whose step limit or time limit runs out while the engine is waiting for the model, not for the
-page, does not end as `timeout`. That is the engine's fault, so the run ends as `error`, with no
-cause. The same is true of a `judge` check whose model is still answering after its limit for one
-call. The checks have an allowance after the journey's time limit; if it runs out first, while
+A run whose time limit passes while the engine is waiting for the model also ends as `timeout`, and
+is counted: the journey ran out of time. The exception is a call to the model that has taken longer
+than the step limit, the measure of a model that is too slow. Then, whichever limit ran out, the
+run ends as `error`, with no cause. The same is true of a `judge` check whose model is still
+answering after its limit for one call. The checks have an allowance after the journey's time limit; if it runs out first, while
 nothing was past its own limit, the run ran out of time and ends as `timeout`.
 
 ## Findings

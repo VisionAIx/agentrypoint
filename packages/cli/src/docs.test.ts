@@ -382,25 +382,39 @@ describe('the documents', () => {
     expect(rows('## Findings').sort()).toEqual(Object.keys(FINDING_KINDS).sort());
   });
 
-  test('a limit that runs out while the model is answering is an engine fault, on every page that describes limits', () => {
+  test('a limit that runs out while the model is answering is a time-out unless the call itself took longer than the step limit, on every page that describes limits', () => {
     // The runner's own tests hold the behaviour (bounds.test.ts, "what ran out of time decides what
     // the run is"). These hold what the documents say about it.
     const flat = (text: string): string => text.replace(/\s+/g, ' ');
     const causes = flat(doc('failure-causes.md'));
     expect(causes).toContain(
-      '| `timeout` | The run, or one step, ran out of time while waiting for the page. |',
+      '| `timeout` | The run ran out of time, or one step did while waiting for the page. |',
     );
     expect(causes).toContain(
-      'A run whose step limit or time limit runs out while the engine is waiting for the model, not for the page, does not end as `timeout`.',
+      'A run whose time limit passes while the engine is waiting for the model also ends as `timeout`, and is counted: the journey ran out of time.',
     );
-    expect(causes).toContain('the run ends as `error`, with no cause');
+    expect(causes).toContain(
+      'The exception is a call to the model that has taken longer than the step limit, the measure of a model that is too slow. Then, whichever limit ran out, the run ends as `error`, with no cause.',
+    );
+    expect(causes).not.toContain('does not end as `timeout`');
     const limits = flat(section(raw('journey-format.md'), '## Limits', '## '));
     expect(limits).toContain("the step's own or the journey's `timeout_seconds`");
     expect(limits).toContain('If it was waiting for the page or the browser, the run ends as `timeout`.');
-    expect(limits).toContain('If it was waiting for the model, the run is an engine fault.');
-    expect(flat(doc('agents-and-models.md'))).toContain(
-      'or a journey whose time limit passes then, is an engine fault',
+    expect(limits).toContain(
+      "If it was waiting for the model, and the model's call had taken longer than the step limit, the run is an engine fault",
     );
+    expect(limits).toContain(
+      "If it was waiting for the model, but the journey's `timeout_seconds` passed while the call was still inside the step limit, the run ends as `timeout` and is counted",
+    );
+    expect(limits).not.toContain('If it was waiting for the model, the run is an engine fault.');
+    const agents = flat(doc('agents-and-models.md'));
+    expect(agents).toContain(
+      'A call to the model that is still unanswered when the step limit has passed is an engine fault, whichever limit stopped it',
+    );
+    expect(agents).toContain(
+      'A journey whose time limit passes while the model is still answering, within the step limit, ends as a time-out',
+    );
+    expect(agents).not.toContain('or a journey whose time limit passes then, is an engine fault');
   });
 
   test('a limit is the cause only when the page was the slow part, and a judge model that gives no verdict is an engine fault, on every page that describes limits', () => {
@@ -420,10 +434,10 @@ describe('the documents', () => {
 
     const limits = flat(section(raw('journey-format.md'), '## Limits', '## '));
     expect(limits).toContain(
-      'A run that fails after using all its steps, or after running out of time when the page was the slow part, is recorded with the cause "Step limit or timeout reached".',
+      'A run that fails after using all its steps, or after running out of time, is recorded with the cause "Step limit or timeout reached". That is so even when the model was answering as the time ran out, as long as its call had not taken longer than the step limit',
     );
     expect(limits).toContain(
-      'When it runs out while the run is waiting for the model, the run is an engine fault instead',
+      'When it runs out while the model is answering a call that has already taken longer than the step limit, the run is an engine fault instead',
     );
     expect(limits).toContain(
       `A check on the page that takes longer than the page checks' ${PAGE_CHECKS_LIMIT_MS / 1000} seconds fails, because the page was the slow part.`,
@@ -443,10 +457,13 @@ describe('the documents', () => {
 
     const causes = flat(doc('failure-causes.md'));
     expect(causes).toContain(
-      '| `limit_reached` | Step limit or timeout reached | The agent ran out of steps, or of time while the page, not the model, was the slow part. |',
+      '| `limit_reached` | Step limit or timeout reached | The agent ran out of steps, or of time, with no call to the model past the step limit. |',
     );
     expect(causes).toContain(
-      'A limit that ran out while the model was answering is an engine fault, not this cause.',
+      'the run ended at its step limit or at its time limit, even with the model answering at the time. A call to the model that had already taken longer than the step limit is an engine fault, not this cause.',
+    );
+    expect(causes).toContain(
+      "the agent's model took longer than the step limit to answer one call, whichever limit stopped it;",
     );
     expect(causes).toContain(
       "a `judge` check's model gave no clear yes or no, or was still answering after its limit for one call, which is the step limit;",

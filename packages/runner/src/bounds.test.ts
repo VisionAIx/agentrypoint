@@ -12,7 +12,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { demoJourney } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
-import type { AgentRef, Journey, RunResult, ScriptedAction, SuccessCheck } from '@agentrypoint/spec';
+import {
+  type AgentRef,
+  type Journey,
+  passRateText,
+  type RunResult,
+  type ScriptedAction,
+  type SuccessCheck,
+  summarise,
+} from '@agentrypoint/spec';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
@@ -33,6 +41,7 @@ import {
   runTimeBoundSeconds,
   tuningFromEnv,
 } from './index.ts';
+import { modelWasTooSlow } from './limits.ts';
 import { browserPid, isAlive, killBrowser } from './processes.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
@@ -549,8 +558,9 @@ describe('what ran out of time decides what the run is', () => {
     expect(model.requests).toHaveLength(1);
   });
 
-  test("the journey's own time limit passing while the model is answering is an engine fault too", async () => {
-    // The step limit is far away; the journey's limit is not. The model is the slow part.
+  test("the journey's own time limit passing while the model is answering, inside the step limit, is a time-out, and the run is counted", async () => {
+    // The step limit is far away; the journey's limit is not. The model is answering, but no call
+    // has taken longer than a step may: the journey ran out of time, which is a result.
     const model = await site(() => ({ type: 'application/json', body: FINISH, afterMs: 20_000 }));
     const journey: Journey = {
       ...demoJourney({ baseUrl: store.url, fault: 'none' }),
@@ -564,25 +574,38 @@ describe('what ran out of time decides what the run is', () => {
       { stepTimeoutMs: 60_000 },
     );
     expect(performance.now() - began).toBeLessThan(20_000);
-    expect(result).toMatchObject({
-      status: 'error',
-      ended_by: 'error',
-      checks: [],
+    expect(result).toMatchObject({ status: 'failed', ended_by: 'timeout', cause: 'limit_reached' });
+    expect(result.error).toBeUndefined();
+    expect(result.fix?.cause).toBe('limit_reached');
+    expect(result.steps.at(-1)?.note).toBe(
+      "The journey's time limit of 6 seconds passed during this step, so the run was stopped.",
+    );
+    expect(written(result, 'result.json')).toBe(true);
+
+    // It counts. Two passes and three such time-outs are "2 of 5", not "2 of 2".
+    const pass: RunResult = {
+      ...result,
+      status: 'passed',
+      ended_by: 'goal',
       cause: null,
       cause_reason: null,
       fix: null,
-      false_success: false,
-    });
-    expect(result.error).toContain(
-      "The journey's time limit of 6 seconds passed while the model was answering (openai/slow-model)",
-    );
-    expect(result.error).toContain('not a result about the site');
-    // True for a check run from a journey file and for one run from the web app, which has no file.
-    expect(result.error).toContain(
-      "A slower model needs more time: raise the journey's time limit (limits.timeout_seconds).",
-    );
-    expect(result.error).not.toContain('journey file');
-    expect(written(result, 'result.json')).toBe(true);
+    };
+    const agent = summarise(journey, [pass, pass, result, result, result]).per_agent[0];
+    expect(agent).toMatchObject({ passed: 2, total: 5, not_completed: 0, top_cause: 'limit_reached' });
+    expect(passRateText(agent?.passed ?? 0, agent?.total ?? 0)).toBe('2 of 5 passed');
+  });
+
+  test("a call to the agent's model that has run longer than the step limit is the slow part, whichever limit ended the step", () => {
+    // The step limit ended it: the call ran the whole of it, less the look at the page before it.
+    expect(modelWasTooSlow('step_timeout', 2000, 2000)).toBe(true);
+    expect(modelWasTooSlow('step_timeout', 1700, 2000)).toBe(true);
+    // The journey's limit ended it, with the call still inside the step limit: a time-out.
+    expect(modelWasTooSlow('run_timeout', 1999, 2000)).toBe(false);
+    expect(modelWasTooSlow('run_timeout', 0, 2000)).toBe(false);
+    // The journey's limit ended it, but the call had already run as long as a step may.
+    expect(modelWasTooSlow('run_timeout', 2000, 2000)).toBe(true);
+    expect(modelWasTooSlow('run_timeout', 5000, 2000)).toBe(true);
   });
 
   test("the journey's own time limit passing while the page is the slow part is still a timeout", async () => {
