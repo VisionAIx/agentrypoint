@@ -39,10 +39,13 @@
  * holds `<`, `>` or `%` once decoded matches that entry outright (`UNJUDGEABLE`). Rewriting that
  * invents letters or changes them is not covered.
  *
- * A parameter's name is not read loosely: it is read
- * as PHP reads it (`phpName`). Nor is Wix's `/_api/` as a skeleton, which would be any shop's own
- * `/api/`: its first segment is an exact step (`=`), which keeps the underscore that tells Wix apart
- * and still covers every deletion a server makes (`exactReadings`).
+ * A parameter's name is not read loosely: it is read as PHP reads it (`phpName`). Nor is Wix's
+ * `/_api/` as a skeleton, which would be any shop's own `/api/`: its first segment is an exact step
+ * (`=`), which keeps the underscore that tells Wix apart and still covers every deletion a server
+ * makes (`exactReadings`).
+ *
+ * One decision takes time in proportion to the path's length: each distinct segment is read once,
+ * and `**` remembers, for each segment, whether the steps after it match there or later.
  */
 
 /**
@@ -471,10 +474,17 @@ interface Segment {
   exact?: string[];
 }
 
-function segmentsOf(parts: { text: string; exact?: string[] }[]): Segment[] {
-  return parts
-    .filter(({ text }) => text !== '')
-    .map(({ text, exact }) => ({ plain: plainText(text), skeleton: skeleton(text), exact }));
+/** `compute`, worked out once for each text: a long path that repeats a segment costs no more for it. */
+function once<T>(compute: (text: string) => T): (text: string) => T {
+  const known = new Map<string, T>();
+  return (text) => {
+    let value = known.get(text);
+    if (value === undefined) {
+      value = compute(text);
+      known.set(text, value);
+    }
+    return value;
+  };
 }
 
 /**
@@ -505,61 +515,160 @@ function plainText(text: string): string {
  * own, so both are known in every reading. One split after decoding is known decoded once and
  * twice in the first reading (the path decoded once), and decoded twice in the third.
  */
-function pathLists(rawPath: string): Segment[][] {
-  const raw = rawPath.split('/');
+function pathLists(rawPath: string, pathReadings: string[]): Segment[][] {
+  // Each distinct text is read once, however often the path repeats it.
+  const letters = once((text) => ({ plain: plainText(text), skeleton: skeleton(text) }));
+  const segment = (text: string, exact: string[] | undefined): Segment => ({ ...letters(text), exact });
+  const exactOnceAndTwice = once((text) => exactReadings([text, decodedOnce(text)]));
+  const exactTwice = once((text) => exactReadings([text]));
+  // The address's own segments: each decoded once, then read every way, once for all three readings.
+  const own = once((part) => {
+    const decoded = decodedOnce(part);
+    return { readings: readings(decoded), exact: exactOnceAndTwice(decoded) };
+  });
+  const raw = rawPath.split('/').map(own);
   const lists: Segment[][] = [];
-  readings(decodedOnce(rawPath)).forEach((reading, index) => {
+  // A list the same as one already kept would only be matched again, to the same end.
+  const keep = (list: Segment[]): void => {
+    if (!lists.some((kept) => sameSegments(kept, list))) lists.push(list);
+  };
+  pathReadings.forEach((reading, index) => {
     const exactAfter = (text: string): string[] | undefined =>
-      index === 0
-        ? exactReadings([text, decodedOnce(text)])
-        : index === 2
-          ? exactReadings([text])
-          : undefined;
-    lists.push(segmentsOf(reading.split('/').map((text) => ({ text, exact: exactAfter(text) }))));
-    lists.push(
-      segmentsOf(
-        raw.map((part) => {
-          const once = decodedOnce(part);
-          return { text: readings(once)[index] ?? part, exact: exactReadings([once, decodedOnce(once)]) };
-        }),
-      ),
-    );
+      index === 0 ? exactOnceAndTwice(text) : index === 2 ? exactTwice(text) : undefined;
+    const after: Segment[] = [];
+    for (const text of reading.split('/')) if (text !== '') after.push(segment(text, exactAfter(text)));
+    keep(after);
+    const before: Segment[] = [];
+    for (const part of raw) {
+      const text = part.readings[index] ?? '';
+      if (text !== '') before.push(segment(text, part.exact));
+    }
+    keep(before);
   });
   return lists;
 }
 
-function stepMatches(step: string, segment: Segment): boolean {
-  if (step === '*') return true;
-  // An exact step: one of the segment's exact readings, never its skeleton.
-  if (step.startsWith('=')) return segment.exact?.includes(step.slice(1)) ?? false;
-  const letters = segment.skeleton;
-  if (step === '@locale') return letters.length === 2 || letters.length === 4;
-  if (step.startsWith('~'))
-    return step
-      .slice(1)
-      .split('|')
-      .some((word) => letters.includes(word));
-  return step
-    .split('|')
-    .some((word) => (word.endsWith('*') ? letters.startsWith(word.slice(0, -1)) : letters === word));
+/** Two lists of segments that any way matches alike: the same text, read the same, in the same order. */
+function sameSegments(one: Segment[], other: Segment[]): boolean {
+  if (one.length !== other.length) return false;
+  for (let index = 0; index < one.length; index++) {
+    const a = one[index] as Segment;
+    const b = other[index] as Segment;
+    if (a.plain !== b.plain || a.skeleton !== b.skeleton || a.exact !== b.exact) return false;
+  }
+  return true;
 }
 
-function stepsMatch(steps: string[], list: Segment[], at: number): boolean {
-  const [step, ...rest] = steps;
-  if (step === undefined) return true;
-  if (step === '$') return at === list.length;
-  if (step === '**') {
-    for (let next = at; next <= list.length; next++) if (stepsMatch(rest, list, next)) return true;
-    return false;
+/** A step of a way, read once from how the table writes it (see `SegmentRule`). */
+type Step =
+  | { kind: 'one' }
+  | { kind: 'many' }
+  | { kind: 'end' }
+  | { kind: 'locale' }
+  | { kind: 'exact'; word: string }
+  | { kind: 'contains'; words: string[] }
+  | { kind: 'words'; whole: string[]; starts: string[] };
+
+function readStep(step: string): Step {
+  if (step === '*') return { kind: 'one' };
+  if (step === '**') return { kind: 'many' };
+  if (step === '$') return { kind: 'end' };
+  if (step === '@locale') return { kind: 'locale' };
+  if (step.startsWith('=')) return { kind: 'exact', word: step.slice(1) };
+  if (step.startsWith('~')) return { kind: 'contains', words: step.slice(1).split('|') };
+  const words = step.split('|');
+  return {
+    kind: 'words',
+    whole: words.filter((word) => !word.endsWith('*')),
+    starts: words.filter((word) => word.endsWith('*')).map((word) => word.slice(0, -1)),
+  };
+}
+
+/** Each way's steps, read once. */
+const STEPS = new WeakMap<string[], Step[]>();
+
+function stepsOf(way: string[]): Step[] {
+  let steps = STEPS.get(way);
+  if (steps === undefined) {
+    steps = way.map(readStep);
+    STEPS.set(way, steps);
   }
-  const segment = list[at];
-  return segment !== undefined && stepMatches(step, segment) && stepsMatch(rest, list, at + 1);
+  return steps;
+}
+
+/** Whether one segment matches a step that takes one segment. */
+function stepMatches(step: Step, segment: Segment): boolean {
+  const letters = segment.skeleton;
+  switch (step.kind) {
+    case 'one':
+      return true;
+    // An exact step: one of the segment's exact readings, never its skeleton.
+    case 'exact':
+      return segment.exact?.includes(step.word) ?? false;
+    case 'locale':
+      return letters.length === 2 || letters.length === 4;
+    case 'contains':
+      for (const word of step.words) if (letters.includes(word)) return true;
+      return false;
+    case 'words':
+      if (step.whole.includes(letters)) return true;
+      for (const word of step.starts) if (letters.startsWith(word)) return true;
+      return false;
+    default:
+      return false;
+  }
+}
+
+/**
+ * True when the way's steps match the segments from the first, or from any one. Every step takes one
+ * segment, except `$`, which takes none, and `**`, which takes any number. Whether the steps after a
+ * `**` match from a given segment or a later one is worked out once and kept, so the time taken
+ * grows with the path's length, not with its square, however many segments `**` could take.
+ */
+function wayMatches(steps: Step[], list: Segment[], anywhere: boolean): boolean {
+  const count = list.length;
+  /** For a `**` step and a segment: 0 not yet known, 1 the steps after it match there or later, 2 not. */
+  let known: Uint8Array | null = null;
+  const from = (first: number, at: number): boolean => {
+    let position = at;
+    for (let index = first; index < steps.length; index++) {
+      const step = steps[index] as Step;
+      if (step.kind === 'end') return position === count;
+      if (step.kind === 'many') return fromHereOrLater(index, position);
+      const segment = list[position];
+      if (segment === undefined || !stepMatches(step, segment)) return false;
+      position++;
+    }
+    return true;
+  };
+  const fromHereOrLater = (index: number, at: number): boolean => {
+    known ??= new Uint8Array(steps.length * (count + 1));
+    const row = index * (count + 1);
+    let position = at;
+    let found = false;
+    for (; position <= count; position++) {
+      const seen = known[row + position] ?? 0;
+      if (seen !== 0) {
+        found = seen === 1;
+        break;
+      }
+      if (from(index + 1, position)) {
+        found = true;
+        break;
+      }
+    }
+    // Every segment walked over has the answer of the one the walk stopped at.
+    for (let walked = at; walked <= Math.min(position, count); walked++) known[row + walked] = found ? 1 : 2;
+    return found;
+  };
+  if (!anywhere) return from(0, 0);
+  for (let at = 0; at < count; at++) if (from(0, at)) return true;
+  return false;
 }
 
 /** True when one of the rule's ways matches the segments, from the start or anywhere. */
 function segmentsMatch(rule: SegmentRule, list: Segment[]): boolean {
-  const starts = rule.at === 'start' ? [0] : list.map((_, index) => index);
-  return rule.ways.some((way) => starts.some((from) => stepsMatch(way, list, from)));
+  return rule.ways.some((way) => wayMatches(stepsOf(way), list, rule.at === 'anywhere'));
 }
 
 /** Lower-case, percent-decoded and without accents, so `zam%C3%B3wienie` reads as `zamowienie`. */
@@ -586,9 +695,16 @@ const utf8 = new TextDecoder();
  * Bytes that are not UTF-8 become U+FFFD, and an incomplete `%` is kept as it is.
  */
 export function decodedOnce(text: string): string {
-  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
-    utf8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => Number.parseInt(hex, 16))),
-  );
+  if (!text.includes('%')) return text;
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    const bytes = run.slice(1).split('%');
+    // One byte below 0x80 is that character, as UTF-8 decodes it, without the decoder's cost.
+    if (bytes.length === 1) {
+      const byte = Number.parseInt(bytes[0] ?? '', 16);
+      if (byte < 0x80) return String.fromCharCode(byte);
+    }
+    return utf8.decode(Uint8Array.from(bytes, (hex) => Number.parseInt(hex, 16)));
+  });
 }
 
 /** A value as PrestaShop reads it: it drops a null byte from whatever it reads. */
@@ -768,7 +884,7 @@ export interface ReadAddress {
   path: string;
   /** The skeleton of the whole path, in each reading. */
   wholes: string[];
-  /** The path's segments, in each reading, split before decoding and after it. */
+  /** The path's segments, in each reading, split before decoding and after it: each list once. */
   lists: Segment[][];
   /** The query's parameters in order, each name as PHP gives it and each value decoded once. */
   params: Param[];
@@ -790,10 +906,11 @@ export function readAddress(address: string): ReadAddress | null {
   // A query's name is read as PHP reads it, ending at a null byte, and a value drops one.
   const params = asParams(urlencodedPairs(url.search.slice(1)));
   const path = decodedOnce(url.pathname);
+  const pathReadings = readings(path);
   return {
     path: path.replaceAll('\0', ''),
-    wholes: readings(path).map(skeleton),
-    lists: pathLists(url.pathname),
+    wholes: pathReadings.map(skeleton),
+    lists: pathLists(url.pathname, pathReadings),
     params,
     query: params.map(([name, value]) => `${name}=${value}`).join('&'),
   };

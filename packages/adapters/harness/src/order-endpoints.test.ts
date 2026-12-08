@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  decodedOnce,
   ORDER_ENDPOINTS,
   orderCreatingEndpoint,
   orderEndpoint,
@@ -910,11 +911,68 @@ describe('an address is read as the shop server reads it', () => {
   });
 });
 
+describe('one decision takes time in proportion to the length of the path', () => {
+  // The table is asked about the action of every POST form on every step, an action's length has no
+  // limit, and a decision cannot be interrupted. A `**` step that rescanned the rest of the path for
+  // every segment took 34 seconds at 10,000 segments.
+  const SEGMENTS = 10_000;
+  /** The budget for one decision on 10,000 segments: a regression to rescanning takes seconds. */
+  const BUDGET_MS = 50;
+  /** The best of three, so that a busy machine does not fail a decision that is quick. */
+  const fastest = (decide: () => unknown): number => {
+    const times: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const began = performance.now();
+      decide();
+      times.push(performance.now() - began);
+    }
+    return Math.min(...times);
+  };
+
+  // Each reading differs for the last two: as given, with `%XX` deleted, and decoded twice.
+  test.each(['api', '_api', '%5Fapi', '%255Fapi'])(
+    `${SEGMENTS.toLocaleString('en-GB')} %s segments, in every reading, under ${BUDGET_MS} ms`,
+    (segment) => {
+      const many = `${`${segment}/`.repeat(SEGMENTS)}`;
+      const none = `${SHOP}/${many}x`;
+      // Wix's way, whose `**` must reach the last segment to match.
+      const last = `${SHOP}/${many}checkout`;
+      expect(orderEndpoint('POST', none)).toBeNull();
+      expect(orderEndpoint('POST', last)?.platform).toBe(segment === 'api' ? 'any shop' : 'Wix');
+      expect(fastest(() => orderEndpoint('POST', none))).toBeLessThan(BUDGET_MS);
+      expect(fastest(() => orderEndpoint('POST', last))).toBeLessThan(BUDGET_MS);
+      expect(fastest(() => orderCreatingEndpoint(none))).toBeLessThan(BUDGET_MS);
+    },
+  );
+
+  test('`**` still takes any number of segments: none, one, two or 10,000', () => {
+    expect(hit('POST', '/_api/checkout')).toBe('Wix');
+    expect(hit('POST', '/_api/ecom/order-summary')).toBe('Wix');
+    expect(hit('POST', '/_api/ecom/v1/order-summary')).toBe('Wix');
+    // Not Wix's, and no other entry's: only Wix's way takes it.
+    expect(hit('POST', '/api/ecom/v1/order-summary')).toBeNull();
+    const between = 'v1/'.repeat(SEGMENTS);
+    expect(hit('POST', `/_api/${between}checkout`)).toBe('Wix');
+    expect(hit('POST', `/_api/${between}x`)).toBeNull();
+    expect(fastest(() => orderEndpoint('POST', `${SHOP}/_api/${between}checkout`))).toBeLessThan(BUDGET_MS);
+    expect(fastest(() => orderEndpoint('POST', `${SHOP}/_api/${between}x`))).toBeLessThan(BUDGET_MS);
+  });
+});
+
 describe('plainSegment', () => {
   test('lower-cases, decodes and drops accents', () => {
     expect(plainSegment('Zam%C3%B3wienie')).toBe('zamowienie');
     expect(plainSegment('P%C5%82atno%C5%9B%C4%87')).toBe('platnosc');
     expect(plainSegment('KASSE')).toBe('kasse');
     expect(plainSegment('%E0%A4%A')).toBe('%e0%a4%a');
+  });
+});
+
+describe('decodedOnce', () => {
+  test('decodes each run of `%XX` once, as UTF-8: a lone byte above 0x7F is not a character', () => {
+    // `%41` alone is `A`, `%E9` alone is not `é`, `%C3%A9` is, `%2541` is `%41`, a lone `%` stays.
+    expect(decodedOnce('a%41b%E9c%2Fd%C3%A9e%2541f%')).toBe('aAb�c/dée%41f%');
+    expect(decodedOnce('%7F%80')).toBe('\u007F�');
+    expect(decodedOnce('checkout')).toBe('checkout');
   });
 });
