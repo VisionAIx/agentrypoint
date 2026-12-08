@@ -40,9 +40,13 @@
  * invents letters or changes them is not covered.
  *
  * A parameter's name is not read loosely: it is read as PHP reads it (`phpName`). Nor is Wix's
- * `/_api/` as a skeleton, which would be any shop's own `/api/`: its first segment is an exact step
- * (`=`), which keeps the underscore that tells Wix apart and still covers every deletion a server
- * makes (`exactReadings`).
+ * `/_api/` read as a skeleton, which would be any shop's own `/api/`: its first segment is an exact
+ * step (`=`). The segment, decoded once and decoded twice, lower-cased, with every character deleted
+ * that is not a letter, a digit or `_`, whole and cut at its first `;`, must be `_api` in one of
+ * those readings (`exactReadings`). That keeps the underscore that tells Wix apart. It covers a
+ * server that deletes other characters, decodes once more or drops a path parameter; not one that
+ * deletes a letter, a digit or the underscore. The entry does not create orders: it is not one of
+ * the addresses refused on every journey, only on a journey that stops before the checkout.
  *
  * One decision takes time in proportion to the path's length: each distinct segment is read once,
  * and `**` remembers, for each segment, whether the steps after it match there or later.
@@ -491,7 +495,8 @@ function once<T>(compute: (text: string) => T): (text: string) => T {
  * What an exact step compares, from a segment's decoded readings: each lower-cased with every
  * character deleted that is not a letter, a digit or `_`, both whole and cut at its first `;` (a
  * path parameter, which some servers drop). The characters that tell a platform apart (Wix's
- * underscore) are kept, and every deletion a server makes is still covered.
+ * underscore) are kept. A server that deletes any other character is covered; one that deletes a
+ * letter, a digit or `_` is not.
  */
 function exactReadings(decoded: string[]): string[] {
   return decoded
