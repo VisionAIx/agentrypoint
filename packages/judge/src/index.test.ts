@@ -381,6 +381,41 @@ describe('basket_has', () => {
       judgeBasket(shown('Home\nCart\nCanvas Tote\nSize: M', ['Home', 'Cart']), { size: 'M' }).passed,
     ).toBe(true);
   });
+  it("gives a line to the product above it only when a known option's label leads it", () => {
+    const shown = (text: string): Parameters<typeof judgeBasket>[0] => ({
+      source: 'text',
+      context: 'address',
+      regions: [{ text, items: ['Home', 'Cart'] }],
+    });
+    const want = { text: 'Tote', size: 'M' };
+    // The next product, whose name starts with an option's name or looks like "label: value".
+    for (const next of [
+      'Linen Shirt',
+      'Colour Block Tee',
+      'Fit & Flare Dress',
+      'Style Icon Cap',
+      "Levi's: 501 Jeans",
+    ]) {
+      expect(judgeBasket(shown(`Canvas Tote\nSize: S\n${next}\nSize: M`), want).passed, next).toBe(false);
+      expect(judgeBasket(shown(`Canvas Tote\n${next}\nSize: M`), want).passed, next).toBe(false);
+    }
+    // A label that is not an option's, with a colon, ends the item too.
+    expect(judgeBasket(shown('Canvas Tote\nGift note: none\nSize: M'), want).passed).toBe(false);
+    // A known label with a colon and a value of any length, with one value, or on its own.
+    for (const details of [
+      'Colour: Navy Blue\nSize: M',
+      'Taille : M',
+      'Size:\nM',
+      'Qty 1\nSize M',
+      'QUANTITY: 1\nSIZE M',
+      'Größe M',
+      'Material: Organic Cotton\nSize: M',
+    ]) {
+      expect(judgeBasket(shown(`Canvas Tote\n${details}`), want).passed, details).toBe(true);
+    }
+    // A known label followed by several words is not a detail.
+    expect(judgeBasket(shown('Canvas Tote\nSize M Linen Shirt\nM'), want).passed).toBe(false);
+  });
   it('passes the text fallback from a region labelled as the basket on another page', async () => {
     const p = await open('none', '/region');
     const ok = await one(p, { basket_has: { text: 'Medium T-shirt', size: 'M' } });

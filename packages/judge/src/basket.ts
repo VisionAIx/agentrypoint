@@ -335,17 +335,21 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
 
 /** A line that names a total of the basket, such as "Subtotal: £20.00" or "Zwischensumme". */
 const TOTAL = /(?:^|[^\p{L}])(?:sub-?\s?)?totale?(?:$|[^\p{L}])|totaal|summe|gesamt/iu;
-/** A line that is a detail given as "label: value", such as "Size: M" or "Colour: Blue". */
-const LABELLED = /^\p{L}[\p{L} .'’-]{0,24}:\s*\S/u;
-/** A line that starts with the name of an option or a quantity, such as "Size L", "Qty 2" or "Size". */
-const OPTION =
-  /^(?:size|colou?r|qty|quantity|style|fit|length|width|variant|option|größe|grösse|farbe|menge|anzahl|taille|couleur|quantité|talla|cantidad|taglia|colore|quantità|maat|kleur|aantal|storlek|färg|antal)(?:$|[^\p{L}])/iu;
+/** The known labels of an item's options and of its quantity, in the languages baskets are often in. */
+const OPTION_LABEL =
+  '(?:size|colou?r|qty|quantity|style|fit|length|width|variant|option|material|größe|grösse|farbe|menge|anzahl|taille|couleur|quantité|matière|talla|cantidad|taglia|colore|quantità|materiale|maat|kleur|aantal|materiaal|storlek|färg|antal)';
+/** A known label, a colon and a value of any length: "Size: M", "Colour: Navy Blue", "Taille : M". */
+const LABELLED = new RegExp(`^${OPTION_LABEL}\\s*:\\s*\\S`, 'iu');
+/** A known label and at most one value token, with nothing after it: "Size M", "Qty 2", "Size:", "Size". */
+const OPTION = new RegExp(`^${OPTION_LABEL}\\s*:?(?:\\s+\\S+)?$`, 'iu');
 /** A line with no letters at all: a price, a quantity, a number size, a sign. */
 const NO_LETTERS = /^[^\p{L}]+$/u;
 
 /**
  * A line that gives a detail of the item above it, rather than naming another product or a total:
- * "label: value", an option's name and its value, the size asked for on its own, or no letters.
+ * a known option's label with a colon and a value, or with one value or none; the size asked for on
+ * its own; or no letters. Any other line, such as "Colour Block Tee", "Fit & Flare Dress" or
+ * "Levi's: 501 Jeans", names something else and ends the item.
  */
 function isDetail(line: string, want: BasketWant): boolean {
   if (TOTAL.test(line)) return false;
@@ -358,7 +362,7 @@ function isDetail(line: string, want: BasketWant): boolean {
  * line of the region. Otherwise the items the page marks, when at least one of them names the
  * product. When none does, the page's marks are taken to be something else (a breadcrumb, a list
  * of options), and each line of the region that names the product is read with the lines after it
- * that give its details ("Size: M", "Size L", a size or a price on its own), up to the next line
+ * that give its details ("Size: M", "Size L", a size or a price on its own; see isDetail), up to the next line
  * that names another product or a total. Nothing outside the region is read.
  */
 function basketItems(region: BasketRegion, want: BasketWant): string[] {
