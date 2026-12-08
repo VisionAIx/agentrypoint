@@ -25,6 +25,10 @@ import {
 import { PROVIDERS } from '@agentrypoint/models';
 import {
   DEFAULT_TUNING,
+  JUDGE_CALL_LIMIT_MS,
+  JUDGING_CAP_MS,
+  judgingAllowanceMs,
+  PAGE_CHECKS_LIMIT_MS,
   RUN_OVERRUN_LIMIT_SECONDS,
   runTimeBoundSeconds,
   tuningFromEnv,
@@ -280,13 +284,27 @@ describe('the documents', () => {
     expect(read(high + 1)).toBe(step);
 
     const format = doc('journey-format.md');
-    expect(format).toContain(`a run ends at most ${RUN_OVERRUN_LIMIT_SECONDS} seconds after its time limit`);
+    const flatFormat = format.replace(/\s+/g, ' ');
+    expect(flatFormat).toContain(
+      `a run ends at most ${RUN_OVERRUN_LIMIT_SECONDS} seconds after its time limit`,
+    );
     expect(format).toContain(`Each step also has its own limit of ${step} seconds`);
     expect(format).toContain(`\`AGENTRYPOINT_STEP_TIMEOUT_SECONDS\` (from ${low} to ${high})`);
-    // The bound the document states is the bound the runner exports for a journey.
-    expect(runTimeBoundSeconds({ limits: { max_steps: 40, timeout_seconds: 300 } })).toBe(
-      300 + RUN_OVERRUN_LIMIT_SECONDS,
+    // The allowance the document describes is the one the runner works out.
+    expect(JUDGE_CALL_LIMIT_MS).toBe(DEFAULT_TUNING.stepTimeoutMs);
+    expect(flatFormat).toContain(
+      `the step limit (${JUDGE_CALL_LIMIT_MS / 1000} seconds unless set) for each \`judge\` check's call to its model, and ${PAGE_CHECKS_LIMIT_MS / 1000} seconds for the checks on the page, all of them together. The checks get no more than ${JUDGING_CAP_MS / 60_000} minutes`,
     );
+    expect(flatFormat).toContain(`one call at the longest step limit still fits`);
+    expect(high * 1000 + PAGE_CHECKS_LIMIT_MS).toBeLessThanOrEqual(JUDGING_CAP_MS);
+    const flatModels = doc('agents-and-models.md').replace(/\s+/g, ' ');
+    expect(flatModels).toContain(
+      `the step limit for each \`judge\` check, and ${PAGE_CHECKS_LIMIT_MS / 1000} seconds for the checks on the page, with ${JUDGING_CAP_MS / 60_000} minutes at most.`,
+    );
+    // The bound the document states is the bound the runner exports, for a journey with one judge check.
+    const oneJudge = { limits: { max_steps: 40, timeout_seconds: 300 }, success: [{ judge: 'Bought?' }] };
+    expect(runTimeBoundSeconds(oneJudge)).toBe(300 + RUN_OVERRUN_LIMIT_SECONDS);
+    expect(judgingAllowanceMs(oneJudge)).toBe(JUDGE_CALL_LIMIT_MS + PAGE_CHECKS_LIMIT_MS);
   });
 
   test('journey file format: every range in the field table is the range the format enforces', () => {
@@ -408,9 +426,15 @@ describe('the documents', () => {
       'When it runs out while the run is waiting for the model, the run is an engine fault instead',
     );
     expect(limits).toContain(
-      'A check on the page that takes longer fails, because the page was the slow part.',
+      `A check on the page that takes longer than the page checks' ${PAGE_CHECKS_LIMIT_MS / 1000} seconds fails, because the page was the slow part.`,
     );
-    expect(limits).toContain('A `judge` check whose model is still answering makes the run an engine fault.');
+    expect(limits).toContain(
+      'A `judge` check whose model is still answering after its limit makes the run an engine fault.',
+    );
+    expect(limits).toContain(
+      'If the allowance runs out first, while nothing was past its own limit, the run ran out of time and ends as `timeout`.',
+    );
+    expect(limits).not.toContain('its checks get only a moment');
     expect(limits).not.toContain('A run that fails after hitting either is recorded');
     expect(limits).not.toContain('When it runs out the agent is stopped');
     expect(flat(doc('journey-format.md'))).toContain(
@@ -425,13 +449,19 @@ describe('the documents', () => {
       'A limit that ran out while the model was answering is an engine fault, not this cause.',
     );
     expect(causes).toContain(
-      "a `judge` check's model gave no clear yes or no, or was still answering when the time for the checks ran out;",
+      "a `judge` check's model gave no clear yes or no, or was still answering after its limit for one call, which is the step limit;",
     );
-    expect(causes).toContain("while a `judge` check's model is still answering");
+    expect(causes).toContain(
+      'The same is true of a `judge` check whose model is still answering after its limit for one call.',
+    );
+    expect(causes).toContain(
+      'if it runs out first, while nothing was past its own limit, the run ran out of time and ends as `timeout`.',
+    );
+    expect(causes).not.toContain('the success checks did not finish in the time allowed');
     expect(causes).not.toContain('The agent ran out of steps or time before the end of the journey.');
     expect(causes).not.toContain('the run ended at its step limit or its time limit.');
     expect(flat(doc('agents-and-models.md'))).toContain(
-      'The model that answers `judge` checks is held to the same rule. If it is still answering when the time for the checks runs out, or gives no clear yes or no, the run is an engine fault, not a failed run.',
+      'The model that answers `judge` checks is held to the same rule: if it is still answering after its limit for one call, or gives no clear yes or no, the run is an engine fault, not a failed run. That limit is the step limit, so raising `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` gives it longer too.',
     );
   });
 

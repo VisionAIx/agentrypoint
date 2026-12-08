@@ -78,9 +78,8 @@ failed. That is so when, for example:
 
 - no model is configured, or a key was rejected;
 - the model was still answering when a step's limit or the journey's time limit ran out;
-- the success checks did not finish in the time allowed;
-- a `judge` check's model gave no clear yes or no, or was still answering when the time for the
-  checks ran out;
+- a `judge` check's model gave no clear yes or no, or was still answering after its limit for one
+  call, which is the step limit;
 - the site could not be opened at all.
 
 A run that was stopped part-way, or whose files could not be written, is recorded the same way. An
@@ -114,7 +113,9 @@ exception is `error`: such a run neither passed nor failed.
 
 A run whose step limit or time limit runs out while the engine is waiting for the model, not for the
 page, does not end as `timeout`. That is the engine's fault, so the run ends as `error`, with no
-cause. The same is true of a run whose time is up while a `judge` check's model is still answering.
+cause. The same is true of a `judge` check whose model is still answering after its limit for one
+call. The checks have an allowance after the journey's time limit; if it runs out first, while
+nothing was past its own limit, the run ran out of time and ends as `timeout`.
 
 ## Findings
 

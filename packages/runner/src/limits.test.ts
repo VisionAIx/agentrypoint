@@ -4,6 +4,11 @@ import {
   bounded,
   DEFAULT_TUNING,
   effortOf,
+  JUDGE_CALL_LIMIT_MS,
+  JUDGING_CAP_MS,
+  judgeCallLimitMs,
+  judgingAllowanceMs,
+  PAGE_CHECKS_LIMIT_MS,
   screenshotName,
   tuningFromEnv,
   within,
@@ -147,5 +152,28 @@ describe('effortOf', () => {
       tokens: 224,
     });
     expect(effortOf([], 0)).toEqual({ steps: 0, seconds: 0, tokens: 0 });
+  });
+});
+
+describe("the checks' allowance", () => {
+  const judges = (n: number) => ({
+    success: Array.from({ length: n }, (_, i) => ({ judge: `Question ${i}?` })),
+  });
+
+  test('one call to a judge model has the step limit, so raising one raises the other', () => {
+    expect(JUDGE_CALL_LIMIT_MS).toBe(DEFAULT_TUNING.stepTimeoutMs);
+    expect(judgeCallLimitMs(DEFAULT_TUNING)).toBe(JUDGE_CALL_LIMIT_MS);
+    expect(judgeCallLimitMs(tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '90' }))).toBe(90_000);
+  });
+
+  test('is one call limit for each judge check plus the page checks, and never more than the cap', () => {
+    expect(judgingAllowanceMs({ success: [{ url_contains: '/cart' }] })).toBe(PAGE_CHECKS_LIMIT_MS);
+    expect(judgingAllowanceMs(judges(1))).toBe(30_000 + 20_000);
+    expect(judgingAllowanceMs(judges(3))).toBe(3 * 30_000 + 20_000);
+    expect(judgingAllowanceMs(judges(29))).toBe(29 * 30_000 + 20_000);
+    expect(judgingAllowanceMs(judges(30))).toBe(JUDGING_CAP_MS);
+    const tuned = { stepTimeoutMs: 1000, pageChecksTimeoutMs: 500, judgingCapMs: 2000 };
+    expect(judgingAllowanceMs(judges(1), tuned)).toBe(1500);
+    expect(judgingAllowanceMs(judges(5), tuned)).toBe(2000);
   });
 });

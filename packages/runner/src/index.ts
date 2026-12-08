@@ -9,7 +9,16 @@ import type { RunOptions } from './types.ts';
  */
 export { JUDGE_NO_VERDICT } from '@agentrypoint/judge';
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
-export { DEFAULT_TUNING, type RunTuning, tuningFromEnv } from './limits.ts';
+export {
+  DEFAULT_TUNING,
+  JUDGE_CALL_LIMIT_MS,
+  JUDGING_CAP_MS,
+  judgeCallLimitMs,
+  judgingAllowanceMs,
+  PAGE_CHECKS_LIMIT_MS,
+  type RunTuning,
+  tuningFromEnv,
+} from './limits.ts';
 export { killRunBrowsers, liveBrowserPids } from './processes.ts';
 export {
   RUN_OVERRUN_LIMIT_SECONDS,
@@ -27,9 +36,11 @@ export { ENGINE_VERSION } from './version.ts';
  * Two things hold for every run, however it ends, and they hold when `opts.signal` fires too:
  *
  * - **It settles inside a stated time.** The promise settles no later than
- *   `runTimeBoundSeconds(journey)` seconds after the call: the journey's `timeout_seconds`, plus
- *   `RUN_OVERRUN_LIMIT_SECONDS` for judging the result and closing the browser. A caller that
- *   watches over runs can set its own limit from that: a run still going after it is stuck.
+ *   `runTimeBoundSeconds(journey, tuning)` seconds after the call: the journey's `timeout_seconds`,
+ *   plus the checks' allowance (`judgingAllowanceMs`: the step limit for each `judge` check and the
+ *   page checks' limit, capped) and the time for closing the browser. `RUN_OVERRUN_LIMIT_SECONDS` is
+ *   that overrun for one `judge` check at the usual limits. A caller that watches over runs can set
+ *   its own limit from `runTimeBoundSeconds`: a run still going after it is stuck.
  * - **Its browser is gone by then.** When the promise settles, the run's own browser process no
  *   longer exists: it was closed, or killed, with every process it started, if it would not close.
  *   A run that was still starting its browser when the signal fired waits for that start to end,

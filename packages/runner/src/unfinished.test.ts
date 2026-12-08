@@ -199,23 +199,13 @@ describe('a run the engine could not finish carries no verdict', () => {
       },
     ],
     [
-      'the page checks do not finish in their time',
-      async () => {
-        const url = await site((path) => (path === '/cart.js' ? null : { body: PAGE }));
-        const [journey, agent] = journeyOn(`${url}/`, [CLAIM], {
-          success: [{ basket_has: { text: 'shirt' } }],
-        });
-        return runOnceWithTuning(journey, agent, options(), { ...TUNING, judgeTimeoutMs: 2000 });
-      },
-    ],
-    [
-      "the judge model is still answering when the checks' time ends",
+      'the judge model does not answer within its limit for one call',
       async () => {
         const model = await site(() => null);
         const [journey, agent] = journeyOn(`${store.url}/f/none/`, [CLAIM], {
           success: [{ judge: 'Bought?' }],
         });
-        return runOnceWithTuning(journey, agent, modelAt(model), { ...TUNING, judgeTimeoutMs: 2000 });
+        return runOnceWithTuning(journey, agent, modelAt(model), { ...TUNING, judgeCallTimeoutMs: 2000 });
       },
     ],
     [

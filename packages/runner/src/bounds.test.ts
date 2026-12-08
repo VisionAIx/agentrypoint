@@ -17,15 +17,21 @@ import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
   JUDGE_NO_VERDICT,
+  JUDGING_CAP_MS,
+  judgeCallLimitMs,
+  judgingAllowanceMs,
   killRunBrowsers,
   liveBrowserPids,
+  PAGE_CHECKS_LIMIT_MS,
   RUN_OVERRUN_LIMIT_SECONDS,
   type RunOptions,
   type RunTrace,
+  type RunTuning,
   runCheck,
   runOnce,
   runOnceWithTuning,
   runTimeBoundSeconds,
+  tuningFromEnv,
 } from './index.ts';
 import { browserPid, isAlive, killBrowser } from './processes.ts';
 
@@ -657,7 +663,7 @@ describe('what ran out of time decides what the run is', () => {
     expect(result.error).toBeUndefined();
   });
 
-  test('success checks that hang are an engine fault: an error run with no cause and no fix', async () => {
+  test('a judge model that does not answer within its limit for one call is an engine fault: an error run with no cause and no fix', async () => {
     // A model that never answers the judge's question.
     const model = await site(() => null);
     const journey: Journey = {
@@ -665,7 +671,7 @@ describe('what ran out of time decides what the run is', () => {
       stop_before: 'basket',
       success: [{ judge: 'Is a blue t-shirt in the basket?' }],
     };
-    const tuning = { stepTimeoutMs: 30_000, judgeTimeoutMs: 2000 };
+    const tuning = { stepTimeoutMs: 30_000, judgeCallTimeoutMs: 2000 };
     const began = performance.now();
     const result = await runOnceWithTuning(
       journey,
@@ -686,9 +692,9 @@ describe('what ran out of time decides what the run is', () => {
       cause_reason: null,
       fix: null,
     });
-    // The model was answering when the time ran out: the sentence says so, in words a caller can sort on.
+    // The model was answering when its limit ran out: the sentence says so, in words a caller can sort on.
     expect(result.error).toBe(
-      `${JUDGE_NO_VERDICT} The success checks did not finish within 2 seconds: openai/judge had not answered. This is not a result about the site.`,
+      `${JUDGE_NO_VERDICT} openai/judge did not answer within 2 seconds. This is not a result about the site.`,
     );
     // The agent's part is still on record: the run reached the basket.
     expect(result.steps.length).toBeGreaterThan(0);
@@ -696,7 +702,7 @@ describe('what ran out of time decides what the run is', () => {
     expect(took).toBeLessThan(runTimeBoundSeconds(journey, tuning) * 1000);
   });
 
-  test('page checks that hang are an engine fault as well, and say nothing of a model', async () => {
+  test('page checks that hang fail as checks, inside the limit for the page checks: the page was the slow part', async () => {
     const shop = await site((path) =>
       path === '/cart.js'
         ? null
@@ -707,12 +713,43 @@ describe('what ran out of time decides what the run is', () => {
     });
     const result = await runOnceWithTuning(journey, agent, options(), {
       stepTimeoutMs: 30_000,
-      judgeTimeoutMs: 2000,
+      pageChecksTimeoutMs: 2000,
     });
-    expect(result).toMatchObject(NO_VERDICT);
-    expect(result.error).toBe(
-      'The success checks did not finish within 2 seconds, so the run has no result. This is not a result about the site.',
+    expect(result).toMatchObject({
+      status: 'failed',
+      checks: [
+        { passed: false, detail: 'The check could not run: the page checks took longer than 2 seconds.' },
+      ],
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  test('two judge checks of about 20 seconds each pass when the step limit is raised: each call has the step limit', async () => {
+    const yes = answer({ content: 'YES' }) as NonNullable<Reply>;
+    const model = await site(() => ({ ...yes, afterMs: 20_000 }));
+    const [journey, agent] = journeyOn(`${store.url}/f/none/`, [{ click: 'Blue cotton t-shirt' }], {
+      success: [{ judge: 'Is this a product page?' }, { judge: 'Is the product a t-shirt?' }],
+    });
+    const tuning = tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '45' });
+    // The checks' allowance grows with the step limit and with the number of judge checks.
+    expect(judgeCallLimitMs(tuning)).toBe(45_000);
+    expect(judgingAllowanceMs(journey, tuning)).toBe(2 * 45_000 + PAGE_CHECKS_LIMIT_MS);
+    const began = performance.now();
+    const result = await runOnceWithTuning(
+      journey,
+      agent,
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
+      tuning,
     );
+    expect(performance.now() - began).toBeGreaterThan(40_000);
+    expect(result).toMatchObject({
+      status: 'passed',
+      checks: [{ passed: true }, { passed: true }],
+    });
+    expect(model.requests).toHaveLength(2);
   });
 });
 
@@ -772,9 +809,13 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
 describe('the checks of a run whose time is up', () => {
   /**
    * The agent asks for a page that never comes, and the step's limit ends the run: its time is up.
-   * The page still answers, so its checks are made in the moment that is left.
+   * The page still answers, so its checks are made, inside the checks' allowance.
    */
-  async function late(success: SuccessCheck[], judge: Reply): Promise<{ result: RunResult; asked: number }> {
+  async function late(
+    success: SuccessCheck[],
+    judge: Reply,
+    tuning: Partial<RunTuning> = {},
+  ): Promise<{ result: RunResult; asked: number }> {
     const shop = await site((path) =>
       path === '/hang' || path === '/cart.js'
         ? null
@@ -789,17 +830,18 @@ describe('the checks of a run whose time is up', () => {
         env: { AGENTRYPOINT_MODEL: 'openai/judge' },
         modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
       }),
-      { stepTimeoutMs: 2000 },
+      { stepTimeoutMs: 2000, ...tuning },
     );
     return { result, asked: model.requests.length };
   }
 
-  test('a judge model still answering when that moment ends is an engine fault, not a check that ran out of time', async () => {
+  test('a judge model still answering past its limit for one call is an engine fault, not a check that ran out of time', async () => {
     const { result, asked } = await late([{ judge: 'Did the next page load?' }], null);
     expect(asked).toBe(1);
     expect(result).toMatchObject(NO_VERDICT);
+    // The call limit is the step limit: two seconds here.
     expect(result.error).toBe(
-      `${JUDGE_NO_VERDICT} The journey's time was up, and openai/judge had not answered in the moment left for the success checks. This is not a result about the site.`,
+      `${JUDGE_NO_VERDICT} openai/judge did not answer within 2 seconds. This is not a result about the site.`,
     );
     // The step that used up the time is still on record.
     expect(result.steps.at(-1)?.note).toBe(
@@ -807,13 +849,17 @@ describe('the checks of a run whose time is up', () => {
     );
   });
 
-  test('a page check that takes longer than that moment still ran out of time: the page was the slow part', async () => {
-    const { result, asked } = await late([{ basket_has: { text: 'shirt' } }], answer({ content: 'YES' }));
+  test('a page check that takes longer than the page checks may still fails: the page was the slow part', async () => {
+    const { result, asked } = await late([{ basket_has: { text: 'shirt' } }], answer({ content: 'YES' }), {
+      pageChecksTimeoutMs: 2000,
+    });
     expect(asked).toBe(0);
     expect(result).toMatchObject({
       status: 'failed',
       ended_by: 'timeout',
-      checks: [{ passed: false, detail: 'The run ran out of time before this check could be made.' }],
+      checks: [
+        { passed: false, detail: 'The check could not run: the page checks took longer than 2 seconds.' },
+      ],
     });
     expect(result.error).toBeUndefined();
   });
@@ -843,13 +889,116 @@ describe('the checks of a run whose time is up', () => {
 });
 
 describe('the one hard bound on how long a run can take', () => {
-  test('is the journey time limit plus a fixed allowance for judging and closing', () => {
+  test("is the journey time limit plus the checks' allowance and closing", () => {
+    const judges = (n: number): SuccessCheck[] =>
+      Array.from({ length: n }, (_, i) => ({ judge: `Question ${i}?` }));
+    // Page checks only: 20 seconds for them, and 14.5 for closing.
     const [journey] = journeyOn('https://shop.example/', []);
-    expect(RUN_OVERRUN_LIMIT_SECONDS).toBe(45);
-    expect(runTimeBoundSeconds(journey)).toBe(60 + 45);
-    expect(runTimeBoundSeconds({ limits: { max_steps: 5, timeout_seconds: 1800 } })).toBe(1800 + 45);
+    expect(runTimeBoundSeconds(journey)).toBe(60 + 35);
+    // One judge check, at the usual limits: the documented overrun.
+    expect(RUN_OVERRUN_LIMIT_SECONDS).toBe(65);
+    expect(runTimeBoundSeconds({ ...journey, success: judges(1) })).toBe(60 + RUN_OVERRUN_LIMIT_SECONDS);
+    expect(runTimeBoundSeconds({ limits: { max_steps: 5, timeout_seconds: 1800 }, success: judges(1) })).toBe(
+      1800 + 65,
+    );
+    // Each judge check adds one call limit, which follows the step limit.
+    expect(runTimeBoundSeconds({ ...journey, success: judges(2) })).toBe(60 + 95);
+    const raised = tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '120' });
+    expect(runTimeBoundSeconds({ ...journey, success: judges(2) }, raised)).toBe(60 + 275);
+    // However many there are, the checks get no more than the cap.
+    expect(JUDGING_CAP_MS).toBe(15 * 60_000);
+    expect(judgingAllowanceMs({ success: judges(40) })).toBe(JUDGING_CAP_MS);
+    expect(runTimeBoundSeconds({ ...journey, success: judges(40) })).toBe(60 + 915);
+    // One call at the longest step limit the engine takes still fits under the cap.
+    const longest = tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '600' });
+    expect(judgingAllowanceMs({ success: judges(1) }, longest)).toBe(600_000 + PAGE_CHECKS_LIMIT_MS);
     // Shorter limits give a shorter bound, never a longer one.
-    expect(runTimeBoundSeconds(journey, { stepTimeoutMs: 1000, judgeTimeoutMs: 2000 })).toBeLessThan(60 + 45);
+    expect(
+      runTimeBoundSeconds(
+        { ...journey, success: judges(1) },
+        { stepTimeoutMs: 1000, pageChecksTimeoutMs: 2000 },
+      ),
+    ).toBeLessThan(60 + 65);
+  });
+
+  test('an agent that finishes early leaves its checks until the deadline plus their allowance, not a fresh window', async () => {
+    // The agent claims success at once; the judge model never answers. Scaled down: an 8-second
+    // journey, and two seconds of allowance after it.
+    const model = await site(() => null);
+    const [journey, agent] = journeyOn(
+      `${store.url}/f/none/`,
+      [{ finish: { success: true, message: 'Done.' } }],
+      { success: [{ judge: 'Is a t-shirt in the basket?' }], limits: { max_steps: 5, timeout_seconds: 8 } },
+    );
+    const tuning: RunTuning = { stepTimeoutMs: 30_000, pageChecksTimeoutMs: 1000, judgingCapMs: 2000 };
+    const began = performance.now();
+    const result = await runOnceWithTuning(
+      journey,
+      agent,
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
+      tuning,
+    );
+    const took = performance.now() - began;
+    expect(took).toBeGreaterThan(8000 + 2000);
+    expect(took).toBeLessThan(runTimeBoundSeconds(journey, tuning) * 1000);
+    // The model was inside its own limit: the run ran out of time, and the claim it never got to
+    // test is not called false.
+    expect(result).toMatchObject({
+      status: 'failed',
+      ended_by: 'timeout',
+      agent_claim: { success: true },
+      false_success: false,
+      checks: [{ passed: false, detail: 'The run ran out of time before this check could be made.' }],
+    });
+  });
+
+  test('on the late path the checks end at the deadline plus their allowance, with the wrap-up counted in it', async () => {
+    // The page never answers, so the journey's own limit (6 seconds) ends the step. The run then
+    // frees the page, takes a last screenshot and asks a judge model that never answers. Scaled
+    // down: three seconds of allowance after the deadline, for all of that together.
+    const slow = await site((path) =>
+      path === '/hang'
+        ? null
+        : { body: '<!doctype html><title>Shop</title><main><h1>Shop</h1><a href="/hang">Next</a></main>' },
+    );
+    const model = await site(() => null);
+    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
+      success: [{ judge: 'Did the next page load?' }],
+      limits: { max_steps: 5, timeout_seconds: 6 },
+    });
+    const tuning: RunTuning = { stepTimeoutMs: 30_000, pageChecksTimeoutMs: 1000, judgingCapMs: 3000 };
+    expect(judgingAllowanceMs(journey, tuning)).toBe(3000);
+    const began = performance.now();
+    const result = await runOnceWithTuning(
+      journey,
+      agent,
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
+      tuning,
+    );
+    const took = performance.now() - began;
+    // The judge was asked after the deadline...
+    expect(model.requests).toHaveLength(1);
+    expect(result.steps.at(-1)?.note).toBe(
+      "The journey's time limit of 6 seconds passed during this step, so the run was stopped.",
+    );
+    expect(result.steps.at(-1)?.screenshot).toBeDefined();
+    // ...and the checks were cut at the deadline plus three seconds, not three seconds after the
+    // wrap-up. Its model was still inside its own limit, so the run ran out of time: a result.
+    expect(took).toBeGreaterThan(6000 + 3000);
+    expect(took).toBeLessThan(runTimeBoundSeconds(journey, tuning) * 1000);
+    expect(result).toMatchObject({
+      status: 'failed',
+      ended_by: 'timeout',
+      cause: 'limit_reached',
+      checks: [{ passed: false, detail: 'The run ran out of time before this check could be made.' }],
+    });
+    expect(result.error).toBeUndefined();
   });
 
   test('a run that uses nearly all its time and then has slow checks still ends inside it', async () => {
@@ -866,7 +1015,7 @@ describe('the one hard bound on how long a run can take', () => {
       success: [{ judge: 'Did the page load?' }],
       limits: { max_steps: 5, timeout_seconds: 10 },
     });
-    const tuning = { stepTimeoutMs: 30_000, judgeTimeoutMs: 6000 };
+    const tuning = { stepTimeoutMs: 30_000, judgeCallTimeoutMs: 6000 };
     const began = performance.now();
     const result = await runOnceWithTuning(
       journey,
@@ -884,7 +1033,7 @@ describe('the one hard bound on how long a run can take', () => {
     // ...and it ended inside the stated bound, with the checks cut off at their limit.
     expect(took).toBeLessThan(runTimeBoundSeconds(journey, tuning) * 1000);
     expect(result.status).toBe('error');
-    expect(result.error).toContain('The success checks did not finish within 6 seconds');
+    expect(result.error).toContain('openai/judge did not answer within 6 seconds.');
     expect(result.steps.map((step) => step.outcome)).toEqual(['ok']);
   });
 });

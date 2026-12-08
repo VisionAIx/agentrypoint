@@ -5,23 +5,64 @@
  * waited for without a limit. Each step has its own limit inside the journey's overall one, and the
  * caller's abort signal ends the wait at once.
  */
-import type { Effort, StepRecord } from '@agentrypoint/spec';
+import { JUDGE_CALL_LIMIT_MS, PAGE_CHECKS_LIMIT_MS } from '@agentrypoint/judge';
+import type { Effort, Journey, StepRecord } from '@agentrypoint/spec';
 
 export interface RunTuning {
-  /** How long one step may take before the run is ended. */
+  /**
+   * How long one step may take before the run is ended. One call to a `judge` check's model has
+   * the same limit, unless `judgeCallTimeoutMs` says otherwise.
+   */
   stepTimeoutMs: number;
-  /** How long all the success checks together may take. Thirty seconds unless set. */
-  judgeTimeoutMs?: number;
+  /** How long one call to a `judge` check's model may take. The step limit unless set. */
+  judgeCallTimeoutMs?: number;
+  /** How long the success checks may spend on the page, all of them together. Twenty seconds unless set. */
+  pageChecksTimeoutMs?: number;
+  /** The most the checks' allowance can be, however many there are. Fifteen minutes unless set. */
+  judgingCapMs?: number;
   /** How long Chromium may take to start. Thirty seconds unless set. */
   launchTimeoutMs?: number;
 }
 
 export const DEFAULT_TUNING: RunTuning = { stepTimeoutMs: 30_000 };
 
-/** How long all the success checks of a run may take together. */
-export const JUDGE_LIMIT_MS = 30_000;
+export { JUDGE_CALL_LIMIT_MS, PAGE_CHECKS_LIMIT_MS };
+
+/**
+ * The most a run's checks may take after its time limit, however many `judge` checks it has:
+ * fifteen minutes. One call at the longest step limit the engine accepts (600 seconds) still fits,
+ * with the page checks, so no setting makes a single `judge` check impossible; and no journey can
+ * hold a browser, or a worker's place, for more than that past its own limit for its checks. At the
+ * usual step limit it is room for 29 `judge` checks, far more than a journey should need.
+ */
+export const JUDGING_CAP_MS = 900_000;
 /** How long Chromium may take to start and open its first page. */
 export const LAUNCH_LIMIT_MS = 30_000;
+
+/** How long one call to a `judge` check's model may take: the step limit, so raising one raises the other. */
+export function judgeCallLimitMs(tuning: RunTuning = DEFAULT_TUNING): number {
+  return tuning.judgeCallTimeoutMs ?? tuning.stepTimeoutMs;
+}
+
+/** How long the success checks may spend on the page, all of them together. */
+export function pageChecksLimitMs(tuning: RunTuning = DEFAULT_TUNING): number {
+  return tuning.pageChecksTimeoutMs ?? PAGE_CHECKS_LIMIT_MS;
+}
+
+/**
+ * The checks' allowance: how long after the journey's time limit the success checks may go on.
+ * One call limit for each `judge` check, plus the page checks' limit, and never more than the cap.
+ * Judging ends at the journey's deadline plus this, whether the agent finished early or ran out of
+ * time, so the time taken to stop a run that ran out comes out of it too.
+ */
+export function judgingAllowanceMs(
+  journey: Pick<Journey, 'success'>,
+  tuning: RunTuning = DEFAULT_TUNING,
+): number {
+  const calls = journey.success.filter((check) => 'judge' in check).length;
+  const wanted = judgeCallLimitMs(tuning) * calls + pageChecksLimitMs(tuning);
+  return Math.min(tuning.judgingCapMs ?? JUDGING_CAP_MS, wanted);
+}
 
 const MIN_STEP_SECONDS = 5;
 const MAX_STEP_SECONDS = 600;

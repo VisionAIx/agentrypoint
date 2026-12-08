@@ -6,9 +6,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import {
   evaluateChecks,
   isFalseSuccess,
+  JUDGE_CALL_LIMIT_MS,
   JUDGE_NO_VERDICT,
   JudgeNoVerdictError,
   judgeBasket,
+  PAGE_CHECKS_LIMIT_MS,
   parseShopifyCart,
   parseWooCart,
   sizeMatches,
@@ -303,7 +305,30 @@ describe('judge check: time limits', () => {
     vi.useRealTimers();
   });
 
-  it('a model that does not answer within the judge limit gives no verdict', async () => {
+  /** A model that answers YES after `ms`, by the (fake) clock. */
+  const answersAfter = (ms: number): ModelClient => ({
+    ref: 'fake/slow',
+    complete: () =>
+      new Promise((resolve) =>
+        setTimeout(
+          () =>
+            resolve({
+              text: 'YES',
+              tool_call: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+              refused: false,
+            }),
+          ms,
+        ),
+      ),
+  });
+
+  it('the limits are the documented ones: thirty seconds for one model call, twenty for the page checks together', () => {
+    expect(JUDGE_CALL_LIMIT_MS).toBe(30_000);
+    expect(PAGE_CHECKS_LIMIT_MS).toBe(20_000);
+  });
+
+  it('a model that does not answer within the per-call limit gives no verdict', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const silent: ModelClient = { ref: 'fake/slow', complete: () => new Promise(() => undefined) };
     const caught = evaluateChecks(pageSaying(Promise.resolve('Your basket')), [{ judge: 'q' }], {
@@ -313,12 +338,43 @@ describe('judge check: time limits', () => {
       () => null,
       (error: unknown) => error,
     );
-    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(JUDGE_CALL_LIMIT_MS);
     const error = await caught;
     expect(error).toBeInstanceOf(JudgeNoVerdictError);
     expect((error as Error).message).toBe(
-      `${JUDGE_NO_VERDICT} fake/slow did not answer within 90 seconds. This is not a result about the site.`,
+      `${JUDGE_NO_VERDICT} fake/slow did not answer within 30 seconds. This is not a result about the site.`,
     );
+  });
+
+  it("the caller's per-call limit is the one used: a raised limit lets a slower model answer", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = pageSaying(Promise.resolve('Your basket'));
+    // Two checks of 40 seconds each: past the default limit, inside a raised one.
+    const raised = evaluateChecks(page, [{ judge: 'q' }, { judge: 'r' }], {
+      goal: 'g',
+      model: answersAfter(40_000),
+      limits: { callMs: 45_000 },
+    });
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect((await raised).map((outcome) => outcome.passed)).toEqual([true, true]);
+
+    const usual = evaluateChecks(page, [{ judge: 'q' }], { goal: 'g', model: answersAfter(40_000) }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(String(await usual)).toContain('fake/slow did not answer within 30 seconds.');
+  });
+
+  it("a model call's time is its own: it does not use up the page checks' limit", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const work = evaluateChecks(
+      pageSaying(Promise.resolve('Your basket')),
+      [{ judge: 'q' }, { text_visible: 'basket' }],
+      { goal: 'g', model: answersAfter(25_000) },
+    );
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect((await work).map((outcome) => outcome.passed)).toEqual([true, true]);
   });
 
   it('a page that hangs while a judge check reads it is a failed check, as it is for a page check', async () => {
@@ -335,9 +391,9 @@ describe('judge check: time limits', () => {
       goal: 'g',
       model: willing,
     });
-    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(PAGE_CHECKS_LIMIT_MS);
     expect(await work).toMatchObject([
-      { passed: false, detail: 'The check could not run: the check took longer than 90 seconds' },
+      { passed: false, detail: 'The check could not run: the page checks took longer than 20 seconds.' },
     ]);
     expect(seen).toEqual([]);
   });
@@ -347,9 +403,25 @@ describe('judge check: time limits', () => {
     const work = evaluateChecks(pageSaying(new Promise(() => undefined)), [{ text_visible: 'Basket' }], {
       goal: 'g',
     });
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(PAGE_CHECKS_LIMIT_MS);
     expect(await work).toMatchObject([
-      { passed: false, detail: 'The check could not run: the check took longer than 20 seconds' },
+      { passed: false, detail: 'The check could not run: the page checks took longer than 20 seconds.' },
+    ]);
+  });
+
+  it('the page checks share one limit: once it is used up, the rest fail at once, and an address check is still made', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const work = evaluateChecks(
+      pageSaying(new Promise(() => undefined)),
+      [{ text_visible: 'a' }, { text_visible: 'b' }, { url_contains: '/basket' }],
+      { goal: 'g', limits: { pageMs: 3000 } },
+    );
+    // One limit for all of them: the second check does not get three seconds of its own.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await work).toMatchObject([
+      { passed: false, detail: 'The check could not run: the page checks took longer than 3 seconds.' },
+      { passed: false, detail: 'The check could not run: the page checks took longer than 3 seconds.' },
+      { passed: true },
     ]);
   });
 });

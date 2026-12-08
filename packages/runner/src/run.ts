@@ -53,8 +53,10 @@ import {
   bounded,
   DEFAULT_TUNING,
   effortOf,
-  JUDGE_LIMIT_MS,
+  judgeCallLimitMs,
+  judgingAllowanceMs,
   LAUNCH_LIMIT_MS,
+  pageChecksLimitMs,
   type RunTuning,
   screenshotName,
   within,
@@ -66,13 +68,15 @@ import { ENGINE_VERSION } from './version.ts';
 
 const SCREENSHOT_MS = 5000;
 /**
- * Once a run has used up its time, everything still to be tried on the page shares this much: a
- * last screenshot, the checks and the adapter's own tidying. Closing the browser comes after it.
+ * Once a run has used up its time, stopping it shares this much: freeing a page that is stuck on a
+ * navigation, and a last screenshot. It comes out of the checks' allowance, which is counted from
+ * the journey's time limit. Closing the browser comes after the checks.
  */
 const WRAP_UP_MS = 3500;
 const LATE_FREE_MS = 700;
 const LATE_SCREENSHOT_MS = 1500;
-const LATE_JUDGE_MS = 2000;
+/** The least time a wait is given, so that what is quick can still be done. */
+const SMALLEST_WAIT_MS = 50;
 /**
  * How long after its own limit a browser's start may take to end: Playwright ending a process that
  * did not start in time, or a browser that did start saying what its process id is.
@@ -197,22 +201,32 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 }
 
 /**
- * How long a run may go on after its journey's time limit, at most. The journey's
- * `timeout_seconds` bounds the agent's part: opening the site and taking steps. Judging the result
- * and closing the browser come on top, and together they fit in this.
+ * How long after its journey's time limit a run may go on, at most, in seconds. The journey's
+ * `timeout_seconds` bounds the agent's part: opening the site and taking steps. The checks'
+ * allowance and closing the browser come on top. A browser start that was given up on is waited
+ * for instead of the checks, never as well, and for less time than any allowance at the usual limits.
  */
-export const RUN_OVERRUN_LIMIT_SECONDS = Math.ceil((JUDGE_LIMIT_MS + closeLimitMs()) / 1000);
+function overrunSeconds(journey: Pick<Journey, 'success'>, tuning: RunTuning): number {
+  const after = Math.max(judgingAllowanceMs(journey, tuning), LAUNCH_BACKSTOP_MS + LAUNCH_SETTLE_MS);
+  return Math.ceil((after + closeLimitMs()) / 1000);
+}
 
 /**
- * The longest a run of this journey can take, start to finish, in seconds. A caller that watches
- * over runs can use it as its own limit: a run that is still going after this is stuck.
+ * How long a run may go on after its journey's time limit, at most, for a journey with one `judge`
+ * check, at the usual limits: 65 seconds. A journey's own bound depends on its checks and on the
+ * step limit: `runTimeBoundSeconds` gives it, and is what a caller watching over runs should use.
+ */
+export const RUN_OVERRUN_LIMIT_SECONDS = overrunSeconds({ success: [{ judge: 'one' }] }, DEFAULT_TUNING);
+
+/**
+ * The longest a run of this journey can take, start to finish, in seconds, under these limits. A
+ * caller that watches over runs can use it as its own limit: a run still going after this is stuck.
  */
 export function runTimeBoundSeconds(
-  journey: Pick<Journey, 'limits'>,
+  journey: Pick<Journey, 'limits' | 'success'>,
   tuning: RunTuning = DEFAULT_TUNING,
 ): number {
-  const judgeMs = tuning.judgeTimeoutMs ?? JUDGE_LIMIT_MS;
-  return journey.limits.timeout_seconds + Math.ceil((judgeMs + closeLimitMs()) / 1000);
+  return journey.limits.timeout_seconds + overrunSeconds(journey, tuning);
 }
 
 /**
@@ -226,22 +240,36 @@ function finalised(result: RunResult): RunResult {
   return { ...result, checks: [], cause: null, cause_reason: null, fix: null, false_success: false };
 }
 
-/** A model client that says whether a call to the model is in flight. */
-function watched(model: ModelClient): { client: ModelClient; waiting: () => boolean } {
-  let inFlight = 0;
+interface Watched {
+  client: ModelClient;
+  /** A call to the model is in flight. */
+  waiting: () => boolean;
+  /** How long the oldest call in flight has been going, or 0 when there is none. */
+  callAgeMs: () => number;
+}
+
+/** A model client that says whether a call to the model is in flight, and for how long. */
+function watched(model: ModelClient): Watched {
+  const started = new Set<{ at: number }>();
   return {
     client: {
       ref: model.ref,
       async complete(request) {
-        inFlight++;
+        const call = { at: performance.now() };
+        started.add(call);
         try {
           return await model.complete(request);
         } finally {
-          inFlight--;
+          started.delete(call);
         }
       },
     },
-    waiting: () => inFlight > 0,
+    waiting: () => started.size > 0,
+    callAgeMs: () => {
+      let oldest = Number.POSITIVE_INFINITY;
+      for (const call of started) oldest = Math.min(oldest, call.at);
+      return started.size > 0 ? performance.now() - oldest : 0;
+    },
   };
 }
 
@@ -255,7 +283,7 @@ export async function runOnceWithTuning(
   const runDir = join(opts.outDir, runId);
   const startedAt = new Date().toISOString();
   const clock = performance.now();
-  const judgeLimitMs = tuning.judgeTimeoutMs ?? JUDGE_LIMIT_MS;
+  const callLimitMs = judgeCallLimitMs(tuning);
   const launchLimitMs = tuning.launchTimeoutMs ?? LAUNCH_LIMIT_MS;
   // Everything that leaves the run goes through this first: the result, the trace and every event.
   const scrub = redactor(opts.env, opts.modelOverride);
@@ -284,6 +312,8 @@ export async function runOnceWithTuning(
   let connections: TraceConnection[] = [];
   /** Set once the run's time is up: how long each thing still to be tried may take. */
   let late: ((wantMs: number) => number) | null = null;
+  /** The checks' allowance ran out before they were all made: the agent's claim was never tested. */
+  let unjudged = false;
   /** The run is over: a browser that turns up after this is not given a page. */
   let over = false;
   /** The run has closed everything it had. A browser that turns up after this has nobody to close it. */
@@ -328,6 +358,12 @@ export async function runOnceWithTuning(
     const model = own ? watched(own) : null;
 
     const deadline = clock + journey.limits.timeout_seconds * 1000;
+    // The checks end no later than this, however the agent's part ended: the allowance is counted
+    // from the deadline, never afresh after a screenshot or after stopping a run that ran out.
+    const judgingEnds = deadline + judgingAllowanceMs(journey, tuning);
+    /** At most `wantMs`, and never past the end of the checks' allowance. */
+    const beforeJudgingEnds = (wantMs: number): number =>
+      Math.max(SMALLEST_WAIT_MS, Math.min(wantMs, Math.round(judgingEnds - performance.now())));
     const bounds = (stepMs: number) => ({
       stepMs,
       remainingMs: deadline - performance.now(),
@@ -388,7 +424,7 @@ export async function runOnceWithTuning(
     let answering = true;
     const outOfTime = async (): Promise<void> => {
       endedBy = 'timeout';
-      late = allowance(WRAP_UP_MS);
+      late = allowance(beforeJudgingEnds(WRAP_UP_MS));
       answering = await freePage(liveContext, live, late(LATE_FREE_MS));
     };
 
@@ -417,7 +453,7 @@ export async function runOnceWithTuning(
         }
         if (performance.now() >= deadline) {
           endedBy = 'timeout';
-          late = allowance(WRAP_UP_MS);
+          late = allowance(beforeJudgingEnds(WRAP_UP_MS));
           break;
         }
         const at = new Date().toISOString();
@@ -428,7 +464,7 @@ export async function runOnceWithTuning(
 
         if (outcome.kind === 'done') {
           const { record, done } = outcome.value;
-          const shot = await screenshot(live, runDir, record.index, SCREENSHOT_MS);
+          const shot = await screenshot(live, runDir, record.index, beforeJudgingEnds(SCREENSHOT_MS));
           if (shot) {
             record.screenshot = shot;
             screenshots.push(shot);
@@ -473,7 +509,7 @@ export async function runOnceWithTuning(
           tokens_in: 0,
           tokens_out: 0,
         };
-        const wait: (wantMs: number) => number = late ?? allowance(WRAP_UP_MS);
+        const wait: (wantMs: number) => number = late ?? allowance(beforeJudgingEnds(WRAP_UP_MS));
         const shot = answering ? await screenshot(live, runDir, index, wait(LATE_SCREENSHOT_MS)) : null;
         if (shot) {
           record.screenshot = shot;
@@ -488,61 +524,44 @@ export async function runOnceWithTuning(
 
     // The judge. The harness is still on the page and its rules still apply: it is removed only
     // when the run is closed, after the last check and the last screenshot, once the browser has gone.
-    // Its model is watched as the agent's is: checks whose time runs out while the model is answering
-    // say nothing about the site. A judge model that gives no clear yes or no fails the judging
-    // (`JudgeNoVerdictError`), and that is an engine fault on either path below.
+    // Each call to its model has the step limit (inside `evaluateChecks`), and the page checks share
+    // one limit, so the checks fit in their allowance. A judge model that gives no clear yes or no,
+    // or none within its limit, fails the judging (`JudgeNoVerdictError`): an engine fault.
     const chosen = judgeModel(journey, own, opts);
     const judge = chosen ? watched(chosen) : null;
-    const judging = (): Promise<CheckOutcome[]> =>
-      evaluateChecks(live, journey.success, {
-        goal: journey.goal,
-        ...(judge ? { model: judge.client } : {}),
-      });
-    const wait = late as ((wantMs: number) => number) | null;
-    if (wait) {
-      // Time is up. A page that still answers gets a moment for its checks, not their usual limits.
-      if (!answering) {
-        checks = lateChecks(journey.success);
-      } else {
-        const judged = await bounded(judging(), {
-          stepMs: wait(LATE_JUDGE_MS),
-          remainingMs: Number.MAX_SAFE_INTEGER,
-        });
-        if (judged.kind === 'failed') throw judged.error;
-        if (judged.kind === 'done') {
-          checks = judged.value;
-        } else if (judge?.waiting()) {
-          throw new JudgeNoVerdictError(
-            `The journey's time was up, and ${chosen?.ref} had not answered in the moment left for the success checks.`,
-          );
-        } else {
-          // The page was the slow part: its checks ran out of time, as the run did.
-          checks = lateChecks(journey.success);
-        }
-      }
+    if (late && !answering) {
+      // The page is stuck: none of its checks can be made.
+      checks = lateChecks(journey.success);
     } else {
-      // The checks have a fixed time, and it ends no later than that long after the journey's limit.
-      const now = performance.now();
-      const judgeMs = Math.max(0, Math.min(now + judgeLimitMs, deadline + judgeLimitMs) - now);
-      const judged = await bounded(judging(), {
-        stepMs: judgeMs,
-        remainingMs: Number.MAX_SAFE_INTEGER,
-        signal: opts.signal,
-      });
+      const judged = await bounded(
+        evaluateChecks(live, journey.success, {
+          goal: journey.goal,
+          ...(judge ? { model: judge.client } : {}),
+          limits: { callMs: callLimitMs, pageMs: pageChecksLimitMs(tuning) },
+        }),
+        {
+          // Counted from the journey's deadline, on both paths: never a fresh window.
+          stepMs: Math.max(0, judgingEnds - performance.now()),
+          remainingMs: Number.MAX_SAFE_INTEGER,
+          signal: opts.signal,
+        },
+      );
       if (judged.kind === 'aborted') throw new Error(CANCELLED);
       if (judged.kind === 'failed') throw judged.error;
-      if (judged.kind !== 'done') {
-        // The run finished and could not be judged. That is the engine's fault, not a failed run.
-        if (judge?.waiting()) {
-          throw new JudgeNoVerdictError(
-            `The success checks did not finish within ${Math.round(judgeLimitMs / 1000)} seconds: ${chosen?.ref} had not answered.`,
-          );
-        }
-        throw new Error(
-          `The success checks did not finish within ${Math.round(judgeLimitMs / 1000)} seconds, so the run has no result. This is not a result about the site.`,
+      if (judged.kind === 'done') {
+        checks = judged.value;
+      } else if (judge?.waiting() && judge.callAgeMs() >= callLimitMs) {
+        // The judge's model had used up its own limit: it was the slow part, not the page.
+        throw new JudgeNoVerdictError(
+          `${chosen?.ref} did not answer within ${Math.round(callLimitMs / 1000)} seconds.`,
         );
+      } else {
+        // The allowance ran out while the page, or a model still inside its own limit, was being
+        // waited for: the run ran out of time. That is a result, as a time-out during a step is.
+        endedBy = 'timeout';
+        unjudged = true;
+        checks = lateChecks(journey.success);
       }
-      checks = judged.value;
     }
   } catch (error) {
     fault = brief(error);
@@ -618,7 +637,8 @@ export async function runOnceWithTuning(
       status,
       ended_by: endedBy,
       agent_claim: claim,
-      false_success: isFalseSuccess(claim, checks),
+      // A claim the checks never got to test is not shown to be false.
+      false_success: !unjudged && isFalseSuccess(claim, checks),
       checks,
       cause,
       cause_reason: causeReason,

@@ -168,6 +168,9 @@ a slow model end that way, raise the step limit, or the journey's `timeout_secon
 past its limit while the page is loading ends the run with the cause "Step limit or timeout
 reached", which is a result about the store.
 
-The model that answers `judge` checks is held to the same rule. If it is still answering when the
-time for the checks runs out, or gives no clear yes or no, the run is an engine fault, not a failed
-run.
+The model that answers `judge` checks is held to the same rule: if it is still answering after its
+limit for one call, or gives no clear yes or no, the run is an engine fault, not a failed run. That
+limit is the step limit, so raising `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` gives it longer too. A run's
+checks share an allowance after its time limit: the step limit for each `judge` check, and 20 seconds
+for the checks on the page, with 15 minutes at most. The [journey format](journey-format.md#limits)
+says how it is spent.
