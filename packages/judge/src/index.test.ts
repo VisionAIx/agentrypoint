@@ -412,6 +412,7 @@ describe('basket_has', () => {
       'Taille : M',
       'Size:\nM',
       'Qty: 1\nSize M',
+      'Qty 1\nSize M',
       'QUANTITY: 1\nSIZE M',
       'Größe M',
       'Material: Organic Cotton\nSize: M',
@@ -431,12 +432,56 @@ describe('basket_has', () => {
     ]) {
       expect(judgeBasket(shown(`Canvas Tote\n${line}`), { text: 'Tote', size }).passed, line).toBe(true);
     }
-    // Any other label without a colon, or the size's with something else, ends the item.
+    // Or the size's label and exactly the size asked for, in any case and with spaces collapsed.
+    for (const [line, size] of [
+      ['Size Large', 'Large'],
+      ['Size 32W', '32W'],
+      ['Size S/M', 'S/M'],
+      ['Size UK 8', 'UK 8'],
+      ['Size UK  8', 'UK 8'],
+      ['SIZE LARGE', 'large'],
+      ['Taille Unique', 'Unique'],
+    ]) {
+      expect(judgeBasket(shown(`Canvas Tote\n${line}`), { text: 'Tote', size }).passed, line).toBe(true);
+    }
+    // Only the size's label: after any other, the size asked for may be a product's name.
+    for (const label of ['Style', 'Colour', 'Fit', 'Material']) {
+      const next = `Canvas Tote\nSize: S\n${label} Large\nSize: Large`;
+      expect(judgeBasket(shown(next), { text: 'Tote', size: 'Large' }).passed, next).toBe(false);
+    }
+    // A quantity, with or without a colon, is a detail too.
+    for (const label of [
+      'Qty',
+      'Quantity',
+      'Menge',
+      'Anzahl',
+      'Quantité',
+      'Cantidad',
+      'Quantità',
+      'Aantal',
+      'Antal',
+    ]) {
+      for (const details of [`${label} 1\nSize: M`, `${label}: 2\nSize M`, `Size: M\n${label} 1`]) {
+        expect(judgeBasket(shown(`Canvas Tote\n${details}`), want).passed, details).toBe(true);
+      }
+    }
+    // It says nothing of the size: size 1 is not the quantity's 1.
+    for (const quantity of ['Qty 1', 'Qty: 1', 'Quantity : 1']) {
+      expect(
+        judgeBasket(shown(`Canvas Tote\n${quantity}`), { text: 'Tote', size: '1' }).passed,
+        quantity,
+      ).toBe(false);
+    }
+    // Any other label without a colon, the size's with another size, or a quantity with more after
+    // it, ends the item.
     for (const details of [
-      'Qty 1\nSize M',
       'Colour Red\nSize: M',
       'Size Large\nSize: M',
+      'Size Large\nM',
+      'Size Large',
       'Size 9.25\nSize: M',
+      'Qty 1 Linen Shirt\nSize: M',
+      'Qty one\nSize: M',
     ]) {
       expect(judgeBasket(shown(`Canvas Tote\n${details}`), want).passed, details).toBe(false);
     }

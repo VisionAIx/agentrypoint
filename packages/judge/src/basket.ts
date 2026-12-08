@@ -351,18 +351,41 @@ const SIZE_VALUE = '(?:xxs|xs|s|m|l|xl|xxl|xxxl|\\d+(?:\\.5)?|one\\s+size)';
  * colon: any other label and a word ("Style Icon", "Colour Pop", "Fit Kit") names a product.
  */
 const SIZED = new RegExp(`^${SIZE_LABEL}\\s+${SIZE_VALUE}$`, 'iu');
+/** The size's label and whatever follows it, with no colon: "Size UK 8". */
+const SIZE_SAID = new RegExp(`^${SIZE_LABEL}\\s+(.+)$`, 'iu');
+/** The quantity's label, in the same languages. */
+const QUANTITY_LABEL = '(?:qty|quantity|menge|anzahl|quantité|cantidad|quantità|aantal|antal)';
+/** A quantity, with or without a colon: "Qty 1", "Quantity: 2", "Menge 1". */
+const QUANTITY = new RegExp(`^${QUANTITY_LABEL}\\s*:?\\s*\\d+$`, 'iu');
 /** A line with no letters at all: a price, a quantity, a number size, a sign. */
 const NO_LETTERS = /^[^\p{L}]+$/u;
 
+/** Text as it is compared with a size asked for: lower-cased, with each run of spaces one space. */
+function collapsed(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * The size's label followed by exactly the size asked for, without a colon: "Size Large" or "Size UK
+ * 8" when that is the size asked for. Any size can follow the label in a shop's own words, but only
+ * the one asked for is taken as this item's: a product's name could be any other.
+ */
+function namesSizeAskedFor(line: string, size: string): boolean {
+  const said = SIZE_SAID.exec(line);
+  return said !== null && collapsed(said[1] ?? '') === collapsed(size);
+}
+
 /**
  * A line that gives a detail of the item above it, rather than naming another product or a total:
- * a known option's label with a colon and a value, or on its own; the size's label and a size; the
- * size asked for on its own; or no letters. Any other line, such as "Colour Block Tee", "Style Icon",
- * "Qty 1" or "Levi's: 501 Jeans", names something else and ends the item.
+ * a known option's label with a colon and a value, or on its own; the size's label and a size, or
+ * the size asked for; the size asked for on its own; or no letters. A quantity is one too, but is
+ * not kept with the item (see basketItems). Any other line, such as "Colour Block Tee", "Style Icon"
+ * or "Levi's: 501 Jeans", names something else and ends the item.
  */
 function isDetail(line: string, want: BasketWant): boolean {
   if (TOTAL.test(line)) return false;
   if (want.size && line.toLowerCase() === want.size.trim().toLowerCase()) return true;
+  if (want.size && namesSizeAskedFor(line, want.size)) return true;
   return LABELLED.test(line) || BARE.test(line) || SIZED.test(line) || NO_LETTERS.test(line);
 }
 
@@ -388,6 +411,8 @@ function basketItems(region: BasketRegion, want: BasketWant): string[] {
     if (!line.toLowerCase().includes(text)) continue;
     const item = [line];
     for (const next of lines.slice(index + 1)) {
+      // A quantity belongs to the item, and says nothing of its size: it is passed over, not kept.
+      if (QUANTITY.test(next)) continue;
       if (!isDetail(next, want)) break;
       item.push(next);
     }
@@ -401,9 +426,9 @@ function basketItems(region: BasketRegion, want: BasketWant): string[] {
  * same item (apostrophes belong to words). A size is never taken from the item next to it.
  */
 function itemMatches(item: string, want: BasketWant): boolean {
-  const token = want.size
-    ? new RegExp(`(?<![\\p{L}\\p{N}'’])${escapeRegExp(want.size.trim())}(?![\\p{L}\\p{N}'’])`, 'iu')
-    : null;
+  // Spaces inside the size are any run of spaces on one line: "UK 8" is "UK  8".
+  const size = want.size ? escapeRegExp(want.size.trim()).replace(/\s+/g, '[^\\S\\n]+') : null;
+  const token = size ? new RegExp(`(?<![\\p{L}\\p{N}'’])${size}(?![\\p{L}\\p{N}'’])`, 'iu') : null;
   if (want.text && !item.toLowerCase().includes(want.text.trim().toLowerCase())) return false;
   return token ? token.test(item) : Boolean(want.text);
 }
