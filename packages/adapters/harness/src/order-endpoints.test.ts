@@ -64,7 +64,7 @@ describe('orderEndpoint', () => {
     // Every entry says where it comes from, and says so honestly when it is not from a reference.
     for (const entry of ORDER_ENDPOINTS) {
       expect(entry.source.length, entry.what).toBeGreaterThan(20);
-      expect(entry.path ?? entry.query ?? entry.body, entry.what).toBeDefined();
+      expect(entry.segments ?? entry.pathContains ?? entry.query ?? entry.body, entry.what).toBeDefined();
       if (!entry.confirmed) expect(entry.source, entry.what).toMatch(/not (?:in|documented)|not documented/);
     }
   });
@@ -82,7 +82,7 @@ describe('orderEndpoint', () => {
     ['/zam%C3%B3wienie', 'Polish, percent-encoded with an accent'],
     ['/objedn%C3%A1vka/odeslat', 'Czech, percent-encoded with an accent'],
     ['/shop/place-order', 'English words run together'],
-    ['/api/createOrder', 'English words run together'],
+    ['/shop/createOrder', 'English words run together'],
     ['/order', 'PrestaShop, English'],
   ])('a request that is not a read to %s is refused (%s)', (path) => {
     expect(hit('POST', path)).toBe('any shop');
@@ -118,6 +118,12 @@ describe('orderEndpoint', () => {
   test('a basket word does not excuse a checkout that comes after it', () => {
     expect(hit('POST', '/cart/checkout')).not.toBeNull();
     expect(hit('POST', '/warenkorb/kasse')).not.toBeNull();
+  });
+
+  test('a basket word excuses only as written: a rewritten one does not excuse the checkout before it', () => {
+    expect(hit('POST', '/checkout/cart')).toBeNull();
+    expect(hit('POST', '/checkout/c-art')).not.toBeNull();
+    expect(hit('POST', '/checkout/c%00art')).not.toBeNull();
   });
 
   test('a plain read is never refused: looking at a checkout is not sending to it', () => {
@@ -249,23 +255,15 @@ describe('an address is read as the shop server reads it', () => {
   });
 
   test.each([
-    // Decoded once only: %2576 is "%76" to the server, not "v".
-    ['the controller encoded twice', '/index.php?fc=module&module=x&controller=%2576alidation'],
-    ['fc encoded twice', '/index.php?fc=%256Dodule&module=x&controller=validation'],
-    ['the path encoded twice', '/module/ps_cashondelivery/%2576alidation'],
+    // A parameter's name is read as PHP reads it, and no wider: only values and the path are.
     ['a parameter name encoded twice', '/index.php?%2566c=module&module=x&controller=validation'],
-    // Look-alikes.
-    ['a module named "validation"', '/module/validation/ajax'],
     ['a module named "validation", by parameters', '/index.php?fc=module&module=validation&controller=ajax'],
-    ['a longer controller name', '/index.php?fc=module&module=x&controller=prevalidation'],
-    ['a controller name that only starts the same', '/index.php?fc=module&module=x&controller=validations'],
-    ['a path that only starts the same', '/module/ps_cashondelivery/validation-help'],
-    ['fc that is not "module"', '/index.php?fc=modules&module=x&controller=validation'],
     ['no fc at all', '/index.php?module=x&controller=validation'],
     ['the words inside another value', '/index.php?q=fc%3Dmodule%26controller%3Dvalidation'],
     ['wc-ajax for the basket', '/?wc-ajax=add_to_cart'],
-    ['wc-ajax that only contains "checkout"', '/?wc-ajax=update_order_review_checkout'],
     ['a Store API route for the basket', '/?rest_route=/wc/store/v1/cart'],
+    // The words of a value must come in order.
+    ['a Store API route with its words the other way round', '/?rest_route=/checkout/store/wc'],
   ])('%s does not create an order', (_, path) => {
     expect(creates(path)).toBeNull();
   });
@@ -276,8 +274,138 @@ describe('an address is read as the shop server reads it', () => {
     expect(hit('POST', '/?WC-AJAX=%63heckout')).toBe('WooCommerce');
     expect(hit('POST', '/?rest_route=%2Fwc%2Fstore%2Fv1%2Fcheckout')).toBe('WooCommerce');
     expect(hit('POST', '/checkout/order%2Dpay/123/')).toBe('WooCommerce');
-    expect(hit('POST', '/index.php?controller=orderx')).toBeNull();
-    expect(hit('POST', '/index.php?controller=%254Frder')).toBeNull();
+    // Decoded twice, too, and a value that merely contains the word.
+    expect(hit('POST', '/index.php?controller=%254Frder')).toBe('PrestaShop');
+    expect(hit('POST', '/index.php?controller=orderx')).toBe('PrestaShop');
+  });
+
+  describe("matched loosely, so that a server's rewriting can only cause a false refusal", () => {
+    const FORM = 'application/x-www-form-urlencoded';
+    const posted = (body: string, path = '/index.php'): string | null =>
+      orderCreatingEndpoint(`${SHOP}${path}`, body, FORM)?.platform ?? null;
+    const validation = (controller: string, fc = 'module'): string =>
+      `fc=${fc}&module=ps_cashondelivery&controller=${controller}`;
+
+    // Each is read by PrestaShop as the validation controller: the Dispatcher removes "-" and
+    // splits "x?y=z", and Tools::getValue strips "\0". Each is refused as a query and as fields.
+    test.each([
+      ['a hyphen in the controller', 'valid-ation', 'module'],
+      ['a literal \\0 in the controller', 'valid%5C0ation', 'module'],
+      ['a literal \\0 in fc', 'validation', 'mod%5C0ule'],
+      ['a query inside the controller', 'validation%3Fa%3Db', 'module'],
+      ['the controller encoded twice', '%2576alidation', 'module'],
+      ['fc encoded twice', 'validation', '%256Dodule'],
+      ['the controller in capitals with a space', '%20VALIDATION', 'Module'],
+    ])('%s is the validation controller', (_, controller, fc) => {
+      expect(creates(`/index.php?${validation(controller, fc)}`)).toBe('PrestaShop');
+      expect(posted(validation(controller, fc))).toBe('PrestaShop');
+    });
+
+    test('each reading counts: as given, with every %XX deleted, and decoded twice', () => {
+      // "vali%dation" as given: deleting "%da", or decoding it, breaks the word.
+      expect(creates('/index.php?fc=module&controller=vali%25dation')).toBe('PrestaShop');
+      // sanitize_text_field deletes "%41" from "check%41out".
+      expect(creates('/?wc-ajax=check%2541out')).toBe('WooCommerce');
+      // "check%6Fout" is "checkfout" as given and "checkoout" decoded: only deleting "%6F" gives the word.
+      expect(creates('/?wc-ajax=check%256Fout')).toBe('WooCommerce');
+      expect(creates('/wp-json/wc/store/v1/check%256Fout')).toBe('WooCommerce');
+      expect(creates('/index.php?fc=module&controller=%2576alidation')).toBe('PrestaShop');
+      expect(creates('/?wc-ajax=%20checkout')).toBe('WooCommerce');
+    });
+
+    test.each([
+      '/module/ps_cashondelivery/valida-tion',
+      '/module/ps_cashondelivery/validation%3F',
+      '/module/ps_cashondelivery/validation%3Fx=1',
+      '/module/ps_cashondelivery/validation%0A',
+      '/module/x/module-ps_cashondelivery-validation',
+      '/module/ps_cashondelivery/%2576alidation',
+      '/de/MODULE/ps_wirepayment/Validation/',
+    ])("PrestaShop's validation path %s is refused, on every journey", (path) => {
+      expect(creates(path)).toBe('PrestaShop');
+    });
+
+    test('before checkout, the order controller and its rewritings are refused', () => {
+      expect(hit('POST', '/index.php?controller=or-der')).toBe('PrestaShop');
+      expect(orderEndpoint('POST', `${SHOP}/index.php`, 'controller=or-der', FORM)?.platform).toBe(
+        'PrestaShop',
+      );
+    });
+
+    // Other platforms' paths, compared segment by segment: a deleted character does not hide one.
+    test.each([
+      ['Magento and Adobe Commerce', '/rest/V1/carts/mine/payment-infor-mation'],
+      ['Magento and Adobe Commerce', '/rest/default/V1/guest-carts/abc/or-der'],
+      ['WooCommerce', '/wp-json/wc/store/v1/check%00out'],
+      ['Magento 1', '/checkout/one-page/save_Order'],
+      ['BigCommerce', '/api/store-front/checkouts/abc/or-ders'],
+      ['Wix', '/ecom/v1/check-outs/1234/create_order'],
+      ['Squarespace', '/api/3/commerce/or-ders'],
+      // "%2F" counts either way: split before decoding, and after.
+      ['WooCommerce', '/wp-json/wc/store/v1/check%2Fout'],
+      ['WooCommerce', '/wp-json%2Fwc%2Fstore%2Fv1%2Fcheckout'],
+    ])('%s: %s creates an order', (platform, path) => {
+      expect(creates(path)).toBe(platform);
+    });
+
+    test('a deleted character does not hide a path before checkout either', () => {
+      expect(hit('POST', '/order-p%0Aay/1')).toBe('WooCommerce');
+      expect(hit('POST', '/rest/V1/carts/mine/shipping-infor-mation')).toBe('Magento and Adobe Commerce');
+      expect(hit('POST', '/check-out')).toBe('Shopify');
+      expect(hit('POST', '/zur_kasse')).toBe('any shop');
+      expect(hit('POST', '/shop/place_Order')).toBe('any shop');
+    });
+
+    // A product's or a post's slug may contain the words: a path segment must be the word.
+    test.each([
+      '/products/border-collie-print',
+      '/products/recorder-case',
+      '/blogs/news/checkout-our-new-range',
+      '/collections/display-stands',
+      '/checkout-faq',
+      '/blog/validation-for-every-module',
+      '/products/validation-kit',
+    ])('an ordinary page %s is not refused, on any journey', (path) => {
+      expect(hit('POST', path)).toBeNull();
+      expect(creates(path)).toBeNull();
+    });
+
+    test.each([
+      '/index.php?controller=cart',
+      '/index.php?controller=product&id_product=3',
+      '/?wc-ajax=update_order_review',
+      '/?wc-ajax=add_to_cart',
+      '/cart/add.js',
+    ])('%s is not refused, on any journey', (path) => {
+      expect(hit('POST', path)).toBeNull();
+      expect(creates(path)).toBeNull();
+    });
+
+    // What the loose match costs: an address that merely contains such a word is refused too.
+    test.each([
+      ['a longer controller name', '/index.php?fc=module&module=x&controller=prevalidation'],
+      ['a controller named emailvalidation', '/index.php?fc=module&module=x&controller=emailvalidation'],
+      ['a controller name that only starts the same', '/index.php?fc=module&module=x&controller=validations'],
+      ['fc that only contains "module"', '/index.php?fc=modules&module=x&controller=validation'],
+      ['a path that only starts the same', '/module/ps_cashondelivery/validation-help'],
+      ['a module named "validation"', '/module/validation/ajax'],
+      ['a page about validation in a module', '/blog/a-module-for-address-validation'],
+      ['wc-ajax that only contains "checkout"', '/?wc-ajax=update_order_review_checkout'],
+    ])('a false refusal it accepts: %s', (_, path) => {
+      expect(creates(path)).not.toBeNull();
+    });
+
+    test("Wix's /_api/ entry, read as a skeleton, takes any /api/ path that names an order or a checkout", () => {
+      expect(hit('POST', '/api/createOrder')).toBe('Wix');
+      expect(hit('POST', '/_a-pi/checkout-server/v1/x')).toBe('Wix');
+      expect(hit('POST', '/api/v1/reorder')).toBe('Wix');
+      expect(hit('POST', '/api/consent')).toBeNull();
+    });
+
+    test('before checkout, a controller whose name contains "order" is refused too', () => {
+      expect(hit('POST', '/index.php?controller=order-detail')).toBe('PrestaShop');
+      expect(hit('POST', '/index.php?controller=order-confirmation')).toBe('PrestaShop');
+    });
   });
 
   test.each([
@@ -341,15 +469,22 @@ describe('an address is read as the shop server reads it', () => {
     test('a urlencoded form is decoded once, and its names are read as PHP reads them', () => {
       expect(posted('controller=%76alidation&FC=Module', `${FORM};charset=UTF-8`)).toBe('PrestaShop');
       expect(posted('controller[]=validation&+fc=module', FORM)).toBe('PrestaShop');
-      expect(posted('fc=module&controller=%2576alidation', FORM)).toBeNull();
+      // Decoded twice as well: the match is wider than any server's reading.
+      expect(posted('fc=module&controller=%2576alidation', FORM)).toBe('PrestaShop');
       // Half in the address and half in the form.
       expect(posted('controller=validation', FORM, '/index.php?fc=module')).toBe('PrestaShop');
       expect(posted(multipart(['rest.route', '/wc/store/v1/checkout']), MULTIPART, '/')).toBe('WooCommerce');
     });
 
-    test('a multipart form is not percent-decoded: PHP does not decode it', () => {
-      expect(posted(multipart(['fc', 'module'], ['controller', '%76alidation']), MULTIPART)).toBeNull();
+    test("a multipart form's names are not percent-decoded, as PHP does not decode them; its values are matched loosely", () => {
       expect(posted(multipart(['fc', 'module'], ['%63ontroller', 'validation']), MULTIPART)).toBeNull();
+      // A value is matched in every reading, decoded among them, though PHP does not decode it.
+      expect(posted(multipart(['fc', 'module'], ['controller', '%76alidation']), MULTIPART)).toBe(
+        'PrestaShop',
+      );
+      expect(posted(multipart(['fc', 'module'], ['controller', 'valid-ation']), MULTIPART)).toBe(
+        'PrestaShop',
+      );
     });
 
     test('fields that ask for nothing of the kind go through, and so does a body that is not a form', () => {
@@ -614,12 +749,22 @@ describe('an address is read as the shop server reads it', () => {
     });
   });
 
-  test('every address rule in the table ignores case', () => {
+  test('every address rule in the table is written in words a skeleton can equal or contain', () => {
+    const word = /^[a-z]+$/;
     for (const entry of ORDER_ENDPOINTS) {
-      if (entry.path) expect(entry.path.flags, entry.what).toContain('i');
-      for (const [name, value] of Object.entries(entry.query ?? {})) {
-        expect(value.flags, `${entry.what}: ${name}`).toContain('i');
+      for (const [name, lists] of Object.entries(entry.query ?? {})) {
         expect(name, entry.what).toBe(name.toLowerCase());
+        for (const list of lists)
+          for (const w of list.split(' ')) expect(w, `${entry.what}: ${name}`).toMatch(word);
+      }
+      for (const w of entry.pathContains?.split(' ') ?? []) expect(w, entry.what).toMatch(word);
+      for (const way of entry.segments?.ways ?? []) {
+        for (const step of way) {
+          if (['*', '**', '$', '@locale'].includes(step)) continue;
+          for (const w of step.replace(/^~/, '').split('|')) {
+            expect(w.replace(/\*$/, ''), entry.what).toMatch(word);
+          }
+        }
       }
     }
   });

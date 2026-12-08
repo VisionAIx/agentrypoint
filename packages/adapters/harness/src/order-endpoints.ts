@@ -20,23 +20,49 @@
  * `orderCreatingEndpoint`). A checkout page is never marked: a journey that goes as far as the
  * payment step has to be able to open it.
  *
- * An address is read as the shop's server reads it (`readAddress`): the path percent-decoded once,
- * and the query taken parameter by parameter, each name and value decoded once. Every rule ignores
- * case. So `?controller=validation&fc=module`, `fc=%6Dodule` and `/module/x/%76alidation` are what
- * they are to the server, while `%2576` stays `%76`, as it does there.
+ * The table is matched loosely, so that however a shop's server rewrites an address, an order
+ * address is refused. The path and every value an entry tests are read three ways (`readings`): as
+ * the server gives them, decoded once; with every `%XX` deleted; and decoded twice. Each reading is
+ * compared by its skeleton (`skeleton`): lower-cased, without accents, and with every character that
+ * is not a letter deleted, so a hyphen, a null byte, `\0`, a digit, a space or a final newline
+ * changes nothing. A parameter's value matches when its skeleton contains the entry's words, in
+ * order, and PrestaShop's validation path when the whole path's skeleton contains `module` and then
+ * `validation`. Every other path entry is compared segment by segment, a segment's skeleton equal to
+ * the entry's word, so that a product whose slug merely contains "order" is not refused. A server
+ * that deletes characters, cuts a value or embeds it in a longer one can only turn a value that
+ * already contains the word into the word: such rewriting can cause a false refusal, never a missed
+ * order. A request matches if any reading does. A parameter's name is not read loosely: it is read
+ * as PHP reads it (`phpName`).
  */
+
+/**
+ * A path, segment by segment. Each way is a list of steps matched against consecutive segments'
+ * skeletons: a word the skeleton equals, several separated by `|`, a word ending in `*` that the
+ * skeleton starts with (where the platform's own address goes on after the word), `~word` for a
+ * skeleton that contains the word, `*` for any one segment, `**` for any number of them, `@locale`
+ * for a language segment (two or four letters) and `$` for the end of the path.
+ */
+export interface SegmentRule {
+  /** Whether a way starts at the path's first segment or anywhere in it. */
+  at: 'start' | 'anywhere';
+  ways: string[][];
+}
 
 export interface OrderEndpoint {
   platform: string;
   /** What the address does. */
   what: string;
-  /** Tested against the path as the server reads it, without the query: for example `/cart`. */
-  path?: RegExp;
+  /** The path, segment by segment, without the query: for example `/cart`. */
+  segments?: SegmentRule;
+  /** Words the skeleton of the whole path contains, in order, separated by spaces. */
+  pathContains?: string;
   /**
-   * Parameters the query must carry, by lower-case name, in any order and among any others. Each is
-   * tested against every value given for that name, decoded once. With `path`, both must match.
+   * Parameters the query or the form must carry, by lower-case name as PHP gives it, in any order
+   * and among any others. Each is a list of ways, each of words separated by spaces: a value given
+   * for that name matches when a reading's skeleton contains one way's words, in order. With a path
+   * rule, both must match.
    */
-  query?: Record<string, RegExp>;
+  query?: Record<string, string[]>;
   /** Tested against the body of the request. With `path` or `query`, each must match. */
   body?: RegExp;
   /** Reaching the address creates or places an order, by any method: a read included. */
@@ -52,7 +78,10 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     what: 'Checkout pages and the requests they make, including the one that completes an order',
     // `/checkouts/...` and `/checkout` itself. `/checkout/...` is left to the entries below it:
     // on Magento that is where the basket lives.
-    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:checkouts(?:\/|$)|checkout\/?$)/i,
+    segments: {
+      at: 'start',
+      ways: [['checkouts'], ['@locale', 'checkouts'], ['checkout', '$'], ['@locale', 'checkout', '$']],
+    },
     source:
       'shopify.dev: Checkout (checkout addresses are /checkouts/...); themes send customers to /checkout',
     confirmed: true,
@@ -60,7 +89,13 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Shopify',
     what: 'The cart form submitted with its "checkout" button, which starts a checkout',
-    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?cart\/?$/i,
+    segments: {
+      at: 'start',
+      ways: [
+        ['cart', '$'],
+        ['@locale', 'cart', '$'],
+      ],
+    },
     body: /(?:^|&)checkout=/i,
     source: 'shopify.dev: themes, cart template ("a button with name=checkout" in the cart form)',
     confirmed: true,
@@ -68,14 +103,14 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Shopify',
     what: 'Accelerated checkout buttons ("Buy it now", wallets), which create a checkout directly',
-    path: /^\/wallets\/checkouts/i,
+    segments: { at: 'start', ways: [['wallets', 'checkouts*']] },
     source: 'Seen in the requests of Shopify dynamic checkout buttons; not in the public reference',
     confirmed: false,
   },
   {
     platform: 'WooCommerce',
     what: 'The classic checkout form, sent by script',
-    query: { 'wc-ajax': /^(?:checkout|complete_order)$/i },
+    query: { 'wc-ajax': ['checkout', 'completeorder'] },
     createsOrder: true,
     source: 'WooCommerce core, WC_AJAX: the "checkout" endpoint of wc-ajax',
     confirmed: true,
@@ -83,7 +118,13 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'The Store API checkout, used by the block checkout, which places the order',
-    path: /\/wp-json\/wc\/store(?:\/v\d+)?\/checkout/i,
+    segments: {
+      at: 'anywhere',
+      ways: [
+        ['wpjson', 'wc', 'store', 'checkout*'],
+        ['wpjson', 'wc', 'store', 'v', 'checkout*'],
+      ],
+    },
     createsOrder: true,
     source: 'WooCommerce Store API documentation: POST /wc/store/v1/checkout',
     confirmed: true,
@@ -91,7 +132,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'The Store API checkout, asked for by the rest_route parameter, which places the order',
-    query: { rest_route: /^\/wc\/store(?:\/v\d+)?\/checkout/i },
+    query: { rest_route: ['wc store checkout'] },
     createsOrder: true,
     source:
       'WooCommerce Store API documentation: POST /wc/store/v1/checkout; WordPress REST API handbook: ?rest_route=',
@@ -108,14 +149,20 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'Paying for an existing order',
-    path: /\/order-pay(?:\/|$)/i,
+    segments: { at: 'anywhere', ways: [['orderpay']] },
     source: 'WooCommerce core: the order-pay endpoint of the checkout page',
     confirmed: true,
   },
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The REST calls that place the order: with the payment, or on their own',
-    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:payment-information|order)(?:\/|$)/i,
+    segments: {
+      at: 'anywhere',
+      ways: [
+        ['v', 'guestcarts', '*', 'paymentinformation|order'],
+        ['v', 'carts', 'mine', 'paymentinformation|order'],
+      ],
+    },
     createsOrder: true,
     source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
     confirmed: true,
@@ -123,14 +170,20 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The REST calls that save an address or a payment method before the order is placed',
-    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:set-payment-information|shipping-information|billing-address)(?:\/|$)/i,
+    segments: {
+      at: 'anywhere',
+      ways: [
+        ['v', 'guestcarts', '*', 'setpaymentinformation|shippinginformation|billingaddress'],
+        ['v', 'carts', 'mine', 'setpaymentinformation|shippinginformation|billingaddress'],
+      ],
+    },
     source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
     confirmed: true,
   },
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The GraphQL mutation that places the order',
-    path: /\/graphql\/?$/i,
+    segments: { at: 'anywhere', ways: [['graphql', '$']] },
     body: /\bplaceOrder\b|\bsetPaymentMethodAndPlaceOrder\b/,
     createsOrder: true,
     source: 'developer.adobe.com/commerce: GraphQL, placeOrder mutation',
@@ -139,7 +192,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Magento 1',
     what: 'The one-page checkout saving the order itself',
-    path: /\/checkout\/onepage\/saveOrder(?:\/|$)/i,
+    segments: { at: 'anywhere', ways: [['checkout', 'onepage', 'saveorder']] },
     createsOrder: true,
     source: 'Magento 1 core: Mage_Checkout_OnepageController, saveOrderAction',
     confirmed: true,
@@ -147,14 +200,14 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Magento 1',
     what: 'The one-page checkout saving an address, a shipping method or a payment method',
-    path: /\/checkout\/onepage\/save/i,
+    segments: { at: 'anywhere', ways: [['checkout', 'onepage', 'save*']] },
     source: 'Magento 1 core: Mage_Checkout_OnepageController, the save actions',
     confirmed: true,
   },
   {
     platform: 'BigCommerce',
     what: 'The storefront call that creates the order from a checkout',
-    path: /\/api\/storefront\/checkouts\/[^/]+\/orders(?:\/|$)/i,
+    segments: { at: 'anywhere', ways: [['api', 'storefront', 'checkouts', '*', 'orders']] },
     createsOrder: true,
     source: 'developer.bigcommerce.com: REST Storefront API, Checkouts, create an order',
     confirmed: true,
@@ -162,14 +215,14 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'BigCommerce',
     what: 'The storefront calls that add an address to a checkout and read or create orders',
-    path: /\/api\/storefront\/(?:orders|checkouts?)(?:\/|$)/i,
+    segments: { at: 'anywhere', ways: [['api', 'storefront', 'orders|checkout|checkouts']] },
     source: 'developer.bigcommerce.com: REST Storefront API, Checkouts and Orders',
     confirmed: true,
   },
   {
     platform: 'BigCommerce',
     what: 'The built-in one-page checkout submitting the order',
-    path: /\/internalapi\/v\d+\/checkout\//i,
+    segments: { at: 'anywhere', ways: [['internalapi', 'v', 'checkout']] },
     createsOrder: true,
     source:
       'Seen in the requests of the BigCommerce optimised one-page checkout; not in the public reference',
@@ -178,14 +231,16 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'PrestaShop',
     what: 'The order (checkout) controller',
-    query: { controller: /^(?:order|order-opc|orderopc)$/i },
+    query: { controller: ['order'] },
     source: 'devdocs.prestashop-project.org: front controllers, OrderController',
     confirmed: true,
   },
   {
     platform: 'PrestaShop',
     what: "A payment module's validation controller, which creates the order",
-    path: /\/module\/[^/]+\/validation(?:\/|$)/i,
+    // The whole path, not segment by segment: the Dispatcher's friendly-address rule puts both words
+    // in one segment (`module-x-validation`), and it decodes the path before cutting it at `?`.
+    pathContains: 'module validation',
     createsOrder: true,
     source: 'devdocs.prestashop-project.org: payment modules, the validation front controller',
     confirmed: true,
@@ -193,7 +248,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'PrestaShop',
     what: "A payment module's validation controller, asked for by parameters, which creates the order",
-    query: { fc: /^module$/i, controller: /^validation$/i },
+    query: { fc: ['module'], controller: ['validation'] },
     createsOrder: true,
     source:
       'devdocs.prestashop-project.org: payment modules, the validation front controller (index.php?fc=module)',
@@ -202,23 +257,15 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Wix',
     what: 'Creating an order from a checkout',
-    path: /\/checkouts?\/[^/]+\/(?:create-?order|createOrder)/i,
+    segments: { at: 'anywhere', ways: [['checkout|checkouts', '*', 'createorder*']] },
     createsOrder: true,
     source: 'dev.wix.com: eCommerce Checkout API, Create Order From Checkout',
     confirmed: true,
   },
   {
-    platform: 'Wix',
-    what: "The site's own checkout and order calls",
-    path: /\/_api\/.*(?:checkout|orders?)(?:[/-]|$)/i,
-    source:
-      'Seen in the requests of Wix stores. The on-site /_api/ addresses are not documented and are matched broadly',
-    confirmed: false,
-  },
-  {
     platform: 'Squarespace',
     what: 'The call that submits the order',
-    path: /\/api\/\d+\/commerce\/orders/i,
+    segments: { at: 'anywhere', ways: [['api', '*', 'commerce', 'orders*']] },
     createsOrder: true,
     source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
     confirmed: false,
@@ -226,8 +273,18 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Squarespace',
     what: 'The checkout page',
-    path: /\/api\/\d+\/commerce\/checkout/i,
+    segments: { at: 'anywhere', ways: [['api', '*', 'commerce', 'checkout*']] },
     source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
+    confirmed: false,
+  },
+  // Last, being the broadest: `_api` is `api` as a skeleton, so this also takes any `/api/` path
+  // whose later segment holds "checkout" or "order". An entry above names its platform first.
+  {
+    platform: 'Wix',
+    what: "The site's own checkout and order calls",
+    segments: { at: 'anywhere', ways: [['api', '**', '~checkout|order']] },
+    source:
+      'Seen in the requests of Wix stores. The on-site /_api/ addresses are not documented and are matched broadly',
     confirmed: false,
   },
 ];
@@ -327,8 +384,120 @@ const BASKET_SEGMENTS = new Set([
   'carrinho',
 ]);
 
+/** The order words as skeletons: `zur-kasse` is `zurkasse`, and a segment's skeleton must equal one. */
+const ORDER_SKELETONS = new Set([...ORDER_SEGMENTS].map(skeleton));
+
+/** Words run together in a segment's skeleton that place or confirm an order: `place-order`, `createOrder`. */
 const ORDER_WORDS =
-  /(?:place|create|submit|complete|confirm|save|finali[sz]e)[-_]?order|order[-_]?(?:create|submit|place|confirm|complete)|payment[-_]?information/i;
+  /(?:place|create|submit|complete|confirm|save|finali[sz]e)order|order(?:create|submit|place|confirm|complete)|paymentinformation/;
+
+/**
+ * Text lower-cased, without accents and with every character that is not a letter deleted: a
+ * hyphen, an underscore, a null byte, `\0`, a digit, a space, a newline, `%` and every other mark.
+ * `zam%C3%B3wienie` decoded is `zamowienie`, and `valid-ation` is `validation`.
+ */
+export function skeleton(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/gi, 'l')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+}
+
+/**
+ * The three readings of a value or a path as its server gives it (decoded once, or as PHP gives a
+ * multipart value): as given, with every `%XX` deleted (as WordPress's `sanitize_text_field` does),
+ * and decoded once more. Each can only be wider than what a server that deletes, cuts or embeds reads.
+ */
+export function readings(given: string): string[] {
+  return [given, given.replace(/%[0-9a-f]{2}/gi, ''), decodedOnce(given)];
+}
+
+/** True when the text holds each word, in order, each after the one before it. */
+function containsInOrder(text: string, words: string): boolean {
+  let from = 0;
+  for (const word of words.split(' ')) {
+    const at = text.indexOf(word, from);
+    if (at < 0) return false;
+    from = at + word.length;
+  }
+  return true;
+}
+
+/** A value matches one of an entry's ways when one of its readings' skeletons holds that way's words. */
+function valueMatches(ways: string[], value: string): boolean {
+  return readings(value).some((reading) => {
+    const letters = skeleton(reading);
+    return ways.some((words) => containsInOrder(letters, words));
+  });
+}
+
+/** A path segment two ways: its plain text, lower-cased and without accents, and its skeleton. */
+interface Segment {
+  plain: string;
+  skeleton: string;
+}
+
+function segmentsOf(parts: string[]): Segment[] {
+  return parts
+    .filter((part) => part !== '')
+    .map((part) => ({ plain: plainText(part), skeleton: skeleton(part) }));
+}
+
+/** Lower-cased and without accents, nothing deleted: how a basket word is recognised. */
+function plainText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/gi, 'l')
+    .toLowerCase();
+}
+
+/**
+ * The path's segments in each reading, split after decoding and before it, so that `%2F` counts
+ * either way. `rawPath` is the path as written in the address.
+ */
+function pathLists(rawPath: string): Segment[][] {
+  const raw = rawPath.split('/');
+  const lists: Segment[][] = [];
+  readings(decodedOnce(rawPath)).forEach((reading, index) => {
+    lists.push(segmentsOf(reading.split('/')));
+    lists.push(segmentsOf(raw.map((part) => readings(decodedOnce(part))[index] ?? part)));
+  });
+  return lists;
+}
+
+function stepMatches(step: string, segment: string): boolean {
+  if (step === '*') return true;
+  if (step === '@locale') return segment.length === 2 || segment.length === 4;
+  if (step.startsWith('~'))
+    return step
+      .slice(1)
+      .split('|')
+      .some((word) => segment.includes(word));
+  return step
+    .split('|')
+    .some((word) => (word.endsWith('*') ? segment.startsWith(word.slice(0, -1)) : segment === word));
+}
+
+function stepsMatch(steps: string[], list: string[], at: number): boolean {
+  const [step, ...rest] = steps;
+  if (step === undefined) return true;
+  if (step === '$') return at === list.length;
+  if (step === '**') {
+    for (let next = at; next <= list.length; next++) if (stepsMatch(rest, list, next)) return true;
+    return false;
+  }
+  const segment = list[at];
+  return segment !== undefined && stepMatches(step, segment) && stepsMatch(rest, list, at + 1);
+}
+
+/** True when one of the rule's ways matches the segments' skeletons, from the start or anywhere. */
+function segmentsMatch(rule: SegmentRule, list: string[]): boolean {
+  const starts = rule.at === 'start' ? [0] : list.map((_, index) => index);
+  return rule.ways.some((way) => starts.some((from) => stepsMatch(way, list, from)));
+}
 
 /** Lower-case, percent-decoded and without accents, so `zam%C3%B3wienie` reads as `zamowienie`. */
 export function plainSegment(segment: string): string {
@@ -338,7 +507,11 @@ export function plainSegment(segment: string): string {
   } catch {
     // Not valid percent-encoding: use it as it is.
   }
-  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/gi, 'l').toLowerCase();
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/gi, 'l')
+    .toLowerCase();
 }
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -526,10 +699,14 @@ export function unreadableForm(body: string | null | undefined, type: string | n
   return formFields(body, type) === null;
 }
 
-/** An address as the shop's server reads it. */
+/** An address read for the table: its path in every reading, and its query's parameters. */
 export interface ReadAddress {
   /** The path, decoded once. */
   path: string;
+  /** The skeleton of the whole path, in each reading. */
+  wholes: string[];
+  /** The path's segments, in each reading, split before decoding and after it. */
+  lists: Segment[][];
   /** The query's parameters in order, each name as PHP gives it and each value decoded once. */
   params: Param[];
   /** The parameters written out again as `name=value&...`, decoded, for the rules known by a body. */
@@ -537,8 +714,8 @@ export interface ReadAddress {
 }
 
 /**
- * Read an address as the shop's server does: the path decoded once, the query split into
- * parameters (`+` is a space) and each decoded once. Null for an address that cannot be read.
+ * Read an address for the table: the path decoded once and in its other readings, the query split
+ * into parameters (`+` is a space) and each decoded once. Null for an address that cannot be read.
  */
 export function readAddress(address: string): ReadAddress | null {
   let url: URL;
@@ -549,8 +726,11 @@ export function readAddress(address: string): ReadAddress | null {
   }
   // A query's name is read as PHP reads it, ending at a null byte, and a value drops one.
   const params = asParams(urlencodedPairs(url.search.slice(1)));
+  const path = decodedOnce(url.pathname);
   return {
-    path: decodedOnce(url.pathname).replaceAll('\0', ''),
+    path: path.replaceAll('\0', ''),
+    wholes: readings(path).map(skeleton),
+    lists: pathLists(url.pathname),
     params,
     query: params.map(([name, value]) => `${name}=${value}`).join('&'),
   };
@@ -568,10 +748,22 @@ function bodyTexts(body: string | null | undefined): string[] {
  * reads both.
  */
 function addressMatches(entry: OrderEndpoint, read: ReadAddress, fields: Param[]): boolean {
-  if (entry.path && !entry.path.test(read.path)) return false;
+  const { segments, pathContains } = entry;
+  if (
+    segments &&
+    !read.lists.some((list) =>
+      segmentsMatch(
+        segments,
+        list.map((s) => s.skeleton),
+      ),
+    )
+  ) {
+    return false;
+  }
+  if (pathContains && !read.wholes.some((whole) => containsInOrder(whole, pathContains))) return false;
   const given = [...read.params, ...fields];
-  for (const [name, value] of Object.entries(entry.query ?? {})) {
-    if (!given.some(([key, said]) => key === name && value.test(said))) return false;
+  for (const [name, ways] of Object.entries(entry.query ?? {})) {
+    if (!given.some(([key, said]) => key === name && valueMatches(ways, said))) return false;
   }
   return true;
 }
@@ -589,7 +781,6 @@ export function orderEndpoint(
   if (READS.has(method.toUpperCase())) return null;
   const read = readAddress(address);
   if (!read) return null;
-  const url = new URL(address);
   const texts = bodyTexts(body);
   const fields = formFields(body, type) ?? [];
   for (const entry of ORDER_ENDPOINTS) {
@@ -599,13 +790,15 @@ export function orderEndpoint(
     return { platform: entry.platform, what: entry.what };
   }
   // Magento adds to the basket at /checkout/cart/add: what comes after a basket word is a basket
-  // action, so only the part of the path after the last one is looked at.
-  const all = url.pathname.split('/').filter(Boolean).map(plainSegment);
-  let from = 0;
-  for (const [index, segment] of all.entries()) if (BASKET_SEGMENTS.has(segment)) from = index + 1;
-  const segments = all.slice(from);
-  if (segments.some((segment) => ORDER_SEGMENTS.has(segment) || ORDER_WORDS.test(segment))) {
-    return { platform: 'any shop', what: 'An address whose path names a checkout, an order or a payment' };
+  // action, so only the part of the path after the last one is looked at. A basket word is known by
+  // its plain text, never loosely: reading more segments as the basket would hide order words.
+  for (const list of read.lists) {
+    let from = 0;
+    for (const [index, segment] of list.entries()) if (BASKET_SEGMENTS.has(segment.plain)) from = index + 1;
+    const after = list.slice(from);
+    if (after.some(({ skeleton: s }) => ORDER_SKELETONS.has(s) || ORDER_WORDS.test(s))) {
+      return { platform: 'any shop', what: 'An address whose path names a checkout, an order or a payment' };
+    }
   }
   return null;
 }

@@ -591,14 +591,25 @@ describe('the documents', () => {
       "a PrestaShop payment module's validation controller, which creates it on a plain read",
     );
     expect(orderCreatingEndpoint('https://shop.example/module/ps_wirepayment/validation')).not.toBeNull();
-    // It is read as the shop's server reads it, and the examples the rule gives are that controller.
+    // It is matched loosely, so that no server's rewriting hides it, and the rule says what that costs.
     expect(flat).toContain(
-      "An address is read as the shop's server reads it: the path decoded once, the query parameter by parameter in any order, and neither by case.",
+      "Addresses are matched loosely, so that however a shop's server rewrites an address, an order address is refused: the path and each parameter's value are read decoded once, with every `%XX` deleted, and decoded twice, and compared by their letters alone, in any order of parameters and any case.",
     );
-    for (const example of ['?controller=validation&fc=module', '/module/x/%76alidation']) {
+    expect(flat).toContain(
+      'An address that merely contains such a word may be refused as well, such as a module controller named `emailvalidation`.',
+    );
+    expect(flat).not.toContain("read as the shop's server reads it");
+    for (const example of [
+      '?controller=valid-ation&fc=module',
+      '/module/x/%76alidation',
+      '/module/x/module-x-validation',
+    ]) {
       expect(flat).toContain(`\`${example}\``);
       expect(orderCreatingEndpoint(`https://shop.example${example}`), example).not.toBeNull();
     }
+    expect(
+      orderCreatingEndpoint('https://shop.example/index.php?fc=module&controller=emailvalidation'),
+    ).not.toBeNull();
     // Names as PHP reads them, and a form's fields, which the code reads as parameters.
     expect(flat).toContain(
       "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as forms, a multipart form is read only in the exact shape a browser writes, and any other body is read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type holds a comma (two types), is refused, and logged as `unreadable_form_refused`. A body the browser does not show the harness is not read: the request is sent on with an empty body instead (see the limits below).",
