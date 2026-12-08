@@ -822,6 +822,20 @@ describe('a judge model that gives no clear yes or no: the run has no result', (
       `The call to openai/judge failed. ${NOT_THE_SITE} The openai request failed with status 429.`,
     ],
     [
+      'the call to the model is refused (401): the key was rejected',
+      { status: 401, type: 'application/json', body: '{"error":{"message":"PROVIDER-TEXT"}}' },
+      `The call to openai/judge failed. ${NOT_THE_SITE} The openai provider rejected the key.`,
+    ],
+    [
+      'the call to the model is refused (403): a sentence true whatever the reason, and nothing the provider said',
+      {
+        status: 403,
+        type: 'application/json',
+        body: '{"errors":[{"message":"PROVIDER-TEXT not on your plan","code":5035}]}',
+      },
+      `The call to openai/judge failed. ${NOT_THE_SITE} The openai provider refused the request (HTTP 403): the key may lack permission for this model, or the account's plan may not include it.`,
+    ],
+    [
       'the model declines',
       answer({ refusal: 'I cannot help with that.' }),
       `openai/judge declined to answer. ${NOT_THE_SITE}`,
@@ -1202,6 +1216,30 @@ describe('a step that throws is an error result, never an unhandled rejection', 
     } finally {
       process.off('unhandledRejection', note);
     }
+  });
+
+  // What a refused model call leaves in a run's result: the cloud matches its faults on this text.
+  test.each<[number, string]>([
+    [401, 'The model call failed: The openai provider rejected the key.'],
+    [
+      403,
+      "The model call failed: The openai provider refused the request (HTTP 403): the key may lack permission for this model, or the account's plan may not include it.",
+    ],
+  ])('two model calls refused with %i in a row', async (status, error) => {
+    const model = await site(() => ({
+      status,
+      type: 'application/json',
+      body: '{"errors":[{"message":"PROVIDER-TEXT","code":5035}]}',
+    }));
+    const journey = demoJourney({ baseUrl: store.url, fault: 'none' });
+    const result = await runOnce(
+      journey,
+      { harness: 'playwright', model: 'openai/refused' },
+      options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' } }),
+    );
+    expect(result).toMatchObject({ status: 'error', ended_by: 'error', checks: [], cause: null });
+    expect(result.error).toBe(error);
+    expect(result.steps[0]?.note).toBe(error);
   });
 
   test('a page that makes looking at it throw', async () => {

@@ -132,7 +132,7 @@ export function createOpenAiClient(
       }
       if (res.status === 401 || res.status === 403) {
         await res.body?.cancel();
-        throw new ModelAuthError(provider, endpoint.keyEnv);
+        throw new ModelAuthError(provider, endpoint.keyEnv, res.status === 403 ? 403 : 401);
       }
       if (!res.ok) {
         await res.body?.cancel();

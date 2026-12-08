@@ -13,14 +13,26 @@ export interface ProviderPreset {
   docsUrl: string;
 }
 
-/** Raised when a provider rejects the key. Names the environment variable, never its value. */
+/**
+ * Raised when a provider refuses a call: a 401 rejects the key, and a 403 refuses the request, which
+ * the key's permissions or the account's plan can cause (Workers AI answers 403 for a model the plan
+ * does not include). Names the environment variable, never its value, and repeats nothing the provider
+ * said: the reply's body is discarded.
+ */
 export class ModelAuthError extends Error {
   readonly keyEnv: string | null;
+  readonly status: 401 | 403;
 
-  constructor(provider: string, keyEnv: string | null) {
-    super(`The ${provider} provider rejected the key${keyEnv ? ` in ${keyEnv}` : ''}.`);
+  constructor(provider: string, keyEnv: string | null, status: 401 | 403 = 401) {
+    const key = `the key${keyEnv ? ` in ${keyEnv}` : ''}`;
+    super(
+      status === 403
+        ? `The ${provider} provider refused the request (HTTP 403): ${key} may lack permission for this model, or the account's plan may not include it.`
+        : `The ${provider} provider rejected ${key}.`,
+    );
     this.name = 'ModelAuthError';
     this.keyEnv = keyEnv;
+    this.status = status;
   }
 }
 

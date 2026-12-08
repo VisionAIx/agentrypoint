@@ -81,7 +81,11 @@ export function createAnthropicClient(
           error instanceof Anthropic.AuthenticationError ||
           error instanceof Anthropic.PermissionDeniedError
         ) {
-          throw new ModelAuthError('anthropic', endpoint.keyEnv);
+          throw new ModelAuthError(
+            'anthropic',
+            endpoint.keyEnv,
+            error instanceof Anthropic.PermissionDeniedError ? 403 : 401,
+          );
         }
         if (error instanceof Anthropic.APIConnectionTimeoutError) {
           throw new ModelRequestError(

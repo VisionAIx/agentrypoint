@@ -247,6 +247,42 @@ describe('OpenAI-compatible client', () => {
     await expect(custom.complete(request)).rejects.toBeInstanceOf(ModelAuthError);
   });
 
+  it('says a 401 rejected the key, and a 403 refused the request for either reason, repeating nothing the provider said', async () => {
+    const custom = createModelClientWithTuning(
+      'custom/m',
+      { MODEL_BASE_URL: base, MODEL_API_KEY: 'SECRET-ENV-VALUE' },
+      undefined,
+      fast,
+    );
+    handler = (_s, res) => json(res, 401, { error: { message: 'PROVIDER-TEXT bad key' } });
+    const rejected = await custom.complete(request).catch((e: unknown) => e);
+    expect(rejected).toBeInstanceOf(ModelAuthError);
+    expect((rejected as ModelAuthError).status).toBe(401);
+    expect((rejected as Error).message).toBe('The custom provider rejected the key in MODEL_API_KEY.');
+
+    // Workers AI answers 403 for a model the account's plan does not include: the key is not at fault.
+    handler = (_s, res) =>
+      json(res, 403, { errors: [{ message: 'PROVIDER-TEXT not on your plan', code: 5035 }] });
+    const refused = await custom.complete(request).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ModelAuthError);
+    expect((refused as Error).name).toBe('ModelAuthError');
+    expect((refused as ModelAuthError).status).toBe(403);
+    expect((refused as Error).message).toBe(
+      "The custom provider refused the request (HTTP 403): the key in MODEL_API_KEY may lack permission for this model, or the account's plan may not include it.",
+    );
+    // Through a proxy there is no setting to name.
+    const proxied = await viaOverride('openai/m')
+      .complete(request)
+      .catch((e: unknown) => e);
+    expect((proxied as Error).message).toBe(
+      "The openai provider refused the request (HTTP 403): the key may lack permission for this model, or the account's plan may not include it.",
+    );
+    for (const error of [rejected, refused, proxied]) {
+      expect((error as Error).message).not.toContain('PROVIDER-TEXT');
+      expect((error as Error).message).not.toContain('SECRET');
+    }
+  });
+
   it('retries once on 429 and on 5xx, then reports the status without secrets', async () => {
     handler = (_s, res, n) => (n === 1 ? json(res, 429, {}) : json(res, 200, chat({ content: 'ok' })));
     expect((await viaOverride('openai/m').complete(request)).text).toBe('ok');
@@ -384,7 +420,18 @@ describe('Anthropic client', () => {
       .complete(request)
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ModelAuthError);
+    expect((err as Error).message).toBe('The anthropic provider rejected the key.');
     expect((err as Error).message).not.toContain('SECRET-KEY-VALUE');
+
+    handler = (_s, res) =>
+      json(res, 403, { type: 'error', error: { type: 'permission_error', message: 'PROVIDER-TEXT' } });
+    const denied = await viaOverride('anthropic/m')
+      .complete(request)
+      .catch((e: unknown) => e);
+    expect(denied).toBeInstanceOf(ModelAuthError);
+    expect((denied as Error).message).toBe(
+      "The anthropic provider refused the request (HTTP 403): the key may lack permission for this model, or the account's plan may not include it.",
+    );
 
     seen = [];
     handler = (_s, res) => json(res, 500, { type: 'error', error: { type: 'api_error', message: 'boom' } });
