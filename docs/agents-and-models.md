@@ -65,7 +65,9 @@ A model is named `provider/model`, for example `openai/<model name>`. Only the f
 separates the two, so a model name may contain slashes of its own.
 
 The default model is the one named in the `AGENTRYPOINT_MODEL` setting. An agent uses it when its
-`model` is left out, or is `default` or `any-openai-compatible`.
+`model` is left out, or is `default` or `any-openai-compatible`. On Cloudflare Workers AI the
+documented default is `workers-ai/@cf/openai/gpt-oss-120b`, the model that did best in the engine's
+own runs on its demo store: see [Model notes](model-notes.md).
 
 Settings are read from the environment, and `agentrypoint run` also reads a `.env` file in the
 folder it is run from. Never commit that file.

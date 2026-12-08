@@ -765,6 +765,19 @@ describe('the documents', () => {
     );
   });
 
+  test('model notes: the documented default is the one the other pages name, on a provider the engine has', () => {
+    const notes = raw('model-notes.md');
+    const chosen = /\*\*Documented default:\*\* `([^`]+)`/.exec(notes)?.[1] ?? '';
+    expect(Object.keys(PROVIDERS)).toContain(chosen.slice(0, chosen.indexOf('/')));
+    expect(doc('agents-and-models.md').replace(/\s+/g, ' ')).toContain(
+      `the documented default is \`${chosen}\``,
+    );
+    expect(read(join(ROOT, '.env.example'))).toContain(`(for example ${chosen};`);
+    // What the runs cannot show is said, and so is why a model was not tested.
+    expect(notes.replace(/\s+/g, ' ')).toContain('say nothing about how any model does on other stores');
+    expect(notes).toContain('not available on the Workers Free plan (HTTP 403, Cloudflare code 5035)');
+  });
+
   test('prose is wrapped: no line outside a table or a code block runs past 110 characters', () => {
     for (const name of [...NAMES, '../README.md']) {
       let code = false;
