@@ -11,8 +11,9 @@ The engine has no default model of its own apart from Claude's: to use this one,
 ## The comparison of 8 December 2026
 
 - **What was run.** The demo store with no fault: add a blue t-shirt in size M to the basket and reach
-  the payment page, stopping before payment. The generic agent, five runs per model, one run at a time,
-  between 04:53 and 05:03 UTC.
+  the payment page, stopping before payment. The generic agent, one run at a time, between 04:53 and
+  05:03 UTC: five runs each for gpt-oss-120b and Mistral Small 3.1, one for Qwen 3.8 27B, and one for
+  GLM 5.3, which was not completed.
 - **Engine.** Commit `34e686b`, Node.js 24.21.0, Chromium 159. The default tuning: a step may take 30
   seconds, and the journey allows the agent 20 steps.
 - **Command.** From the root of the repository, once per run:
@@ -21,11 +22,11 @@ The engine has no default model of its own apart from Claude's: to use this one,
   AGENTRYPOINT_STEP_TIMEOUT_SECONDS=30 node --env-file=<your .env> packages/cli/src/bin.ts run --demo --fault none --model <reference> --runs 1 --out <folder>
   ```
 
-  Each model's first run was a smoke run, made to measure its cost before the rest. It counts as run 1
-  of 5: the same command, the same engine commit and the same settings as the other four. Those were
-  made one at a time as well, so that the account's use could be checked before each one.
+  Each model's first run was a smoke run, made to measure its cost before the rest. It counts as the
+  model's first run: the same command, the same engine commit and the same settings as the others.
+  Those were made one at a time as well, so that the account's use could be checked before each one.
 - **Account.** The Cloudflare account used is on the Workers Free plan, so GLM 5.3, which that plan
-  does not include, was not tested.
+  does not include, could not be tested: its one run was refused.
 
 ## Results
 
@@ -37,7 +38,7 @@ completed is in neither number.
 | gpt-oss-120b      | `workers-ai/@cf/openai/gpt-oss-120b`                      | 5      | 0      | 0             | 5 of 5                      | 10           | 21.0           | 57,298  | 406                       |
 | Mistral Small 3.1 | `workers-ai/@cf/mistralai/mistral-small-3.1-24b-instruct` | 2      | 3      | 0             | 2 of 5                      | 20           | 19.7           | 134,995 | 869                       |
 | Qwen 3.8 27B      | `workers-ai/@cf/qwen/qwen3.8-27b`                         | 1      | 0      | 0             | 1 of 1 (four runs not made) | 10           | 28.9           | 17,277  | 976                       |
-| GLM 5.3           | `workers-ai/@cf/zai-org/glm-5.3`                          | –      | –      | –             | –                           | –            | –              | 0       | –                         |
+| GLM 5.3           | `workers-ai/@cf/zai-org/glm-5.3`                          | 0      | 0      | 1             | –                           | –            | –              | 0       | –                         |
 
 - **GLM 5.3:** not available on the Workers Free plan (HTTP 403, Cloudflare code 5035). No pass rate
   is given for it.
@@ -81,4 +82,4 @@ From Cloudflare's Workers AI pricing page, read on 8 December 2026:
   run.
 - It is the documented default, and it passed at least 4 of 5.
 
-Five runs on the demo store say nothing about how any model does on other stores.
+Runs on the demo store say nothing about how any model does on other stores.

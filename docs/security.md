@@ -385,8 +385,9 @@ and recorded and the third must work.
   `body_sent_empty`): a page that streams a body to its own site gets an empty one. A shop may
   answer such a request with a 307 or 308 redirect, which repeats the body. If the request is typed
   as a form (`application/x-www-form-urlencoded` or `multipart/form-data`), or its type holds a
-  comma, that redirect is refused, and the journey stops there. One with no type, or a type that is
-  not a form's, goes on, and PHP reads no fields from it.
+  comma, that redirect is refused and the request goes no further. If it was a navigation, the step
+  is recorded as blocked, and the run goes on. One with no type, or a type that is not a form's,
+  goes on, and PHP reads no fields from it.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what

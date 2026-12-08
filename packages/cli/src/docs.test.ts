@@ -658,9 +658,11 @@ describe('the documents', () => {
       ' ',
     );
     expect(limits).toContain(
-      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one. A shop may answer such a request with a 307 or 308 redirect, which repeats the body. If the request is typed as a form (\`application/x-www-form-urlencoded\` or \`multipart/form-data\`), or its type holds a comma, that redirect is refused, and the journey stops there. One with no type, or a type that is not a form's, goes on, and PHP reads no fields from it.`,
+      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one. A shop may answer such a request with a 307 or 308 redirect, which repeats the body. If the request is typed as a form (\`application/x-www-form-urlencoded\` or \`multipart/form-data\`), or its type holds a comma, that redirect is refused and the request goes no further. If it was a navigation, the step is recorded as blocked, and the run goes on. One with no type, or a type that is not a form's, goes on, and PHP reads no fields from it.`,
     );
     expect(limits).not.toContain('which repeats the body, has that redirect refused');
+    // A refused navigation is a blocked step, and the run goes on: nothing stops the journey.
+    expect(limits).not.toContain('the journey stops there');
     expect(limits).not.toContain('A form with no fields is refused');
     // The proxy cannot tell what started a read that escaped interception, such as a prefetch over
     // http:, so it does not refuse one for reaching an address that creates an order.
@@ -818,6 +820,25 @@ describe('the documents', () => {
     // What the runs cannot show is said, and so is why a model was not tested.
     expect(notes.replace(/\s+/g, ' ')).toContain('say nothing about how any model does on other stores');
     expect(notes).toContain('not available on the Workers Free plan (HTTP 403, Cloudflare code 5035)');
+    // How many runs each model had, and the table counts every one of them, completed or not.
+    expect(notes.replace(/\s+/g, ' ')).toContain(
+      'five runs each for gpt-oss-120b and Mistral Small 3.1, one for Qwen 3.8 27B, and one for GLM 5.3, which was not completed.',
+    );
+    expect(notes).not.toContain('five runs per model');
+    const made: Record<string, number> = {
+      'gpt-oss-120b': 5,
+      'Mistral Small 3.1': 5,
+      'Qwen 3.8 27B': 1,
+      'GLM 5.3': 1,
+    };
+    for (const [model, runs] of Object.entries(made)) {
+      const row = notes.split('\n').find((line) => line.startsWith(`| ${model} `)) ?? '';
+      const [passed = 0, failed = 0, notCompleted = 0] = row
+        .split('|')
+        .slice(3, 6)
+        .map((cell) => Number(cell.trim()));
+      expect(passed + failed + notCompleted, model).toBe(runs);
+    }
   });
 
   test('prose is wrapped: no line outside a table or a code block runs past 110 characters', () => {
