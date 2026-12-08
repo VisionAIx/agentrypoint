@@ -88,15 +88,23 @@ export interface EgressOptions {
   hosts?: HostChecker;
   /** How long an origin may stay silent on a plain request. Sixty seconds unless set. */
   upstreamTimeoutMs?: number;
+  /** How long a tunnel may stay silent before what it carries is known. Sixty seconds unless set. */
+  peekTimeoutMs?: number;
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
 /** How long an origin may stay silent on a plain request before the proxy gives up on it. */
 const UPSTREAM_TIMEOUT_MS = 60_000;
 const MAX_LOG = 2000;
-/** How much of a tunnel's first bytes are read to tell what it carries, and for how long. */
+/** How much of a tunnel's first bytes are read to tell what it carries. */
 const PEEK_LIMIT = 16 * 1024;
-const PEEK_TIMEOUT_MS = 10_000;
+/**
+ * How long a tunnel may stay silent before it is closed: as long as an origin may. Nothing is
+ * dialled until the first bytes are read, so a silent tunnel costs one idle socket; closing a late
+ * one breaks the page, and on a busy machine the browser's first bytes have been seen to come
+ * 10 to 20 seconds late.
+ */
+const PEEK_TIMEOUT_MS = UPSTREAM_TIMEOUT_MS;
 /** How long a refused WebSocket's page end stays open, to read what the page tries to send. */
 const REFUSED_SOCKET_MS = 1500;
 const MAX_MESSAGE = 64 * 1024;
@@ -136,7 +144,11 @@ type Carried = { kind: 'tls'; bytes: Buffer } | { kind: 'http'; head: RequestHea
  * Read a tunnel's first bytes, enough to tell TLS from plain HTTP from anything else. Null if the
  * browser closed the tunnel first. The client is left paused, with nothing it sent lost.
  */
-function carried(client: Duplex, head: Buffer): Promise<{ carried: Carried; bytes: Buffer } | null> {
+function carried(
+  client: Duplex,
+  head: Buffer,
+  timeoutMs: number,
+): Promise<{ carried: Carried; bytes: Buffer } | null> {
   return new Promise((resolve) => {
     let bytes = head;
     let settled = false;
@@ -171,7 +183,13 @@ function carried(client: Duplex, head: Buffer): Promise<{ carried: Carried; byte
       look();
     };
     const onClose = (): void => finish(null);
-    const timer = setTimeout(() => finish({ carried: { kind: 'other' }, bytes }), PEEK_TIMEOUT_MS);
+    // A timer is served before the sockets in each turn of the event loop. When the process was
+    // held up for longer than the wait (a busy machine), bytes that came in time are still unread
+    // when it fires: they are read first, and only a tunnel with nothing by then is silent.
+    const timer = setTimeout(
+      () => setImmediate(() => finish({ carried: { kind: 'other' }, bytes })),
+      timeoutMs,
+    );
     client.on('data', onData);
     client.once('close', onClose);
     look();
@@ -371,6 +389,7 @@ function replyHead(response: IncomingMessage): { status: number; headers: string
 export async function startEgressProxy(options: EgressOptions): Promise<EgressProxy> {
   const hosts = options.hosts ?? new HostChecker({ allowLocalhost: options.allowLocalhost });
   const upstreamTimeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_TIMEOUT_MS;
+  const peekTimeoutMs = options.peekTimeoutMs ?? PEEK_TIMEOUT_MS;
   const connections: EgressConnection[] = [];
   const sockets = new Set<Duplex>();
   const agent = new PinnedAgent({ keepAlive: true, timeout: upstreamTimeoutMs });
@@ -506,7 +525,7 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     }
     if (client.destroyed) return;
     client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    const first = await carried(client, head);
+    const first = await carried(client, head, peekTimeoutMs);
     if (!first || client.destroyed) {
       client.destroy();
       return;

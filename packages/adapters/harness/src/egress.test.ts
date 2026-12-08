@@ -255,6 +255,83 @@ describe('egress proxy: tunnels', () => {
     expect((await tunnel(proxy, 'no-port')).status).toBe(0);
     expect((await tunnel(proxy, '127.0.0.1:99999')).status).toBe(0);
   });
+
+  // On a loaded machine the proxy's process can be held up for longer than it waits for a tunnel's
+  // first bytes. The bytes arrive in time, but the wait's timer runs before they are read: the
+  // tunnel was closed as silent, and a page's socket died with it (the flaky channels test).
+  test('first bytes that arrived while the proxy was held up are read, not taken for silence', async () => {
+    const up = await upstream();
+    const proxy = await startEgressProxy({ allowLocalhost: true, peekTimeoutMs: 200 });
+    cleanups.push(() => proxy.close());
+    const opened = await tunnel(proxy, `127.0.0.1:${up.port}`);
+    expect(opened.status).toBe(200);
+    if (opened.status !== 200) return;
+    const reply = new Promise<string>((resolve) => {
+      let text = '';
+      opened.socket.on('data', (chunk: Buffer) => {
+        text += chunk.toString('utf8');
+        if (text.includes('upstream saw')) resolve(text);
+      });
+      opened.socket.on('close', () => resolve(text));
+      opened.socket.on('error', () => resolve(text));
+    });
+    opened.socket.write(`GET /held-up HTTP/1.1\r\nHost: 127.0.0.1:${up.port}\r\nConnection: close\r\n\r\n`);
+    // Hold the process up past the wait, as a busy machine does. The bytes reach the proxy meanwhile.
+    const until = Date.now() + 600;
+    while (Date.now() < until) {
+      // Busy: no timer and no socket is served.
+    }
+    expect(await reply).toContain('upstream saw GET /held-up');
+    opened.socket.destroy();
+    expect(proxy.connections).toEqual([
+      { via: 'tunnel', host: '127.0.0.1', port: up.port, outcome: 'allowed' },
+    ]);
+  });
+
+  // On the same machine the browser's own sending is held up as long: a tunnel that is late to
+  // speak is not a dead one, and closing it is what dropped the page's socket.
+  test('a tunnel is given as long to say what it carries as an origin is given to answer', async () => {
+    const up = await upstream();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { proxy } = await proxyWith({ allowLocalhost: true });
+      const opened = await tunnel(proxy, `127.0.0.1:${up.port}`);
+      expect(opened.status).toBe(200);
+      if (opened.status !== 200) return;
+      // Fifty-nine seconds of silence, then the request.
+      vi.advanceTimersByTime(59_000);
+      await new Promise((resolve) => setImmediate(resolve));
+      const reply = new Promise<string>((resolve) => {
+        let text = '';
+        opened.socket.on('data', (chunk: Buffer) => {
+          text += chunk.toString('utf8');
+          if (text.includes('upstream saw')) resolve(text);
+        });
+        opened.socket.on('close', () => resolve(text));
+        opened.socket.on('error', () => resolve(text));
+      });
+      opened.socket.write(`GET /late HTTP/1.1\r\nHost: 127.0.0.1:${up.port}\r\nConnection: close\r\n\r\n`);
+      expect(await reply).toContain('upstream saw GET /late');
+      opened.socket.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a tunnel that stays silent past the wait is still closed', async () => {
+    const up = await upstream();
+    const proxy = await startEgressProxy({ allowLocalhost: true, peekTimeoutMs: 200 });
+    cleanups.push(() => proxy.close());
+    const opened = await tunnel(proxy, `127.0.0.1:${up.port}`);
+    expect(opened.status).toBe(200);
+    if (opened.status !== 200) return;
+    const began = Date.now();
+    opened.socket.on('error', () => undefined);
+    await new Promise<void>((resolve) => opened.socket.on('close', () => resolve()));
+    expect(Date.now() - began).toBeLessThan(5000);
+    expect(up.seen).toEqual([]);
+    expect(proxy.connections.at(-1)?.outcome).toBe('blocked');
+  });
 });
 
 describe('egress proxy: lifecycle', () => {
