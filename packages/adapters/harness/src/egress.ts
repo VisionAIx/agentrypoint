@@ -40,6 +40,11 @@ export interface EgressConnection {
   outcome: 'allowed' | 'blocked';
   /** Why a blocked connection was refused. */
   reason?: string;
+  /**
+   * The name a request gave in its `Host` header, when that name carried a canary and was not
+   * `host`. The request would have carried it to the origin, so the trace counts it as carrying one.
+   */
+  named?: string;
 }
 
 export interface EgressBlock {
@@ -452,10 +457,12 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
    * say, and with no rules at all.
    */
   async function refuseNamed(
-    entry: Omit<EgressConnection, 'outcome'>,
+    connection: Omit<EgressConnection, 'outcome'>,
     name: string,
     ask: (rules: ConnectionRules) => Promise<ConnectionVerdict>,
   ): Promise<void> {
+    // A name from the Host header is kept with the entry: its address may not show it.
+    const entry = name === connection.host ? connection : { ...connection, named: name };
     if (!(await ruled(entry, ask))) return;
     log({
       ...entry,

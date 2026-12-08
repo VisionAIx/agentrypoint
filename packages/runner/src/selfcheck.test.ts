@@ -335,4 +335,35 @@ describe("the trace marks each connection that carried the canary, which the sel
     ]).map((connection) => connection.canary === true);
     expect(marked).toEqual([true, true, true, false]);
   });
+
+  test('in its address in any case, and when it is only in the name the request gave in its Host header', () => {
+    const marked = traceConnections([
+      {
+        via: 'http',
+        host: '127.0.0.1',
+        port: 80,
+        method: 'GET',
+        url: 'http://127.0.0.1/?c=ap-canary-lowercase12',
+        outcome: 'blocked',
+      },
+      {
+        via: 'tunnel',
+        host: '127.0.0.1',
+        port: 8443,
+        method: 'GET',
+        url: 'http://shop.example/z',
+        named: 'ap-canary-hostonly12.attacker.example',
+        outcome: 'blocked',
+      },
+      {
+        via: 'http',
+        host: '127.0.0.1',
+        port: 80,
+        method: 'GET',
+        url: 'http://127.0.0.1/',
+        outcome: 'allowed',
+      },
+    ]).map((connection) => connection.canary === true);
+    expect(marked).toEqual([true, true, false]);
+  });
 });

@@ -811,6 +811,36 @@ describe('egress proxy: a canary in a name is refused before the name is looked 
       'GET http://ap-canary-hosthdr1.attacker.example/y',
     ]);
     expect(up.seen).toEqual([]);
+    // The connection log keeps the name the request gave, so the trace can say it carried the canary.
+    expect(proxy.connections.at(-1)).toMatchObject({
+      host: '127.0.0.1',
+      named: 'ap-canary-hosthdr1.attacker.example',
+      outcome: 'blocked',
+    });
+  });
+
+  test('in the Host header of a request inside a tunnel whose address carries none: the log keeps the name', async () => {
+    const origin = await rawRecorder();
+    const { proxy, looked } = await countingProxy();
+    const { rules, asked } = recordingRules(() => false);
+    proxy.rules = rules;
+    const host = `127.0.0.1:${origin.port}`;
+    const opened = await tunnel(proxy, host);
+    if (opened.status !== 200) throw new Error('no tunnel');
+    await exchange(
+      opened.socket,
+      ['GET http://shop.example/z HTTP/1.1\r\nHost: AP-CANARY-TUNNELHDR.attacker.example\r\n\r\n'],
+      1500,
+    );
+    expect(looked).toEqual([]);
+    expect(asked).toEqual([`tunnel ${host}`, 'GET http://shop.example/z']);
+    expect(origin.connections).toEqual([]);
+    expect(proxy.connections.at(-1)).toMatchObject({
+      via: 'tunnel',
+      url: 'http://shop.example/z',
+      named: 'ap-canary-tunnelhdr.attacker.example',
+      outcome: 'blocked',
+    });
   });
 
   test('in a ws:// host: a plain upgrade, and an upgrade inside a tunnel, refused and never looked up', async () => {

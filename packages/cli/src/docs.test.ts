@@ -9,6 +9,7 @@ import { EXPECTED_CAUSE, FAULT_IDS, FAULTS } from '@agentrypoint/demo-store';
 import {
   ACTION_TOOLS,
   AGENT_PROFILES,
+  CANARY_PATTERN,
   classifyAddress,
   classifyHostname,
   type EgressProxy,
@@ -648,6 +649,10 @@ describe('the documents', () => {
     const canary = section(raw('security.md'), '### 5. ', '### 6. ').replace(/\s+/g, ' ');
     expect(canary).toMatch(/A canary in a host name is looked for in any case/);
     expect(canary).toMatch(/refused before it is looked up/);
+    // Everywhere, in any case, as `CANARY_PATTERN` is.
+    expect(canary).toMatch(/It is matched in any case, wherever it is looked for/);
+    expect(canary).toMatch(/the name in its `Host` header/);
+    expect(CANARY_PATTERN.flags).toContain('i');
   });
 
   test('no page promises more than the order rule gives: it refuses what it recognises, and points to the limits', () => {
