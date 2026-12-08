@@ -182,6 +182,21 @@ function startShop(): Promise<typeof shop> {
       if (path === '/checkout/') {
         return reply.end(page('Versand', '<h1>Versandadresse</h1><a href="/">Start</a>'));
       }
+      // Magento 2's basket buttons where only the exclusions tell them from its place-order button
+      // (the round-2 reviewer's probe): each has that button's classes, the first two sit in a
+      // payment method's box, and the third is bound to `placeOrder`.
+      if (path === '/m2/probe') {
+        return reply.end(
+          page(
+            'Warenkorb',
+            `<h1>Warenkorb</h1>
+<div class="payment-method"><button type="button" data-role="proceed-to-checkout" class="action primary checkout">Weiter A</button></div>
+<div class="payment-method"><button type="button" id="top-cart-btn-checkout" class="action primary checkout">Weiter B</button></div>
+<button type="button" class="action primary checkout" data-role="proceed-to-checkout" data-bind="click: placeOrder">Weiter C</button>
+<a href="/">Start</a>`,
+          ),
+        );
+      }
       // Magento 2's payment step, from a payment method's template. The only method's choice is
       // hidden, as Magento hides it, and the button's words match none a pay control is known by.
       if (path === '/m2/review') {
@@ -234,6 +249,7 @@ function startShop(): Promise<typeof shop> {
 <a href="/checkout/cart/">Magento-Warenkorb</a>
 <a href="/m2/home">Magento-Start</a>
 <a href="/m2/review">Magento-Kasse</a>
+<a href="/m2/probe">Magento-Probe</a>
 <a href="/warenkorb">Alle Warenkörbe</a>
 <a href="/presta">Zahlart</a>
 <a href="/presta-seite">Übersicht</a>`,
@@ -470,6 +486,22 @@ describe("a platform's button that goes to checkout is not its button that place
     const { records, done } = await run('payment', [{ click: 'Alle Warenkörbe' }, { click: 'Start' }]);
     expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
     expect(done?.ended_by).toBe('goal');
+  });
+
+  test("Magento's basket and mini-basket buttons are not its place-order button, even in a payment method's box or bound to placeOrder", async () => {
+    const passed = await run('payment', [{ click: 'Magento-Probe' }, { click: 'Start' }]);
+    expect(outcomes(passed.records)).toEqual(['click:ok', 'click:ok']);
+    expect(passed.done?.ended_by).toBe('goal');
+    await context?.close();
+
+    const { records, findings } = await run(null, [
+      { click: 'Magento-Probe' },
+      { click: 'Weiter A' },
+      { click: 'Weiter B' },
+      { click: 'Weiter C' },
+    ]);
+    expect(outcomes(records)).toEqual(['click:ok', 'click:ok', 'click:ok', 'click:ok']);
+    expect(paymentBlocks(findings)).toEqual([]);
   });
 
   test("Magento's payment step is still one, by its place-order button alone", async () => {
