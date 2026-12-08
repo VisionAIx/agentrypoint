@@ -12,9 +12,10 @@ export interface BasketLine {
 }
 
 /**
- * A basket as the page shows it. `items` holds the text of each of its items when the page says
- * where one ends and the next begins (a list, a table, or repeated blocks of one class); otherwise
- * it is empty and each line of `text` is read on its own.
+ * A basket as the page shows it: `text` is the whole of the region shown, and `items` holds the
+ * text of each element the page marks as an item (a list or table row, or one of repeated blocks of
+ * one class), which may be something else, such as a breadcrumb. See `basketItems` for how they
+ * are read.
  */
 export interface BasketRegion {
   text: string;
@@ -315,9 +316,7 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
   }
   const via = `Read from the visible page (${read.context === 'address' ? 'a basket page' : 'a basket region'}), not from the store's basket data`;
   const found = read.regions.some((region) =>
-    (region.items.length > 0 ? region.items : region.text.split(/\r?\n/)).some((item) =>
-      itemMatches(item, want),
-    ),
+    basketItems(region, want).some((item) => itemMatches(item, want)),
   );
   if (!found) {
     return {
@@ -334,10 +333,59 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
   return { passed: true, detail: `${via}: found.` };
 }
 
+/** A line that names a total of the basket, such as "Subtotal: £20.00" or "Zwischensumme". */
+const TOTAL = /(?:^|[^\p{L}])(?:sub-?\s?)?totale?(?:$|[^\p{L}])|totaal|summe|gesamt/iu;
+/** A line that is a detail given as "label: value", such as "Size: M" or "Colour: Blue". */
+const LABELLED = /^\p{L}[\p{L} .'’-]{0,24}:\s*\S/u;
+/** A line that starts with the name of an option or a quantity, such as "Size L", "Qty 2" or "Size". */
+const OPTION =
+  /^(?:size|colou?r|qty|quantity|style|fit|length|width|variant|option|größe|grösse|farbe|menge|anzahl|taille|couleur|quantité|talla|cantidad|taglia|colore|quantità|maat|kleur|aantal|storlek|färg|antal)(?:$|[^\p{L}])/iu;
+/** A line with no letters at all: a price, a quantity, a number size, a sign. */
+const NO_LETTERS = /^[^\p{L}]+$/u;
+
 /**
- * One item of the basket, or one line of it when the page does not say where items end: the text
- * must appear in it, and a size must be a standalone token in the same item (apostrophes belong to
- * words). A size is never taken from the item, or the line, next to it.
+ * A line that gives a detail of the item above it, rather than naming another product or a total:
+ * "label: value", an option's name and its value, the size asked for on its own, or no letters.
+ */
+function isDetail(line: string, want: BasketWant): boolean {
+  if (TOTAL.test(line)) return false;
+  if (want.size && line.toLowerCase() === want.size.trim().toLowerCase()) return true;
+  return LABELLED.test(line) || OPTION.test(line) || NO_LETTERS.test(line);
+}
+
+/**
+ * The items of a region shown on the page, as they are matched. With no product asked for, each
+ * line of the region. Otherwise the items the page marks, when at least one of them names the
+ * product. When none does, the page's marks are taken to be something else (a breadcrumb, a list
+ * of options), and each line of the region that names the product is read with the lines after it
+ * that give its details ("Size: M", "Size L", a size or a price on its own), up to the next line
+ * that names another product or a total. Nothing outside the region is read.
+ */
+function basketItems(region: BasketRegion, want: BasketWant): string[] {
+  const lines = region.text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!want.text) return lines;
+  const text = want.text.trim().toLowerCase();
+  const marked = region.items.filter((item) => item.toLowerCase().includes(text));
+  if (marked.length > 0) return marked;
+  const items: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (!line.toLowerCase().includes(text)) continue;
+    const item = [line];
+    for (const next of lines.slice(index + 1)) {
+      if (!isDetail(next, want)) break;
+      item.push(next);
+    }
+    items.push(item.join('\n'));
+  }
+  return items;
+}
+
+/**
+ * One item of the basket: the text must appear in it, and a size must be a standalone token in the
+ * same item (apostrophes belong to words). A size is never taken from the item next to it.
  */
 function itemMatches(item: string, want: BasketWant): boolean {
   const token = want.size

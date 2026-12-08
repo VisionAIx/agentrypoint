@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ModelClient, ModelRequest, ModelResponse, SuccessCheck } from '@agentrypoint/spec';
@@ -52,6 +53,43 @@ const TOTE_PAGE = `<!doctype html><title>Canvas Tote Bag</title><body><header><a
 const MINI_PAGE = `<!doctype html><title>Socks</title><body><main><h1>Socks</h1><p>Size L</p>
 <h2>You may also like</h2><ul><li>Socks<br>Size L</li></ul>
 <div class="drawer"><h2>Your cart (2)</h2><ul><li>Medium T-shirt<br>Size M</li><li>Men's Jacket<br>Size L</li></ul></div></main>`;
+/**
+ * Basket pages built of blocks, each with a Canvas Tote in size M. The first five are a reviewer's:
+ * a breadcrumb list above the basket, option rows of one class, the size on its own line, the size
+ * on the same line, and a table row. Then a price and the size split over lines, and a list item
+ * with a description between the name and the size.
+ */
+const SHOWN_BASKETS: Record<string, string> = {
+  '/crumbs/cart': `<main><ol class="crumbs"><li>Home</li><li>Cart</li></ol><h1>Your cart</h1>
+<div class="items"><div class="line"><p>Canvas Tote</p><p>Size: M</p></div></div></main>`,
+  '/options/cart': `<main><h1>Your cart</h1>
+<div class="items"><div class="line"><p class="name">Canvas Tote</p><p class="opt">Size: M</p><p class="opt">Colour: Blue</p></div></div></main>`,
+  '/own-line/cart': `<main><h1>Your cart</h1>
+<div class="items"><div class="line"><div class="name">Canvas Tote</div><div class="size">Size: M</div></div></div></main>`,
+  '/inline/cart': `<main><h1>Your cart</h1>
+<div class="items"><div class="line"><span class="name">Canvas Tote</span> <span class="size">Size: M</span></div></div></main>`,
+  '/table/cart': `<main><h1>Your cart</h1><table><tr><td>Canvas Tote<dl><dt>Size</dt><dd>M</dd></dl></td></tr></table></main>`,
+  '/split/cart': `<main><h1>Your cart</h1>
+<div class="line"><p>Canvas Tote</p><p>£20.00</p><p>Size</p><p>M</p></div></main>`,
+  '/described/cart': `<main><h1>Your cart</h1>
+<ul><li><p>Canvas Tote</p><p>Natural cotton, roomy</p><p>Size: M</p></li></ul></main>`,
+};
+/** Baskets built of blocks where the Canvas Tote is not in size M. */
+const OTHER_BASKETS: Record<string, string> = {
+  // The next product's size, with nothing marking where the tote's item ends.
+  '/neighbour/cart': `<main><h1>Your cart</h1>
+<div><p class="a">Canvas Tote</p><p class="b">Size: S</p><p class="c">Linen Shirt</p><p class="d">Size: M</p></div></main>`,
+  // A size after the basket's total is no item's.
+  '/total/cart': `<main><h1>Your cart</h1>
+<div><p class="a">Canvas Tote</p><p class="b">Subtotal: £20.00</p><p class="c">Size: M</p></div></main>`,
+};
+const blocks = (pages: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(pages).map(([path, body]) => [
+      `/built${path}`,
+      `<!doctype html><title>Basket</title><body>${body}`,
+    ]),
+  );
 
 const shopify = {
   item_count: 3,
@@ -105,6 +143,8 @@ async function serve(cart: Cart): Promise<string> {
       '/drawer': DRAWER_PAGE,
       '/products/canvas-tote-bag': TOTE_PAGE,
       '/socks': MINI_PAGE,
+      ...blocks(SHOWN_BASKETS),
+      ...blocks(OTHER_BASKETS),
     };
     const fixture = pages[url];
     if (fixture) return send('text/html; charset=utf-8', fixture);
@@ -276,6 +316,70 @@ describe('basket_has', () => {
     expect((await one(p, { basket_has: { text: 'Socks', size: 'L' } })).passed).toBe(false);
     expect((await one(p, { basket_has: { text: 'Medium T-shirt', size: 'L' } })).passed).toBe(false);
     await p.close();
+  });
+  it.each(Object.keys(SHOWN_BASKETS))(
+    'reads a basket built of blocks however the theme marks its items: %s',
+    async (path) => {
+      const p = await open('none', `/built${path}`);
+      const ok = await one(p, { basket_has: { text: 'Tote', size: 'M' } });
+      expect(ok.passed, ok.detail).toBe(true);
+      expect((await one(p, { basket_has: { size: 'M' } })).passed).toBe(true);
+      // A size the tote is not in, and a product the basket does not hold, are still not found.
+      expect((await one(p, { basket_has: { text: 'Tote', size: 'L' } })).passed).toBe(false);
+      expect((await one(p, { basket_has: { text: 'Shirt', size: 'M' } })).passed).toBe(false);
+      await p.close();
+    },
+  );
+  it("does not take the next product's size, or a size after the total, in a basket built of blocks", async () => {
+    const neighbour = await open('none', '/built/neighbour/cart');
+    expect((await one(neighbour, { basket_has: { text: 'Tote', size: 'M' } })).passed).toBe(false);
+    expect((await one(neighbour, { basket_has: { text: 'Tote', size: 'S' } })).passed).toBe(true);
+    expect((await one(neighbour, { basket_has: { text: 'Linen Shirt', size: 'M' } })).passed).toBe(true);
+    await neighbour.close();
+    const total = await open('none', '/built/total/cart');
+    expect((await one(total, { basket_has: { text: 'Tote', size: 'M' } })).passed).toBe(false);
+    await total.close();
+  });
+  it('the journey format says how a basket shown on the page is read, and it is read so', () => {
+    const doc = readFileSync(new URL('../../../docs/journey-format.md', import.meta.url), 'utf8');
+    expect(doc.replace(/\s+/g, ' ')).toContain(
+      'Where the page marks items (list or table rows, or repeated blocks of one class) and one of them names the product, the item is that one. Otherwise the item is the line that names the product and the lines after it that give its details ("Size: M", "Size M", a size or a price on its own), up to the next line that names another product or a total.',
+    );
+    const shown = (text: string, items: string[] = []): Parameters<typeof judgeBasket>[0] => ({
+      source: 'text',
+      context: 'address',
+      regions: [{ text, items }],
+    });
+    const want = { text: 'Tote', size: 'M' };
+    // Marked items, one of which names the product: the size must be in that one.
+    expect(
+      judgeBasket(
+        shown('Canvas Tote\nSize: S\nLinen Shirt\nSize: M', ['Canvas Tote\nSize: S', 'Linen Shirt\nSize: M']),
+        want,
+      ).passed,
+    ).toBe(false);
+    expect(
+      judgeBasket(
+        shown('Canvas Tote\nNatural cotton\nSize: M', ['Canvas Tote\nNatural cotton\nSize: M']),
+        want,
+      ).passed,
+    ).toBe(true);
+    // Marked items, none of which names it: the product's line and the details after it.
+    for (const details of ['Size: M', 'Size M', 'M', '£20.00\nSize\nM', 'Material: Cotton\nSize: M']) {
+      expect(
+        judgeBasket(shown(`Home\nCart\nCanvas Tote\n${details}`, ['Home', 'Cart']), want).passed,
+        details,
+      ).toBe(true);
+    }
+    // Up to the next line that names another product, or a total.
+    expect(judgeBasket(shown('Canvas Tote\nLinen Shirt\nSize: M'), want).passed).toBe(false);
+    // A product whose name begins like an option's is a product.
+    expect(judgeBasket(shown('Canvas Tote\nColourful Scarf\nSize: M'), want).passed).toBe(false);
+    expect(judgeBasket(shown('Canvas Tote\nSubtotal: £20.00\nSize: M'), want).passed).toBe(false);
+    // With no product asked for, a size on any line of the basket counts.
+    expect(
+      judgeBasket(shown('Home\nCart\nCanvas Tote\nSize: M', ['Home', 'Cart']), { size: 'M' }).passed,
+    ).toBe(true);
   });
   it('passes the text fallback from a region labelled as the basket on another page', async () => {
     const p = await open('none', '/region');

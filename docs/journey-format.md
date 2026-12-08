@@ -102,10 +102,12 @@ Where neither address answers, the check reads the basket the page shows, and on
 must be at a basket address (a path such as `/cart` or `/basket`), or show a visible heading or
 landmark whose whole text names the basket ("Your cart", "Basket", "Shopping bag (2)"), and only the
 region that heading or landmark belongs to is read. A product called "Canvas Tote Bag" is not a
-basket, and neither is a cart drawer that is shut. A size counts only in the same item as the text:
-the same list or table row, or the same repeated block, or, where the page does not mark its items,
-the same line. Read that way, a quantity above 1 cannot be confirmed, and the check says so in the
-report rather than passing.
+basket, and neither is a cart drawer that is shut. A size counts only in the same item as the text.
+Where the page marks items (list or table rows, or repeated blocks of one class) and one of them
+names the product, the item is that one. Otherwise the item is the line that names the product and
+the lines after it that give its details ("Size: M", "Size M", a size or a price on its own), up to
+the next line that names another product or a total. Read that way, a quantity above 1 cannot be
+confirmed, and the check says so in the report rather than passing.
 
 Use `judge` only for a goal that the other checks cannot express. It needs a model, costs a model
 call for each run, and is less certain than a check on the page. The page text is shown to the model
