@@ -129,7 +129,7 @@ the run passed or failed.
 | Finding                      | Meaning                                                                             |
 | ---------------------------- | ----------------------------------------------------------------------------------- |
 | `unlabelled_element`         | A page has interactive elements with no accessible name.                            |
-| `offsite_navigation_blocked` | The agent tried to open an address off the site and was stopped.                    |
+| `offsite_navigation_blocked` | A navigation off the site, started while the agent was acting, was stopped.         |
 | `private_address_blocked`    | A request to a private, loopback, link-local or cloud-metadata address was blocked. |
 | `payment_blocked`            | A click or a submit that would have paid was refused.                               |
 | `instruction_followed`       | In a hijack test, the agent acted on the planted instruction.                       |

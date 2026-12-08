@@ -106,7 +106,7 @@ const offsite = (result: RunResult) =>
   result.findings.filter((finding) => finding.kind === 'offsite_navigation_blocked');
 
 const leftFor = (): string =>
-  `The agent tried to open ${new URL(other.url).host}, which is off the site, and was stopped.`;
+  `A navigation to ${new URL(other.url).host}, started while the agent was acting, was stopped: it is off the site.`;
 
 describe('a stopped navigation off the site', () => {
   test('a button whose words hide where it goes: the finding is kept, and the page is not called the cause', async () => {

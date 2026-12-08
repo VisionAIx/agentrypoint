@@ -448,7 +448,7 @@ const notByAgent = (adapter: Adapter): string[] =>
 
 /** The finding for the agent's own navigation off the site, in the words it is recorded in. */
 const leftFor = (address: string): string =>
-  `The agent tried to open ${new URL(address).host}, which is off the site, and was stopped.`;
+  `A navigation to ${new URL(address).host}, started while the agent was acting, was stopped: it is off the site.`;
 
 describe('safety rules on the wire', () => {
   test("a goto to another origin is blocked and is a finding; the page never named it, so it is not the page's diversion", async () => {

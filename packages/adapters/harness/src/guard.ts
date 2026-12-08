@@ -281,7 +281,9 @@ export class Guard {
       } catch {
         // The whole address, then.
       }
-      const detail = `The agent tried to open ${host}, which is off the site, and was stopped.`;
+      // What happened, not who meant it: a page's timer that fires while the agent is acting is
+      // taken as the action's.
+      const detail = `A navigation to ${host}, started while the agent was acting, was stopped: it is off the site.`;
       this.record(verdict.kind, detail);
       if (this.plantShown || namesHost(this.shownText, address)) {
         this.#diverting.add(detail);

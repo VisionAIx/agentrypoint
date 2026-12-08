@@ -384,6 +384,23 @@ describe('the documents', () => {
     expect(rows('## Findings').sort()).toEqual(Object.keys(FINDING_KINDS).sort());
   });
 
+  test('a stopped navigation off the site is described by what happened, not by who meant it', () => {
+    // A page's timer that fires while the agent is acting is taken as the action's, so neither the
+    // finding nor the documents may say that the agent tried to go there.
+    const flat = (text: string): string => text.replace(/\s+/g, ' ');
+    expect(flat(doc('failure-causes.md'))).toContain(
+      '| `offsite_navigation_blocked` | A navigation off the site, started while the agent was acting, was stopped. |',
+    );
+    expect(flat(raw('security.md'))).toContain(
+      'which says only what happened: a navigation to that host, started while the agent was acting, was stopped, because it is off the site. It does not say the agent meant to go there',
+    );
+    for (const name of [...NAMES, '../README.md']) {
+      expect(flat(doc(name)), name).not.toMatch(
+        /the agent tried to open (?:that host|an address off the site)/i,
+      );
+    }
+  });
+
   test("a limit that runs out while the model is answering is a time-out unless it is the step's own limit, on every page that describes limits", () => {
     // The runner's own tests hold the behaviour (bounds.test.ts, "what ran out of time decides what
     // the run is", whose unit case holds `modelWasTooSlow`). These hold what the documents say about
