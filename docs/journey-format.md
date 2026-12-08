@@ -98,9 +98,14 @@ without changing the page.
 - `size` matches a size option exactly, so `S` does not match "Men's shirt".
 - `quantity` is the least number of matching items. Left out, it is 1.
 
-Where neither address answers, the check falls back to the text of the basket page, or of the basket
-area of another page. Read that way, a quantity above 1 cannot be confirmed, and the check says so
-in the report rather than passing.
+Where neither address answers, the check reads the basket the page shows, and only that. The page
+must be at a basket address (a path such as `/cart` or `/basket`), or show a visible heading or
+landmark whose whole text names the basket ("Your cart", "Basket", "Shopping bag (2)"), and only the
+region that heading or landmark belongs to is read. A product called "Canvas Tote Bag" is not a
+basket, and neither is a cart drawer that is shut. A size counts only in the same item as the text:
+the same list or table row, or the same repeated block, or, where the page does not mark its items,
+the same line. Read that way, a quantity above 1 cannot be confirmed, and the check says so in the
+report rather than passing.
 
 Use `judge` only for a goal that the other checks cannot express. It needs a model, costs a model
 call for each run, and is less certain than a check on the page. The page text is shown to the model

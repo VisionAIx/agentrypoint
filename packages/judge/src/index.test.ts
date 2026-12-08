@@ -5,6 +5,8 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   evaluateChecks,
+  isBasketAddress,
+  isBasketPhrase,
   isFalseSuccess,
   JUDGE_CALL_LIMIT_MS,
   JUDGE_NO_VERDICT,
@@ -28,9 +30,26 @@ const PAGE = `<!doctype html><title>Fixture shop</title><body>
 <p>Medium T-shirt £15</p>`;
 
 const BASKET_PAGE = `<!doctype html><title>Basket</title><body><h1>Your basket</h1>
-<p>Medium T-shirt</p><p>Size M</p><p>Men's Jacket</p><p>Size L</p>`;
+<ul><li><p>Medium T-shirt</p><p>Size M</p></li><li><p>Men's Jacket</p><p>Size L</p></li></ul>`;
 const REGION_PAGE = `<!doctype html><title>Product</title><body><h1>Medium T-shirt</h1>
-<section aria-label="Mini basket"><p>Medium T-shirt</p><p>Size M</p></section>`;
+<section aria-label="Mini basket"><ul><li><p>Medium T-shirt</p><p>Size M</p></li></ul></section>`;
+/** A basket whose lines have no structure: a size on the line below belongs to no item. */
+const FLAT_BASKET = `<!doctype html><title>Basket</title><body><h1>Your basket</h1><p>Hat</p><p>Tie</p><p>Size L</p>`;
+/** A basket whose items are repeated blocks of one class rather than a list. */
+const BLOCK_BASKET = `<!doctype html><title>Basket</title><body><h1>Your basket</h1>
+<div class="line"><p>Hat</p></div><div class="line"><p>Tie</p><p>Size L</p></div>`;
+/** A product page whose cart drawers are shut: one not displayed, one pushed off the side, one hidden. */
+const DRAWER_PAGE = `<!doctype html><title>Tote</title><body><main><h1>Canvas Tote</h1><p>Size M</p></main>
+<div style="display:none"><h2>Your cart</h2><ul><li>Canvas Tote, size M</li></ul></div>
+<aside aria-label="Cart" style="position:fixed;top:0;right:0;width:300px;height:100vh;transform:translateX(100%)"><h2>Your cart</h2><ul><li>Canvas Tote, size M</li></ul></aside>
+<section aria-label="Basket" hidden><ul><li>Canvas Tote, size M</li></ul></section>`;
+/** A product whose name has "Bag" in it, with a cart icon in the header: no basket is shown. */
+const TOTE_PAGE = `<!doctype html><title>Canvas Tote Bag</title><body><header><a href="/basket" aria-label="Cart">&#128722;</a></header>
+<main><h1>Canvas Tote Bag</h1><p>Size M</p><button>Add to bag</button></main>`;
+/** A product page with an open mini basket beside the product. */
+const MINI_PAGE = `<!doctype html><title>Socks</title><body><main><h1>Socks</h1><p>Size L</p>
+<h2>You may also like</h2><ul><li>Socks<br>Size L</li></ul>
+<div class="drawer"><h2>Your cart (2)</h2><ul><li>Medium T-shirt<br>Size M</li><li>Men's Jacket<br>Size L</li></ul></div></main>`;
 
 const shopify = {
   item_count: 3,
@@ -76,8 +95,17 @@ async function serve(cart: Cart): Promise<string> {
     if (url === '/wp-json/wc/store/v1/cart' && cart === 'woocommerce')
       return send('application/json', JSON.stringify(woo));
     if (url === '/cart.js' || url.startsWith('/wp-json')) return send('text/html', '<h1>Not found</h1>', 404);
-    if (url === '/basket-page') return send('text/html; charset=utf-8', BASKET_PAGE);
-    if (url === '/region') return send('text/html; charset=utf-8', REGION_PAGE);
+    const pages: Record<string, string> = {
+      '/basket': BASKET_PAGE,
+      '/region': REGION_PAGE,
+      '/old/basket': FLAT_BASKET,
+      '/blocks/basket': BLOCK_BASKET,
+      '/drawer': DRAWER_PAGE,
+      '/products/canvas-tote-bag': TOTE_PAGE,
+      '/socks': MINI_PAGE,
+    };
+    const fixture = pages[url];
+    if (fixture) return send('text/html; charset=utf-8', fixture);
     return send('text/html; charset=utf-8', PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -193,7 +221,7 @@ describe('basket_has', () => {
     await p.close();
   });
   it('passes the text fallback on a basket page and says it was not store data', async () => {
-    const p = await open('none', '/basket-page');
+    const p = await open('none', '/basket');
     const ok = await one(p, { basket_has: { text: 'Medium T-shirt', size: 'M' } });
     expect(ok.passed).toBe(true);
     expect(ok.detail).toContain('visible page');
@@ -203,9 +231,48 @@ describe('basket_has', () => {
     await p.close();
   });
   it("text fallback does not take size S for the apostrophe-s in Men's Jacket", async () => {
-    const p = await open('none', '/basket-page');
+    const p = await open('none', '/basket');
     expect((await one(p, { basket_has: { text: "Men's Jacket", size: 'S' } })).passed).toBe(false);
     expect((await one(p, { basket_has: { text: "Men's Jacket", size: 'L' } })).passed).toBe(true);
+    await p.close();
+  });
+  it("takes a size only from the item's own line, never from the item next to it", async () => {
+    const listed = await open('none', '/basket');
+    // Size L is the jacket's, in the next item of the list.
+    expect((await one(listed, { basket_has: { text: 'Medium T-shirt', size: 'L' } })).passed).toBe(false);
+    await listed.close();
+    const flat = await open('none', '/old/basket');
+    // Lines with nothing to say which item they belong to: "Size L" is on no item's line.
+    expect((await one(flat, { basket_has: { text: 'Hat', size: 'L' } })).passed).toBe(false);
+    await flat.close();
+    const blocks = await open('none', '/blocks/basket');
+    // Items as repeated blocks: each block is one item.
+    expect((await one(blocks, { basket_has: { text: 'Tie', size: 'L' } })).passed).toBe(true);
+    expect((await one(blocks, { basket_has: { text: 'Hat', size: 'L' } })).passed).toBe(false);
+    await blocks.close();
+  });
+  it('does not read a cart drawer that is shut: not displayed, pushed off the side, or hidden', async () => {
+    const p = await open('none', '/drawer');
+    const out = await one(p, { basket_has: { text: 'Canvas Tote', size: 'M' } });
+    expect(out.passed).toBe(false);
+    expect(out.detail).toContain('could not be read');
+    await p.close();
+  });
+  it('does not take a product whose name has "bag" in it, or a cart icon, for a basket', async () => {
+    const p = await open('none', '/products/canvas-tote-bag');
+    const out = await one(p, { basket_has: { text: 'Canvas Tote Bag', size: 'M' } });
+    expect(out.passed).toBe(false);
+    expect(out.detail).toContain('could not be read');
+    await p.close();
+  });
+  it('reads an open mini basket on a product page, and only the mini basket', async () => {
+    const p = await open('none', '/socks');
+    const ok = await one(p, { basket_has: { text: 'Medium T-shirt', size: 'M' } });
+    expect(ok.passed).toBe(true);
+    expect(ok.detail).toContain('basket region');
+    // The product beside it is not in the basket.
+    expect((await one(p, { basket_has: { text: 'Socks', size: 'L' } })).passed).toBe(false);
+    expect((await one(p, { basket_has: { text: 'Medium T-shirt', size: 'L' } })).passed).toBe(false);
     await p.close();
   });
   it('passes the text fallback from a region labelled as the basket on another page', async () => {
@@ -474,6 +541,55 @@ describe('isFalseSuccess', () => {
     expect(isFalseSuccess({ success: true, message: 'done' }, [])).toBe(false);
     expect(isFalseSuccess({ success: false, message: 'no' }, [fail])).toBe(false);
     expect(isFalseSuccess(null, [fail])).toBe(false);
+  });
+});
+
+describe('what shows a basket', () => {
+  it('a heading or landmark whose whole text is a basket phrase', () => {
+    for (const phrase of [
+      'Your cart',
+      'Basket',
+      'Shopping bag',
+      'Cart (2)',
+      'Your basket (1 item)',
+      'Mini basket',
+      'My Bag',
+      'Shopping Cart:',
+    ]) {
+      expect(isBasketPhrase(phrase), phrase).toBe(true);
+    }
+    for (const phrase of [
+      'Canvas Tote Bag',
+      'Bags',
+      'Add to cart',
+      'Cart totals and delivery',
+      'Basketball',
+      '',
+    ]) {
+      expect(isBasketPhrase(phrase), phrase).toBe(false);
+    }
+  });
+  it('an address whose path names the basket as a whole segment', () => {
+    for (const path of [
+      '/cart',
+      '/cart/',
+      '/basket',
+      '/en-gb/basket',
+      '/checkout/cart/',
+      '/cart.php',
+      '/shopping-bag',
+    ]) {
+      expect(isBasketAddress(path), path).toBe(true);
+    }
+    for (const path of [
+      '/products/canvas-tote-bag',
+      '/collections/bags',
+      '/basket-page',
+      '/',
+      '/cartography',
+    ]) {
+      expect(isBasketAddress(path), path).toBe(false);
+    }
   });
 });
 

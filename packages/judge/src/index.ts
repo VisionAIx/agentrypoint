@@ -3,7 +3,15 @@ import type { CheckOutcome, ModelClient, ModelResponse, RunResult, SuccessCheck 
 import type { Locator, Page } from 'playwright';
 import { judgeBasket, readBasket } from './basket.ts';
 
-export { judgeBasket, parseShopifyCart, parseWooCart, sizeMatches, textMatches } from './basket.ts';
+export {
+  isBasketAddress,
+  isBasketPhrase,
+  judgeBasket,
+  parseShopifyCart,
+  parseWooCart,
+  sizeMatches,
+  textMatches,
+} from './basket.ts';
 
 const PAGE_TEXT_LIMIT = 8000;
 

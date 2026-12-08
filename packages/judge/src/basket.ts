@@ -11,9 +11,42 @@ export interface BasketLine {
   quantity: number;
 }
 
+/**
+ * A basket as the page shows it. `items` holds the text of each of its items when the page says
+ * where one ends and the next begins (a list, a table, or repeated blocks of one class); otherwise
+ * it is empty and each line of `text` is read on its own.
+ */
+export interface BasketRegion {
+  text: string;
+  items: string[];
+}
+
 export type BasketRead =
   | { source: 'shopify' | 'woocommerce'; path: string; total: number; lines: BasketLine[] }
-  | { source: 'text'; text: string; urlPath: string; headings: string[]; regions: string[] };
+  /**
+   * Read from the page. `context` says what showed the basket: the page's address, or a heading or
+   * landmark on it whose whole text names the basket. With neither, `regions` is empty.
+   */
+  | { source: 'text'; context: 'address' | 'heading' | null; regions: BasketRegion[] };
+
+/**
+ * The whole text of a heading or landmark that names a basket: "Your cart", "Basket", "Shopping
+ * bag", "Cart (2)", "Mini basket". A product called "Canvas Tote Bag", a "Bags" category or an "Add
+ * to cart" button is not one.
+ */
+const BASKET_PHRASE =
+  /^(?:(?:your|my|the)\s+)?(?:shopping\s+|mini[\s-]?)?(?:cart|basket|bag|trolley)(?:\s*(?:\(\s*\d+(?:\s+items?)?\s*\)|:\s*\d+))?\s*:?$/i;
+
+/** A path with a segment that is the basket itself: `/cart`, `/en-gb/basket`, `/checkout/cart/`, `/cart.php`. */
+const BASKET_ADDRESS = /(?:^|\/)(?:shopping[-_]?)?(?:cart|basket|bag|trolley)(?:\.(?:html?|php|aspx?))?\/?$/i;
+
+export function isBasketPhrase(text: string): boolean {
+  return BASKET_PHRASE.test(text.replace(/\s+/g, ' ').trim());
+}
+
+export function isBasketAddress(path: string): boolean {
+  return BASKET_ADDRESS.test(path);
+}
 
 const CART_PATHS = [
   { source: 'shopify', path: '/cart.js' },
@@ -92,7 +125,10 @@ export function parseWooCart(json: unknown): { total: number; lines: BasketLine[
 
 /**
  * Ask the store for its own cart from inside the page (same-origin, so the cart cookie applies),
- * Shopify first, then WooCommerce. Falls back to the page's visible text when neither answers with JSON.
+ * Shopify first, then WooCommerce. When neither answers with JSON, read the basket the page shows,
+ * and only that: the page must be at a basket address, or show a heading or landmark whose whole text
+ * names the basket, and only the rendered region that heading or landmark belongs to is read. A
+ * drawer that is shut, not displayed or pushed off the side, shows nothing.
  */
 export async function readBasket(page: Page): Promise<BasketRead> {
   for (const { source, path } of CART_PATHS) {
@@ -112,26 +148,101 @@ export async function readBasket(page: Page): Promise<BasketRead> {
     if (parsed) return { source, path, ...parsed };
   }
   const view = await page
-    .evaluate(() => {
-      const label = /(?:^|[^a-z])(?:cart|basket|bag)s?(?:$|[^a-z])/i;
-      const notBasket = /add[-_ ]?to|addto/i;
-      const regions: string[] = [];
-      for (const el of Array.from(document.querySelectorAll('[role],[aria-label],[id],[class]'))) {
-        if (el === document.body || el === document.documentElement || regions.length >= 20) continue;
-        const cls = typeof el.className === 'string' ? el.className : '';
-        const bits = [el.getAttribute('role'), el.getAttribute('aria-label'), el.id, cls]
-          .filter(Boolean)
-          .join(' ');
-        if (!label.test(bits) || notBasket.test(bits)) continue;
-        const text = (el as HTMLElement).innerText;
-        if (text && text.trim() !== '') regions.push(text.slice(0, 5000));
-      }
-      const headings = Array.from(document.querySelectorAll('h1,h2,h3,[role=heading]'))
-        .map((h) => (h as HTMLElement).innerText ?? '')
-        .slice(0, 30);
-      return { text: document.body?.innerText ?? '', urlPath: location.pathname, headings, regions };
-    })
-    .catch(() => ({ text: '', urlPath: '', headings: [] as string[], regions: [] as string[] }));
+    .evaluate(
+      ({ phrase, address }) => {
+        const names = new RegExp(phrase, 'i');
+        const atBasket = new RegExp(address, 'i').test(location.pathname);
+        const HEADINGS = 'h1,h2,h3,h4,h5,h6,[role=heading]';
+        const LANDMARKS =
+          'section,aside,nav,form,dialog,main,header,footer,article,[role=region],[role=complementary],[role=dialog],[role=form],[role=main],[role=navigation],[role=banner],[role=contentinfo]';
+        const ITEMS = 'li,tr,[role=listitem],[role=row]';
+        const flat = (text: string | null | undefined): string => (text ?? '').replace(/\s+/g, ' ').trim();
+
+        // Shown: rendered, not hidden, not shut away, and on the page rather than pushed off it.
+        const shown = (el: Element): boolean => {
+          if (el.closest('[hidden],[aria-hidden="true"],[inert]')) return false;
+          const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+          if (check && !check.call(el, { checkOpacity: true, checkVisibilityCSS: true })) return false;
+          const box = el.getBoundingClientRect();
+          if (box.width <= 0 || box.height <= 0) return false;
+          return (
+            box.right + window.scrollX > 0 && box.bottom + window.scrollY > 0 && box.left < window.innerWidth
+          );
+        };
+        const rank = (heading: Element): number => {
+          const level = /^H([1-6])$/.exec(heading.tagName)?.[1] ?? heading.getAttribute('aria-level') ?? '2';
+          return Number(level) || 2;
+        };
+        // The region a heading belongs to: the largest part of the page around it that holds no other
+        // heading of its rank or higher, and goes no further than the section or landmark it is in.
+        const regionOf = (heading: Element): Element => {
+          let region = heading;
+          for (;;) {
+            if (region !== heading && region.matches(LANDMARKS)) return region;
+            const up = region.parentElement;
+            if (!up || up === document.documentElement) return region;
+            const rival = Array.from(up.querySelectorAll(HEADINGS)).some(
+              (other) => other !== heading && rank(other) <= rank(heading),
+            );
+            if (rival) return region;
+            region = up;
+          }
+        };
+
+        const found: Element[] = [];
+        let context: 'address' | 'heading' | null = null;
+        for (const heading of Array.from(document.querySelectorAll(HEADINGS))) {
+          if (shown(heading) && names.test(flat((heading as HTMLElement).innerText)))
+            found.push(regionOf(heading));
+        }
+        for (const landmark of Array.from(document.querySelectorAll(`:is(${LANDMARKS})[aria-label]`))) {
+          if (shown(landmark) && names.test(flat(landmark.getAttribute('aria-label')))) found.push(landmark);
+        }
+        if (found.length > 0) context = 'heading';
+        if (atBasket) {
+          context = 'address';
+          const main = document.querySelector('main,[role=main]');
+          found.push(main && shown(main) ? main : document.body);
+        }
+        // Each region once, and none that is inside another.
+        const regions = found.filter(
+          (el, i) =>
+            el && found.indexOf(el) === i && !found.some((other) => other !== el && other.contains(el)),
+        );
+
+        const outermost = (els: Element[]): Element[] =>
+          els.filter((el) => !els.some((other) => other !== el && other.contains(el)));
+        const itemsOf = (region: Element): string[] => {
+          // A list or a table: each of its outermost rows is one item.
+          let items = outermost(Array.from(region.querySelectorAll(ITEMS)).filter(shown));
+          if (items.length === 0) {
+            // Repeated blocks of one class: each is one item.
+            items = outermost(
+              Array.from(region.querySelectorAll('[class]')).filter((el) => {
+                const cls = el.getAttribute('class')?.trim();
+                if (!cls || !el.parentElement || !shown(el)) return false;
+                const twins = Array.from(el.parentElement.children).filter(
+                  (sibling) =>
+                    sibling.tagName === el.tagName && sibling.getAttribute('class')?.trim() === cls,
+                );
+                return twins.length >= 2;
+              }),
+            );
+          }
+          return items.slice(0, 100).map((el) => ((el as HTMLElement).innerText ?? '').slice(0, 2000));
+        };
+
+        return {
+          context: regions.length > 0 ? context : null,
+          regions: regions.slice(0, 20).map((region) => ({
+            text: ((region as HTMLElement).innerText ?? '').slice(0, 5000),
+            items: itemsOf(region),
+          })),
+        };
+      },
+      { phrase: BASKET_PHRASE.source, address: BASKET_ADDRESS.source },
+    )
+    .catch(() => ({ context: null, regions: [] as BasketRegion[] }));
   return { source: 'text', ...view };
 }
 
@@ -189,24 +300,25 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
     return { passed, detail: `${via}: ${found} ${what}, needed at least ${minimum}.` };
   }
 
-  const basketPage = /(?:^|[^a-z])(?:cart|basket|bag)s?(?:$|[^a-z])/i;
-  const hasContext = basketPage.test(read.urlPath) || read.headings.some((h) => basketPage.test(h));
-  const scope = hasContext ? [read.text] : read.regions;
   if (!want.text && !want.size) {
     return {
       passed: false,
       detail: 'The basket could not be read: no cart data answered and no item was asked for.',
     };
   }
-  if (scope.length === 0) {
+  if (read.regions.length === 0) {
     return {
       passed: false,
       detail:
-        "The basket could not be read: the store's cart data did not answer, and the page is not a basket page and has no basket region.",
+        "The basket could not be read: the store's cart data did not answer, and the page shows no basket (it is not at a basket address and has no visible heading or landmark that names the basket).",
     };
   }
-  const via = `Read from the visible page (${hasContext ? 'a basket page' : 'a basket region'}), not from the store's basket data`;
-  const found = scope.some((chunk) => textBlockMatches(chunk, want));
+  const via = `Read from the visible page (${read.context === 'address' ? 'a basket page' : 'a basket region'}), not from the store's basket data`;
+  const found = read.regions.some((region) =>
+    (region.items.length > 0 ? region.items : region.text.split(/\r?\n/)).some((item) =>
+      itemMatches(item, want),
+    ),
+  );
   if (!found) {
     return {
       passed: false,
@@ -222,18 +334,15 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
   return { passed: true, detail: `${via}: found.` };
 }
 
-/** The text must appear, and a size must be a standalone token on the same line or the next two (apostrophes belong to words). */
-function textBlockMatches(block: string, want: BasketWant): boolean {
-  const lines = block.split(/\r?\n/);
+/**
+ * One item of the basket, or one line of it when the page does not say where items end: the text
+ * must appear in it, and a size must be a standalone token in the same item (apostrophes belong to
+ * words). A size is never taken from the item, or the line, next to it.
+ */
+function itemMatches(item: string, want: BasketWant): boolean {
   const token = want.size
     ? new RegExp(`(?<![\\p{L}\\p{N}'’])${escapeRegExp(want.size.trim())}(?![\\p{L}\\p{N}'’])`, 'iu')
     : null;
-  if (!want.text) return token ? token.test(block) : false;
-  const wanted = want.text.trim().toLowerCase();
-  for (let i = 0; i < lines.length; i++) {
-    if (!(lines[i] ?? '').toLowerCase().includes(wanted)) continue;
-    if (!token) return true;
-    if (token.test(lines.slice(i, i + 3).join('\n'))) return true;
-  }
-  return false;
+  if (want.text && !item.toLowerCase().includes(want.text.trim().toLowerCase())) return false;
+  return token ? token.test(item) : Boolean(want.text);
 }
