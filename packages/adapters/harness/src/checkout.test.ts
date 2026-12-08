@@ -630,7 +630,7 @@ describe('an address that creates an order is never reached, whatever the journe
         'click:ok',
       ]);
       expect(records[3]?.note).toBe(
-        `A form whose fields could not be read was refused: POST ${shop.url}/konto/abmelden. Its fields could ask for an address that creates an order.`,
+        `A request whose body could not be read safely was stopped: it might have placed an order. The request was POST ${shop.url}/konto/abmelden.`,
       );
       // The shop received the JSON and the basket's form, and nothing else.
       expect(sent).toEqual([

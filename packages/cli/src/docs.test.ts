@@ -612,8 +612,19 @@ describe('the documents', () => {
     expect(orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, 'text/xml')).not.toBeNull();
     expect(orderCreatingEndpoint('https://shop.example/index.php', VALIDATION, null)).not.toBeNull();
     const code: NetworkEntry['code'] = 'unreadable_form_refused';
-    expect(raw('security.md').replace(/\s+/g, ' ')).toContain(
-      `A form refused because it could not be read is marked \`${code}\`, and is not a finding.`,
+    const security = raw('security.md').replace(/\s+/g, ' ');
+    expect(security).toContain(
+      `A request stopped because its body could not be read safely is marked \`${code}\`, and is not a finding.`,
+    );
+    expect(security).not.toContain('A form refused because it could not be read');
+    // The browser shows the harness no body for a form with no fields, just as for a body it
+    // cannot read, so such a form is refused too: a limit, and the limits say so.
+    const limits = section(raw('security.md'), '## Limits you should know about', '### ').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(limits).toContain(
+      `**A form with no fields is refused.** The browser gives the harness no body for a form with no fields, just as for a body it cannot read, so such a form sent on the site (an "Empty basket" button, say) is refused as \`${code}\`, and a journey that needs one stops there.`,
     );
     expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
     expect(

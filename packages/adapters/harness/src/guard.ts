@@ -53,8 +53,9 @@ export interface NetworkEntry {
    *   timer, a script on a page that had just loaded). Logged, not a finding.
    * - `offsite_not_in_page_text`: the agent's own navigation off the site, to an address the text
    *   it was shown never named. It is a finding, but not evidence that the page diverted the agent.
-   * - `unreadable_form_refused`: a body sent on the site that could not be read exactly, or whose
-   *   type holds a comma. Its fields could have asked for an address that creates an order. Logged,
+   * - `unreadable_form_refused`: a request sent on the site whose body could not be read safely: a
+   *   form not in the exact shape a browser writes, one whose body the harness was not given (as
+   *   for a form with no fields), or a type holding a comma. It might have placed an order. Logged,
    *   not a finding.
    */
   code?:
@@ -389,15 +390,16 @@ export class Guard {
       };
     }
     if (reads) return { allowed: true };
-    // A form whose body cannot be read exactly could be asking the shop's index.php, which a shop
-    // with friendly addresses puts behind nearly every address, for such an address in its fields:
-    // anywhere on the site, it is refused, not guessed at.
+    // A body that cannot be read safely could be asking the shop's index.php, which a shop with
+    // friendly addresses puts behind nearly every address, for such an address in its fields:
+    // anywhere on the site, it is refused, not guessed at. The browser gives no body for a form with
+    // no fields either, and nothing it shows tells that from a body the harness was not given.
     if (onSite && unreadableForm(request.body, request.type ?? null)) {
       return {
         allowed: false,
         kind: null,
         code: 'unreadable_form_refused',
-        detail: `A form whose fields could not be read was refused: ${method} ${address}. Its fields could ask for an address that creates an order.`,
+        detail: `A request whose body could not be read safely was stopped: it might have placed an order. The request was ${method} ${address}.`,
       };
     }
 
