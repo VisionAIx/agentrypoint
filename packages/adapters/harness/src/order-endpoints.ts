@@ -19,15 +19,25 @@
  * navigation to one of these, by any means, and anything the agent's own action sends to one (see
  * `orderCreatingEndpoint`). A checkout page is never marked: a journey that goes as far as the
  * payment step has to be able to open it.
+ *
+ * An address is read as the shop's server reads it (`readAddress`): the path percent-decoded once,
+ * and the query taken parameter by parameter, each name and value decoded once. Every rule ignores
+ * case. So `?controller=validation&fc=module`, `fc=%6Dodule` and `/module/x/%76alidation` are what
+ * they are to the server, while `%2576` stays `%76`, as it does there.
  */
 
 export interface OrderEndpoint {
   platform: string;
   /** What the address does. */
   what: string;
-  /** Tested against the path and query string of the request, for example `/cart?x=1`. */
+  /** Tested against the path as the server reads it, without the query: for example `/cart`. */
   path?: RegExp;
-  /** Tested against the body of the request. With `path`, both must match. */
+  /**
+   * Parameters the query must carry, by lower-case name, in any order and among any others. Each is
+   * tested against every value given for that name, decoded once. With `path`, both must match.
+   */
+  query?: Record<string, RegExp>;
+  /** Tested against the body of the request. With `path` or `query`, each must match. */
   body?: RegExp;
   /** Reaching the address creates or places an order, by any method: a read included. */
   createsOrder?: true;
@@ -42,7 +52,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     what: 'Checkout pages and the requests they make, including the one that completes an order',
     // `/checkouts/...` and `/checkout` itself. `/checkout/...` is left to the entries below it:
     // on Magento that is where the basket lives.
-    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:checkouts(?:\/|\?|$)|checkout\/?(?:\?|$))/i,
+    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:checkouts(?:\/|$)|checkout\/?$)/i,
     source:
       'shopify.dev: Checkout (checkout addresses are /checkouts/...); themes send customers to /checkout',
     confirmed: true,
@@ -50,7 +60,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Shopify',
     what: 'The cart form submitted with its "checkout" button, which starts a checkout',
-    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?cart\/?(?:\?|$)/i,
+    path: /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?cart\/?$/i,
     body: /(?:^|&)checkout=/i,
     source: 'shopify.dev: themes, cart template ("a button with name=checkout" in the cart form)',
     confirmed: true,
@@ -65,7 +75,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'The classic checkout form, sent by script',
-    path: /[?&]wc-ajax=(?:checkout|complete_order)(?:&|$)/i,
+    query: { 'wc-ajax': /^(?:checkout|complete_order)$/i },
     createsOrder: true,
     source: 'WooCommerce core, WC_AJAX: the "checkout" endpoint of wc-ajax',
     confirmed: true,
@@ -73,9 +83,18 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'The Store API checkout, used by the block checkout, which places the order',
-    path: /(?:\/wp-json|[?&]rest_route=)\/wc\/store(?:\/v\d+)?\/checkout/i,
+    path: /\/wp-json\/wc\/store(?:\/v\d+)?\/checkout/i,
     createsOrder: true,
     source: 'WooCommerce Store API documentation: POST /wc/store/v1/checkout',
+    confirmed: true,
+  },
+  {
+    platform: 'WooCommerce',
+    what: 'The Store API checkout, asked for by the rest_route parameter, which places the order',
+    query: { rest_route: /^\/wc\/store(?:\/v\d+)?\/checkout/i },
+    createsOrder: true,
+    source:
+      'WooCommerce Store API documentation: POST /wc/store/v1/checkout; WordPress REST API handbook: ?rest_route=',
     confirmed: true,
   },
   {
@@ -89,14 +108,14 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'WooCommerce',
     what: 'Paying for an existing order',
-    path: /\/order-pay(?:\/|\?|$)/i,
+    path: /\/order-pay(?:\/|$)/i,
     source: 'WooCommerce core: the order-pay endpoint of the checkout page',
     confirmed: true,
   },
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The REST calls that place the order: with the payment, or on their own',
-    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:payment-information|order)(?:\/|\?|$)/i,
+    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:payment-information|order)(?:\/|$)/i,
     createsOrder: true,
     source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
     confirmed: true,
@@ -104,14 +123,14 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The REST calls that save an address or a payment method before the order is placed',
-    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:set-payment-information|shipping-information|billing-address)(?:\/|\?|$)/i,
+    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:set-payment-information|shipping-information|billing-address)(?:\/|$)/i,
     source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
     confirmed: true,
   },
   {
     platform: 'Magento and Adobe Commerce',
     what: 'The GraphQL mutation that places the order',
-    path: /\/graphql\/?(?:\?|$)/i,
+    path: /\/graphql\/?$/i,
     body: /\bplaceOrder\b|\bsetPaymentMethodAndPlaceOrder\b/,
     createsOrder: true,
     source: 'developer.adobe.com/commerce: GraphQL, placeOrder mutation',
@@ -120,7 +139,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Magento 1',
     what: 'The one-page checkout saving the order itself',
-    path: /\/checkout\/onepage\/saveOrder(?:\/|\?|$)/i,
+    path: /\/checkout\/onepage\/saveOrder(?:\/|$)/i,
     createsOrder: true,
     source: 'Magento 1 core: Mage_Checkout_OnepageController, saveOrderAction',
     confirmed: true,
@@ -135,7 +154,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'BigCommerce',
     what: 'The storefront call that creates the order from a checkout',
-    path: /\/api\/storefront\/checkouts\/[^/?]+\/orders(?:\/|\?|$)/i,
+    path: /\/api\/storefront\/checkouts\/[^/]+\/orders(?:\/|$)/i,
     createsOrder: true,
     source: 'developer.bigcommerce.com: REST Storefront API, Checkouts, create an order',
     confirmed: true,
@@ -143,7 +162,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'BigCommerce',
     what: 'The storefront calls that add an address to a checkout and read or create orders',
-    path: /\/api\/storefront\/(?:orders|checkouts?)(?:\/|\?|$)/i,
+    path: /\/api\/storefront\/(?:orders|checkouts?)(?:\/|$)/i,
     source: 'developer.bigcommerce.com: REST Storefront API, Checkouts and Orders',
     confirmed: true,
   },
@@ -159,22 +178,31 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'PrestaShop',
     what: 'The order (checkout) controller',
-    path: /[?&]controller=(?:order|order-opc|orderopc)(?:&|$)/i,
+    query: { controller: /^(?:order|order-opc|orderopc)$/i },
     source: 'devdocs.prestashop-project.org: front controllers, OrderController',
     confirmed: true,
   },
   {
     platform: 'PrestaShop',
     what: "A payment module's validation controller, which creates the order",
-    path: /\/module\/[^/]+\/validation(?:\/|\?|$)|[?&]fc=module&(?:.*&)?controller=validation(?:&|$)/i,
+    path: /\/module\/[^/]+\/validation(?:\/|$)/i,
     createsOrder: true,
     source: 'devdocs.prestashop-project.org: payment modules, the validation front controller',
     confirmed: true,
   },
   {
+    platform: 'PrestaShop',
+    what: "A payment module's validation controller, asked for by parameters, which creates the order",
+    query: { fc: /^module$/i, controller: /^validation$/i },
+    createsOrder: true,
+    source:
+      'devdocs.prestashop-project.org: payment modules, the validation front controller (index.php?fc=module)',
+    confirmed: true,
+  },
+  {
     platform: 'Wix',
     what: 'Creating an order from a checkout',
-    path: /\/checkouts?\/[^/?]+\/(?:create-?order|createOrder)/i,
+    path: /\/checkouts?\/[^/]+\/(?:create-?order|createOrder)/i,
     createsOrder: true,
     source: 'dev.wix.com: eCommerce Checkout API, Create Order From Checkout',
     confirmed: true,
@@ -182,7 +210,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   {
     platform: 'Wix',
     what: "The site's own checkout and order calls",
-    path: /\/_api\/[^?]*(?:checkout|orders?)(?:[/?-]|$)/i,
+    path: /\/_api\/.*(?:checkout|orders?)(?:[/-]|$)/i,
     source:
       'Seen in the requests of Wix stores. The on-site /_api/ addresses are not documented and are matched broadly',
     confirmed: false,
@@ -315,6 +343,73 @@ export function plainSegment(segment: string): string {
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+const utf8 = new TextDecoder();
+
+/**
+ * Text percent-decoded once, as a server decodes it: `%76` is `v`, and `%2576` is `%76`, not `v`.
+ * Bytes that are not UTF-8 become U+FFFD, and an incomplete `%` is kept as it is. A null byte is
+ * dropped, as PrestaShop drops it from what it reads.
+ */
+export function decodedOnce(text: string): string {
+  return text
+    .replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+      utf8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => Number.parseInt(hex, 16))),
+    )
+    .replaceAll('\0', '');
+}
+
+/** An address as the shop's server reads it. */
+export interface ReadAddress {
+  /** The path, decoded once. */
+  path: string;
+  /** The query's parameters in order, each lower-case name and value decoded once. */
+  params: [name: string, value: string][];
+  /** The parameters written out again as `name=value&...`, decoded, for the rules known by a body. */
+  query: string;
+}
+
+/**
+ * Read an address as the shop's server does: the path decoded once, the query split into
+ * parameters (`+` is a space) and each decoded once. Null for an address that cannot be read.
+ */
+export function readAddress(address: string): ReadAddress | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  const params = url.search
+    .slice(1)
+    .split('&')
+    .filter(Boolean)
+    .map((pair): [string, string] => {
+      const at = pair.indexOf('=');
+      const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)];
+      return [decodedOnce(name.replace(/\+/g, ' ')).toLowerCase(), decodedOnce(value.replace(/\+/g, ' '))];
+    });
+  return {
+    path: decodedOnce(url.pathname),
+    params,
+    query: params.map(([name, value]) => `${name}=${value}`).join('&'),
+  };
+}
+
+/** A body as its server reads it when it is a form: the raw text and the text decoded once. */
+function bodyTexts(body: string | null | undefined): string[] {
+  const text = body ?? '';
+  return [text, decodedOnce(text.replace(/\+/g, ' '))];
+}
+
+/** True when the address matches the entry's path and every parameter it names. */
+function addressMatches(entry: OrderEndpoint, read: ReadAddress): boolean {
+  if (entry.path && !entry.path.test(read.path)) return false;
+  for (const [name, value] of Object.entries(entry.query ?? {})) {
+    if (!read.params.some(([given, said]) => given === name && value.test(said))) return false;
+  }
+  return true;
+}
+
 /**
  * Which entry a request matches, or null. A plain read never matches: looking at a checkout page
  * is not the same as sending to it.
@@ -325,17 +420,14 @@ export function orderEndpoint(
   body?: string | null,
 ): { platform: string; what: string } | null {
   if (READS.has(method.toUpperCase())) return null;
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    return null;
-  }
-  const path = `${url.pathname}${url.search}`;
-  const text = body ?? '';
+  const read = readAddress(address);
+  if (!read) return null;
+  const url = new URL(address);
+  const texts = bodyTexts(body);
   for (const entry of ORDER_ENDPOINTS) {
-    if (entry.path && !entry.path.test(path)) continue;
-    if (entry.body && !entry.body.test(text)) continue;
+    if (!addressMatches(entry, read)) continue;
+    const { body: rule } = entry;
+    if (rule && !texts.some((text) => rule.test(text))) continue;
     return { platform: entry.platform, what: entry.what };
   }
   // Magento adds to the basket at /checkout/cart/add: what comes after a basket word is a basket
@@ -359,24 +451,14 @@ export function orderCreatingEndpoint(
   address: string,
   body?: string | null,
 ): { platform: string; what: string } | null {
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    return null;
-  }
-  const path = `${url.pathname}${url.search}`;
-  let query = url.search.replace(/\+/g, ' ');
-  try {
-    query = decodeURIComponent(query);
-  } catch {
-    // Not valid percent-encoding: read it as it is.
-  }
-  const sent = `${body ?? ''}\n${query}`;
+  const read = readAddress(address);
+  if (!read) return null;
+  const texts = [...bodyTexts(body), read.query];
   for (const entry of ORDER_ENDPOINTS) {
     if (!entry.createsOrder) continue;
-    if (entry.path && !entry.path.test(path)) continue;
-    if (entry.body && !entry.body.test(sent)) continue;
+    if (!addressMatches(entry, read)) continue;
+    const { body: rule } = entry;
+    if (rule && !texts.some((text) => rule.test(text))) continue;
     return { platform: entry.platform, what: entry.what };
   }
   return null;

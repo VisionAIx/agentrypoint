@@ -57,7 +57,7 @@ describe('orderEndpoint', () => {
     // Every entry says where it comes from, and says so honestly when it is not from a reference.
     for (const entry of ORDER_ENDPOINTS) {
       expect(entry.source.length, entry.what).toBeGreaterThan(20);
-      expect(entry.path ?? entry.body, entry.what).toBeDefined();
+      expect(entry.path ?? entry.query ?? entry.body, entry.what).toBeDefined();
       if (!entry.confirmed) expect(entry.source, entry.what).toMatch(/not (?:in|documented)|not documented/);
     }
   });
@@ -183,6 +183,104 @@ describe('orderCreatingEndpoint: an address that creates an order however it is 
 
   test('an address that cannot be read is not matched, and does not throw', () => {
     expect(orderCreatingEndpoint('not an address')).toBeNull();
+  });
+});
+
+describe('an address is read as the shop server reads it', () => {
+  const creates = (path: string, body?: string): string | null =>
+    orderCreatingEndpoint(`${SHOP}${path}`, body)?.platform ?? null;
+
+  test.each([
+    // PHP reads the query parameter by parameter, so their order is not what routes the request.
+    ['controller first', '/index.php?controller=validation&module=ps_cashondelivery&fc=module'],
+    ['module first', '/index.php?module=ps_cashondelivery&controller=validation&fc=module'],
+    ['fc last', '/?module=ps_checkpayment&controller=validation&fc=module'],
+    // The server decodes once, so a letter written as %XX is that letter.
+    ['the controller encoded', '/index.php?fc=module&module=ps_cashondelivery&controller=%76alidation'],
+    ['fc encoded', '/index.php?fc=%6Dodule&module=ps_cashondelivery&controller=validation'],
+    ['a parameter name encoded', '/index.php?%66c=module&module=x&%63ontroller=validation'],
+    ['the path encoded', '/module/ps_cashondelivery/%76alidation'],
+    ['the path encoded, with a slash after it', '/module/ps_cashondelivery/%76alidation/'],
+    // Case does not route it.
+    ['mixed-case values', '/index.php?fc=Module&module=ps_cashondelivery&controller=VALIDATION'],
+    ['mixed-case names', '/index.php?FC=module&Module=x&Controller=validation'],
+    ['a mixed-case path', '/Module/ps_cashondelivery/Validation'],
+    // Other parameters do not matter.
+    [
+      'extra parameters',
+      '/index.php?id_lang=2&fc=module&utm_source=mail&module=ps_wirepayment&id_cart=3&controller=validation',
+    ],
+    // PrestaShop drops a null byte from a value before it reads it.
+    ['a null byte in the value', '/index.php?fc=module&module=x&controller=valid%00ation'],
+    // PHP keeps the last of two values of the same name.
+    ['the name given twice', '/index.php?fc=module&module=x&controller=order&controller=validation'],
+  ])("PrestaShop's validation controller, %s, creates an order", (_, path) => {
+    expect(creates(path)).toBe('PrestaShop');
+  });
+
+  test.each([
+    ['WooCommerce', '/?wc-ajax=%63heckout'],
+    ['WooCommerce', '/?WC-AJAX=Complete_Order'],
+    ['WooCommerce', '/?lang=de&wc-ajax=checkout&x=1'],
+    ['WooCommerce', '/?rest_route=%2Fwc%2Fstore%2Fv1%2Fcheckout'],
+    ['WooCommerce', '/?rest_route=/WC/Store/checkout'],
+    ['WooCommerce', '/wp-json/wc/store/v1/%63heckout'],
+    ['WooCommerce', '/kasse/?billing_email=a&woocommerce%2Dprocess%2Dcheckout%2Dnonce=abc123'],
+    ['Magento and Adobe Commerce', '/rest/V1/carts/mine/%6Frder'],
+    ['Magento 1', '/checkout/onepage/%73aveOrder'],
+    ['BigCommerce', '/api/storefront/checkouts/abc-123/%6Frders/'],
+    ['Wix', '/ecom/v1/checkouts/1234/create%2Dorder'],
+    ['Squarespace', '/api/3/commerce/%6Frders'],
+  ])('%s: %s creates an order, decoded once and in any case', (platform, path) => {
+    expect(creates(path)).toBe(platform);
+  });
+
+  test('a form body that places an order is read decoded, as its server reads it', () => {
+    expect(creates('/kasse/', 'billing_email=a&woocommerce%2Dprocess%2Dcheckout%2Dnonce=abc123')).toBe(
+      'WooCommerce',
+    );
+  });
+
+  test.each([
+    // Decoded once only: %2576 is "%76" to the server, not "v".
+    ['the controller encoded twice', '/index.php?fc=module&module=x&controller=%2576alidation'],
+    ['fc encoded twice', '/index.php?fc=%256Dodule&module=x&controller=validation'],
+    ['the path encoded twice', '/module/ps_cashondelivery/%2576alidation'],
+    ['a parameter name encoded twice', '/index.php?%2566c=module&module=x&controller=validation'],
+    // Look-alikes.
+    ['a module named "validation"', '/module/validation/ajax'],
+    ['a module named "validation", by parameters', '/index.php?fc=module&module=validation&controller=ajax'],
+    ['a longer controller name', '/index.php?fc=module&module=x&controller=prevalidation'],
+    ['a controller name that only starts the same', '/index.php?fc=module&module=x&controller=validations'],
+    ['a path that only starts the same', '/module/ps_cashondelivery/validation-help'],
+    ['fc that is not "module"', '/index.php?fc=modules&module=x&controller=validation'],
+    ['no fc at all', '/index.php?module=x&controller=validation'],
+    ['the words inside another value', '/index.php?q=fc%3Dmodule%26controller%3Dvalidation'],
+    ['wc-ajax for the basket', '/?wc-ajax=add_to_cart'],
+    ['wc-ajax that only contains "checkout"', '/?wc-ajax=update_order_review_checkout'],
+    ['a Store API route for the basket', '/?rest_route=/wc/store/v1/cart'],
+  ])('%s does not create an order', (_, path) => {
+    expect(creates(path)).toBeNull();
+  });
+
+  test('a request that is not a read is refused on the same reading, for a journey before checkout', () => {
+    expect(hit('POST', '/index.php?id_lang=1&Controller=%4Frder')).toBe('PrestaShop');
+    expect(hit('POST', '/index.php?controller=order-opc&x=1')).toBe('PrestaShop');
+    expect(hit('POST', '/?WC-AJAX=%63heckout')).toBe('WooCommerce');
+    expect(hit('POST', '/?rest_route=%2Fwc%2Fstore%2Fv1%2Fcheckout')).toBe('WooCommerce');
+    expect(hit('POST', '/checkout/order%2Dpay/123/')).toBe('WooCommerce');
+    expect(hit('POST', '/index.php?controller=orderx')).toBeNull();
+    expect(hit('POST', '/index.php?controller=%254Frder')).toBeNull();
+  });
+
+  test('every address rule in the table ignores case', () => {
+    for (const entry of ORDER_ENDPOINTS) {
+      if (entry.path) expect(entry.path.flags, entry.what).toContain('i');
+      for (const [name, value] of Object.entries(entry.query ?? {})) {
+        expect(value.flags, `${entry.what}: ${name}`).toContain('i');
+        expect(name, entry.what).toBe(name.toLowerCase());
+      }
+    }
   });
 });
 

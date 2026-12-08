@@ -83,7 +83,9 @@ stops before the checkout.
   is refused (an address the model asks for, a link, a form or a redirect hop), and so is any
   request the agent's own action makes the page send to one. The code's table of platform
   addresses (see below) marks these. A read the shop's own page makes there by itself is left
-  alone.
+  alone. An address is read as the shop's server reads it: the path decoded once, the query
+  parameter by parameter in any order, and neither by case. `?controller=validation&fc=module` and
+  `/module/x/%76alidation` are that controller too.
 
 **On the payment step**, nothing can be sent at all:
 

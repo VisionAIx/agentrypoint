@@ -566,6 +566,14 @@ describe('the documents', () => {
       "a PrestaShop payment module's validation controller, which creates it on a plain read",
     );
     expect(orderCreatingEndpoint('https://shop.example/module/ps_wirepayment/validation')).not.toBeNull();
+    // It is read as the shop's server reads it, and the examples the rule gives are that controller.
+    expect(flat).toContain(
+      "An address is read as the shop's server reads it: the path decoded once, the query parameter by parameter in any order, and neither by case.",
+    );
+    for (const example of ['?controller=validation&fc=module', '/module/x/%76alidation']) {
+      expect(flat).toContain(`\`${example}\``);
+      expect(orderCreatingEndpoint(`https://shop.example${example}`), example).not.toBeNull();
+    }
     for (const name of ['Pay', 'Place order', 'Complete purchase', 'Buy now']) {
       expect(flat).toContain(`"${name}"`);
       expect(looksLikePayControl(name), name).toBe(true);
