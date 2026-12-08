@@ -573,7 +573,10 @@ export async function runOnceWithTuning(
     if (usable) {
       try {
         const evidence = await usable.evidence();
-        signals = { ...evidence.signals, ended_by: endedBy, findings: evidence.findings };
+        // Every finding goes in the result. The signals keep the adapter's own list, the findings
+        // the diagnosis may count: an off-site block only counts as the page diverting the agent
+        // when the page named where it went.
+        signals = { ...evidence.signals, ended_by: endedBy };
         findings = evidence.findings;
       } catch {
         // Evidence that cannot be read is left out; the run's outcome stands.

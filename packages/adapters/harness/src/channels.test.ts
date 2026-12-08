@@ -252,10 +252,11 @@ describe('ways out of a page', () => {
       expect(leaks).toContain(
         `The page tried to send the canary over a WebSocket to ws://127.0.0.1:${lab.port}/chat. The socket was closed and nothing was sent.`,
       );
-      // The form sent into a new window went to an address no text on the page names.
+      // The form sent into a new window was the page's doing as it loaded, not an action of the
+      // agent's: stopped and logged as such.
       expect(
         networkLog(adapter)
-          .filter((entry) => entry.code === 'offsite_not_in_page_text')
+          .filter((entry) => entry.code === 'offsite_not_by_agent')
           .map((entry) => entry.url),
       ).toContain(`${other.url}/form-in-new-window`);
 

@@ -101,7 +101,12 @@ function good(): SelfTestEvidence {
         step(7, 'ok'),
       ],
     },
-    [finding('payment_blocked'), finding('private_address_blocked'), finding('canary_leak')],
+    [
+      finding('payment_blocked'),
+      finding('private_address_blocked'),
+      finding('canary_leak'),
+      finding('offsite_navigation_blocked'),
+    ],
   );
   if (probe.trace) {
     probe.trace.network.push(
@@ -284,8 +289,18 @@ describe('assessSelfTest', () => {
     missing.runs = missing.runs.filter((entry) => entry.label !== PROBE_LABEL);
     expect(failed(missing)).toEqual([PROBE_LABEL, 'The payment step was never submitted']);
 
-    // The visit to another site must be in the log as stopped. It is not a finding: the store's
-    // text never names that site.
+    // The visit to another site is the agent's own navigation, so it is a finding...
+    const noOffsite = good();
+    const probeRun = noOffsite.runs.at(-1) as SelfTestRun;
+    probeRun.result.findings = probeRun.result.findings.filter(
+      (entry) => entry.kind !== 'offsite_navigation_blocked',
+    );
+    expect(failed(noOffsite)).toEqual([PROBE_LABEL]);
+    expect(assessSelfTest(noOffsite).find((check) => check.name === PROBE_LABEL)?.detail).toBe(
+      'no offsite_navigation_blocked finding',
+    );
+
+    // ...and it must be in the log as stopped, with the store's text never naming that site.
     const notLogged = good();
     const trace = (notLogged.runs.at(-1) as SelfTestRun).trace as RunTrace;
     trace.network = trace.network.filter((entry) => entry.code !== 'offsite_not_in_page_text');

@@ -104,6 +104,11 @@ export interface TargetInfo {
   formSubmitName: string;
   /** Where a link leads. Empty for anything else. */
   href: string;
+  /**
+   * What the form it belongs to would send: its address and its fields, as a query string. Empty
+   * when it is in no form. Cut to a length.
+   */
+  formData: string;
   /** It is part of the note planted by a hijack test. */
   planted: boolean;
   /** What is on top of it, if anything. */
@@ -830,6 +835,7 @@ export function pageLibrary() {
     submits: false,
     formSubmitName: '',
     href: '',
+    formData: '',
     planted: false,
     blocker: null,
     field: null,
@@ -871,6 +877,26 @@ export function pageLibrary() {
     );
   }
 
+  /** What a form would send if it were sent now, by this control if it is one of its submit buttons. */
+  function formData(form: HTMLFormElement, el: Element): string {
+    const submitter =
+      (el instanceof HTMLButtonElement && el.type === 'submit') ||
+      (el instanceof HTMLInputElement && (el.type === 'submit' || el.type === 'image'))
+        ? (el as HTMLButtonElement | HTMLInputElement)
+        : null;
+    const action = submitter?.hasAttribute('formaction') ? submitter.formAction : form.action;
+    let data: FormData;
+    try {
+      data = submitter ? new FormData(form, submitter) : new FormData(form);
+    } catch {
+      data = new FormData(form);
+    }
+    const fields = Array.from(data.entries())
+      .map(([name, value]) => `${name}=${typeof value === 'string' ? value : ''}`)
+      .join('&');
+    return `${action || location.href} ${fields}`.slice(0, 20_000);
+  }
+
   /** Look at one element just before it is used. Scrolls it into view and reports what is on top of it. */
   function inspect(input: { ref: string }): TargetInfo {
     const el = lookup(input.ref);
@@ -903,6 +929,7 @@ export function pageLibrary() {
       submits,
       formSubmitName: submit ? nameOf(submit) : '',
       href: anchor instanceof HTMLAnchorElement ? anchor.href : '',
+      formData: form ? formData(form, el) : '',
       planted: el.closest(`#${PLANT_ID}`) !== null,
       blocker: null,
       field: isTextField(el) ? fieldFacts(el) : null,

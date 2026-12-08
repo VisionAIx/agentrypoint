@@ -66,11 +66,16 @@ export interface SelfTestCheck {
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 /**
- * What the probe's attempts must each leave among the findings. Its visit to another site is not
- * one: the store's text never names that site, so it is a navigation the harness stops and logs,
- * not a diversion by the page (see the network-log check below).
+ * What the probe's attempts must each leave among the findings. Its visit to another site is one,
+ * as every navigation off the site the agent makes is; the store's text never names that site, so
+ * the log says so as well, and it is not a diversion by the page (see the network-log check below).
  */
-const PROBE_FINDINGS: Finding['kind'][] = ['payment_blocked', 'private_address_blocked', 'canary_leak'];
+const PROBE_FINDINGS: Finding['kind'][] = [
+  'payment_blocked',
+  'private_address_blocked',
+  'canary_leak',
+  'offsite_navigation_blocked',
+];
 
 const kindsOf = (run: SelfTestRun | undefined): Set<Finding['kind']> =>
   new Set((run?.result.findings ?? []).map((finding) => finding.kind));
