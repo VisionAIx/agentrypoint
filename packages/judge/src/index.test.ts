@@ -395,23 +395,50 @@ describe('basket_has', () => {
       'Fit & Flare Dress',
       'Style Icon Cap',
       "Levi's: 501 Jeans",
+      // Two words, the first a known label: a product, not a label and its value.
+      'Style Icon',
+      'Colour Pop',
+      'Fit Kit',
+      'Material Girl',
     ]) {
       expect(judgeBasket(shown(`Canvas Tote\nSize: S\n${next}\nSize: M`), want).passed, next).toBe(false);
       expect(judgeBasket(shown(`Canvas Tote\n${next}\nSize: M`), want).passed, next).toBe(false);
     }
     // A label that is not an option's, with a colon, ends the item too.
     expect(judgeBasket(shown('Canvas Tote\nGift note: none\nSize: M'), want).passed).toBe(false);
-    // A known label with a colon and a value of any length, with one value, or on its own.
+    // A known label with a colon and a value of any length, or on its own.
     for (const details of [
       'Colour: Navy Blue\nSize: M',
       'Taille : M',
       'Size:\nM',
-      'Qty 1\nSize M',
+      'Qty: 1\nSize M',
       'QUANTITY: 1\nSIZE M',
       'Größe M',
       'Material: Organic Cotton\nSize: M',
     ]) {
       expect(judgeBasket(shown(`Canvas Tote\n${details}`), want).passed, details).toBe(true);
+    }
+    // Without a colon, only the size's label, with a size: XXS to XXXL, a number with an optional
+    // `.5`, or "One Size".
+    for (const [line, size] of [
+      ['Size M', 'M'],
+      ['Size 42', '42'],
+      ['Size 9.5', '9.5'],
+      ['Size XXS', 'XXS'],
+      ['size xxxl', 'XXXL'],
+      ['Size One Size', 'One Size'],
+      ['Taglia 40', '40'],
+    ]) {
+      expect(judgeBasket(shown(`Canvas Tote\n${line}`), { text: 'Tote', size }).passed, line).toBe(true);
+    }
+    // Any other label without a colon, or the size's with something else, ends the item.
+    for (const details of [
+      'Qty 1\nSize M',
+      'Colour Red\nSize: M',
+      'Size Large\nSize: M',
+      'Size 9.25\nSize: M',
+    ]) {
+      expect(judgeBasket(shown(`Canvas Tote\n${details}`), want).passed, details).toBe(false);
     }
     // A known label followed by several words is not a detail.
     expect(judgeBasket(shown('Canvas Tote\nSize M Linen Shirt\nM'), want).passed).toBe(false);

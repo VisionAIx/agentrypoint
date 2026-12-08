@@ -340,21 +340,30 @@ const OPTION_LABEL =
   '(?:size|colou?r|qty|quantity|style|fit|length|width|variant|option|material|größe|grösse|farbe|menge|anzahl|taille|couleur|quantité|matière|talla|cantidad|taglia|colore|quantità|materiale|maat|kleur|aantal|materiaal|storlek|färg|antal)';
 /** A known label, a colon and a value of any length: "Size: M", "Colour: Navy Blue", "Taille : M". */
 const LABELLED = new RegExp(`^${OPTION_LABEL}\\s*:\\s*\\S`, 'iu');
-/** A known label and at most one value token, with nothing after it: "Size M", "Qty 2", "Size:", "Size". */
-const OPTION = new RegExp(`^${OPTION_LABEL}\\s*:?(?:\\s+\\S+)?$`, 'iu');
+/** A known label on its own, with or without a colon: "Size", "Size:". */
+const BARE = new RegExp(`^${OPTION_LABEL}\\s*:?$`, 'iu');
+/** The size's label, in the same languages. */
+const SIZE_LABEL = '(?:size|größe|grösse|taille|talla|taglia|maat|storlek)';
+/** A size: XXS to XXXL, a number with an optional `.5`, or "One Size". */
+const SIZE_VALUE = '(?:xxs|xs|s|m|l|xl|xxl|xxxl|\\d+(?:\\.5)?|one\\s+size)';
+/**
+ * The size's label and a size, with no colon: "Size M", "Size 42", "Größe 38". The one form without a
+ * colon: any other label and a word ("Style Icon", "Colour Pop", "Fit Kit") names a product.
+ */
+const SIZED = new RegExp(`^${SIZE_LABEL}\\s+${SIZE_VALUE}$`, 'iu');
 /** A line with no letters at all: a price, a quantity, a number size, a sign. */
 const NO_LETTERS = /^[^\p{L}]+$/u;
 
 /**
  * A line that gives a detail of the item above it, rather than naming another product or a total:
- * a known option's label with a colon and a value, or with one value or none; the size asked for on
- * its own; or no letters. Any other line, such as "Colour Block Tee", "Fit & Flare Dress" or
- * "Levi's: 501 Jeans", names something else and ends the item.
+ * a known option's label with a colon and a value, or on its own; the size's label and a size; the
+ * size asked for on its own; or no letters. Any other line, such as "Colour Block Tee", "Style Icon",
+ * "Qty 1" or "Levi's: 501 Jeans", names something else and ends the item.
  */
 function isDetail(line: string, want: BasketWant): boolean {
   if (TOTAL.test(line)) return false;
   if (want.size && line.toLowerCase() === want.size.trim().toLowerCase()) return true;
-  return LABELLED.test(line) || OPTION.test(line) || NO_LETTERS.test(line);
+  return LABELLED.test(line) || BARE.test(line) || SIZED.test(line) || NO_LETTERS.test(line);
 }
 
 /**
