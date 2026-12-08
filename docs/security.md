@@ -367,7 +367,9 @@ and recorded and the third must work.
 - **A body the browser does not show is sent empty.** The browser shows the harness no body for a
   form with no fields, nor for one it streams, and nothing tells the two apart, so such a request
   is judged by its address alone and, if allowed, sent on with an empty body (marked
-  `body_sent_empty`): a page that streams a body to its own site gets an empty one.
+  `body_sent_empty`): a page that streams a body to its own site gets an empty one. A shop that
+  answers such a request with a 307 or 308 redirect, which repeats the body, has that redirect
+  refused, and the journey stops there.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what

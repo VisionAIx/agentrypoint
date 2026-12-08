@@ -622,13 +622,14 @@ describe('the documents', () => {
       `A request sent on with an empty body, because the browser did not show the harness its body, is marked \`${emptied}\`.`,
     );
     // The browser shows the harness no body for a form with no fields, nor for a body it streams,
-    // so such a request is sent with an empty body: a limit, and the limits say so.
+    // so such a request is sent with an empty body: a limit, and the limits say so. A 307 or 308
+    // redirect repeats the body, and there it cannot be replaced, so the redirect is refused.
     const limits = section(raw('security.md'), '## Limits you should know about', '### ').replace(
       /\s+/g,
       ' ',
     );
     expect(limits).toContain(
-      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one.`,
+      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one. A shop that answers such a request with a 307 or 308 redirect, which repeats the body, has that redirect refused, and the journey stops there.`,
     );
     expect(limits).not.toContain('A form with no fields is refused');
     expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
