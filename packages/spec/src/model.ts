@@ -20,6 +20,11 @@ export interface ModelRequest {
   messages: ModelMessage[];
   tools?: ToolDef[];
   max_tokens?: number;
+  /**
+   * Ends the call. A client hands it to the request it sends, so a call the caller has given up on
+   * stops at once rather than running on, and spending, until it times out.
+   */
+  signal?: AbortSignal;
 }
 
 export interface ModelResponse {

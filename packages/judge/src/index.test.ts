@@ -413,6 +413,28 @@ describe('judge check: time limits', () => {
     );
   });
 
+  it('a call past its limit is ended, not left running: its signal is aborted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const given: (AbortSignal | undefined)[] = [];
+    const silent: ModelClient = {
+      ref: 'fake/slow',
+      complete: (request: ModelRequest) => {
+        given.push(request.signal);
+        return new Promise(() => undefined);
+      },
+    };
+    const caught = evaluateChecks(pageSaying(Promise.resolve('Your basket')), [{ judge: 'q' }], {
+      goal: 'g',
+      model: silent,
+    }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(JUDGE_CALL_LIMIT_MS - 1);
+    expect(given).toHaveLength(1);
+    expect(given[0]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await caught).toBeInstanceOf(JudgeNoVerdictError);
+    expect(given[0]?.aborted).toBe(true);
+  });
+
   it("the caller's per-call limit is the one used: a raised limit lets a slower model answer", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const page = pageSaying(Promise.resolve('Your basket'));

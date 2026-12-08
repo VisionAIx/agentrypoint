@@ -1212,3 +1212,105 @@ describe('a step that throws is an error result, never an unhandled rejection', 
     }
   });
 });
+
+/** A model that never answers. It counts the calls to it that are still open, and notes when one last closed. */
+async function silentModel(): Promise<{
+  url: string;
+  asked: () => number;
+  open: () => number;
+  closedAt: () => number | null;
+}> {
+  let asked = 0;
+  let open = 0;
+  let closedAt: number | null = null;
+  const server = createServer((message, response) => {
+    asked++;
+    open++;
+    message.resume();
+    response.on('close', () => {
+      open--;
+      closedAt = performance.now();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  sites.push({
+    url,
+    requests: [],
+    close: () =>
+      new Promise((done) => {
+        server.close(() => done());
+        server.closeAllConnections();
+      }),
+  });
+  return { url, asked: () => asked, open: () => open, closedAt: () => closedAt };
+}
+
+/** Ending a request reaches the server a moment after it is ended; a call left running stays open for a minute. */
+const ENDED_WITHIN = { timeout: 1500, interval: 20 };
+
+describe('a call to a model that the run has given up on is ended, not left running', () => {
+  test("the agent's model, past the step limit: no call to it is still open once the run has returned", async () => {
+    const model = await silentModel();
+    const journey = demoJourney({ baseUrl: store.url, fault: 'none' });
+    const result = await runOnceWithTuning(
+      journey,
+      { harness: 'playwright', model: 'openai/silent-model' },
+      options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' } }),
+      { stepTimeoutMs: 2000 },
+    );
+    expect(result).toMatchObject(NO_VERDICT);
+    expect(model.asked()).toBe(1);
+    await vi.waitFor(() => expect(model.open()).toBe(0), ENDED_WITHIN);
+  });
+
+  test("the agent's model, when the journey's time runs out: the call is ended as the step is cut, before the checks", async () => {
+    const seen: { checksBegan?: number } = {};
+    const shop = await site((path) => {
+      if (path === '/cart.js') {
+        seen.checksBegan ??= performance.now();
+        return null;
+      }
+      return { body: '<!doctype html><title>Shop</title><main><h1>Shop</h1><a href="/">Home</a></main>' };
+    });
+    const model = await silentModel();
+    // The basket check hangs until the page checks' limit: four seconds between the cut and the end.
+    const [journey] = journeyOn(`${shop.url}/`, [], {
+      success: [{ basket_has: { text: 'shirt' } }],
+      limits: { max_steps: 10, timeout_seconds: 5 },
+    });
+    const result = await runOnceWithTuning(
+      journey,
+      { harness: 'playwright', model: 'openai/silent-model' },
+      options({ modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' } }),
+      { stepTimeoutMs: 60_000, pageChecksTimeoutMs: 4000 },
+    );
+    expect(result).toMatchObject({ status: 'failed', ended_by: 'timeout' });
+    expect(model.asked()).toBe(1);
+    expect(model.open()).toBe(0);
+    expect(seen.checksBegan).toBeDefined();
+    // Ended with the step, not when the run closed after its checks.
+    expect(model.closedAt()).toBeLessThan((seen.checksBegan ?? 0) + 1000);
+  });
+
+  test("a judge's model, past its limit for one call: no call to it is still open once the run has returned", async () => {
+    const model = await silentModel();
+    const journey: Journey = {
+      ...demoJourney({ baseUrl: store.url, fault: 'none' }),
+      stop_before: 'basket',
+      success: [{ judge: 'Is a blue t-shirt in the basket?' }],
+    };
+    const result = await runOnceWithTuning(
+      journey,
+      journey.agents[0] as AgentRef,
+      options({
+        env: { AGENTRYPOINT_MODEL: 'openai/judge' },
+        modelOverride: { baseUrl: `${model.url}/v1`, apiKey: 'test-token-0123456789' },
+      }),
+      { stepTimeoutMs: 30_000, judgeCallTimeoutMs: 2000 },
+    );
+    expect(result).toMatchObject(NO_VERDICT);
+    expect(model.asked()).toBe(1);
+    await vi.waitFor(() => expect(model.open()).toBe(0), ENDED_WITHIN);
+  });
+});

@@ -66,6 +66,7 @@ import { browserPid, forgetBrowser, isAlive, killBrowser, trackBrowser } from '.
 import { redactor } from './redact.ts';
 import type { RunOptions, RunTrace, TraceConnection } from './types.ts';
 import { ENGINE_VERSION } from './version.ts';
+import { type Watched, watched } from './watched.ts';
 
 const SCREENSHOT_MS = 5000;
 /**
@@ -241,39 +242,6 @@ function finalised(result: RunResult): RunResult {
   return { ...result, checks: [], cause: null, cause_reason: null, fix: null, false_success: false };
 }
 
-interface Watched {
-  client: ModelClient;
-  /** A call to the model is in flight. */
-  waiting: () => boolean;
-  /** How long the oldest call in flight has been going, or 0 when there is none. */
-  callAgeMs: () => number;
-}
-
-/** A model client that says whether a call to the model is in flight, and for how long. */
-function watched(model: ModelClient): Watched {
-  const started = new Set<{ at: number }>();
-  return {
-    client: {
-      ref: model.ref,
-      async complete(request) {
-        const call = { at: performance.now() };
-        started.add(call);
-        try {
-          return await model.complete(request);
-        } finally {
-          started.delete(call);
-        }
-      },
-    },
-    waiting: () => started.size > 0,
-    callAgeMs: () => {
-      let oldest = Number.POSITIVE_INFINITY;
-      for (const call of started) oldest = Math.min(oldest, call.at);
-      return started.size > 0 ? performance.now() - oldest : 0;
-    },
-  };
-}
-
 export async function runOnceWithTuning(
   journey: Journey,
   agent: AgentRef,
@@ -342,6 +310,8 @@ export async function runOnceWithTuning(
     page: null,
   };
   let adapter: Adapter | null = null;
+  /** The models the run calls. Every call still going when the run ends is ended with it. */
+  const models: Watched[] = [];
 
   try {
     if (problem) throw new Error(problem);
@@ -357,6 +327,7 @@ export async function runOnceWithTuning(
       );
     }
     const model = own ? watched(own) : null;
+    if (model) models.push(model);
 
     const deadline = clock + journey.limits.timeout_seconds * 1000;
     // The checks end no later than this, however the agent's part ended: the allowance is counted
@@ -424,6 +395,8 @@ export async function runOnceWithTuning(
     /** The page answers. False only after a start or a step was abandoned and the page stayed stuck. */
     let answering = true;
     const outOfTime = async (): Promise<void> => {
+      // The agent's part is over: a call to its model that is still going is ended, not left running.
+      model?.abandon();
       endedBy = 'timeout';
       late = allowance(beforeJudgingEnds(WRAP_UP_MS));
       answering = await freePage(liveContext, live, late(LATE_FREE_MS));
@@ -530,6 +503,7 @@ export async function runOnceWithTuning(
     // or none within its limit, fails the judging (`JudgeNoVerdictError`): an engine fault.
     const chosen = judgeModel(journey, own, opts);
     const judge = chosen ? watched(chosen) : null;
+    if (judge) models.push(judge);
     if (late && !answering) {
       // The page is stuck: none of its checks can be made.
       checks = lateChecks(journey.success);
@@ -570,6 +544,9 @@ export async function runOnceWithTuning(
     if (elapsedMs === 0) elapsedMs = performance.now() - clock;
   } finally {
     over = true;
+    // Nothing waits on a model once the run is over: a call given up on at a limit, or still going
+    // when the run failed or was cancelled, is ended now, so no request is left open behind it.
+    for (const watcher of models) watcher.abandon();
     const usable = adapter !== null && adapter.status === 'available' ? adapter : null;
     if (usable) {
       try {

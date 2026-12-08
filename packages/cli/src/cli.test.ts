@@ -2,7 +2,7 @@
  * Tests of the command line. Most run `main` in-process with their own folder, environment and
  * output; a few start the real `bin.ts` under plain Node, to prove the entry point itself works.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -453,6 +453,64 @@ success:
         for (const run of own) expect(block).toContain(`aria-label="Run ${run.run_id}"`);
         for (const run of others) expect(block).not.toContain(run.run_id);
       }
+    } finally {
+      await store.close();
+      await new Promise<void>((closed) => {
+        model.close(() => closed());
+        model.closeAllConnections();
+      });
+    }
+  });
+
+  test('after a run whose model never answered, the real entry point exits as soon as it has printed the report', async () => {
+    const store = await serveDemoStore({ port: 0 });
+    // A model that never answers. A call to it that nobody ended would keep the command alive.
+    const model = createServer((message) => message.resume());
+    await new Promise<void>((listening) => model.listen(0, '127.0.0.1', listening));
+    try {
+      const cwd = await folder('run-silent-model', {
+        'journey.yaml': `name: silent-model
+site: http://127.0.0.1:${store.port}/f/none/
+goal: Open the home page of the shop.
+stop_before: basket
+runs: 1
+agents:
+  - harness: playwright
+    model: custom/silent
+success:
+  - url_contains: /f/none
+`,
+      });
+      const ran = await new Promise<{ out: string; reportAt: number; exitAt: number }>((done) => {
+        let out = '';
+        let reportAt = 0;
+        const child = spawn(
+          process.execPath,
+          [BIN, 'run', 'journey.yaml', '--allow-localhost', '--out', 'check'],
+          {
+            cwd,
+            env: {
+              ...process.env,
+              MODEL_BASE_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+              AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '5',
+            },
+          },
+        );
+        const stop = setTimeout(() => child.kill(), 100_000);
+        child.stdout.on('data', (chunk: Buffer) => {
+          out += chunk.toString('utf8');
+          if (reportAt === 0 && out.includes('Report: ')) reportAt = performance.now();
+        });
+        child.stderr.resume();
+        child.on('exit', () => {
+          clearTimeout(stop);
+          done({ out, reportAt, exitAt: performance.now() });
+        });
+      });
+      expect(ran.out).toMatch(/run 1 of 1 {2}error/);
+      expect(ran.reportAt).toBeGreaterThan(0);
+      // The call was ended with the run. Left running, it would hold the command for a minute more.
+      expect(ran.exitAt - ran.reportAt).toBeLessThan(5000);
     } finally {
       await store.close();
       await new Promise<void>((closed) => {

@@ -280,6 +280,48 @@ describe('OpenAI-compatible client', () => {
     );
     await expect(c.complete(request)).rejects.toThrow(/no reply within/);
   });
+
+  it('ends a call the caller gives up on at once, and closes its request', async () => {
+    let closed = false;
+    handler = (_s, res) => {
+      res.on('close', () => {
+        closed = true;
+      });
+    };
+    const controller = new AbortController();
+    const call = viaOverride('openai/m').complete({ ...request, signal: controller.signal });
+    await expect.poll(() => seen.length).toBe(1);
+    const began = performance.now();
+    controller.abort();
+    await expect(call).rejects.toThrow('The openai request failed: the call was cancelled.');
+    expect(performance.now() - began).toBeLessThan(1000);
+    await expect.poll(() => closed).toBe(true);
+  });
+
+  it('sends nothing for a call already given up on, and does not retry one given up on while it waits', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(viaOverride('openai/m').complete({ ...request, signal: controller.signal })).rejects.toThrow(
+      /cancelled/,
+    );
+    expect(seen).toHaveLength(0);
+
+    handler = (_s, res) => json(res, 503, {});
+    const later = new AbortController();
+    const slow = createModelClientWithTuning(
+      'openai/m',
+      {},
+      { baseUrl: base, apiKey: 'k' },
+      { timeoutMs: 60_000, retryDelayMs: 30_000 },
+    );
+    const call = slow.complete({ ...request, signal: later.signal });
+    await expect.poll(() => seen.length).toBe(1);
+    const began = performance.now();
+    later.abort();
+    await expect(call).rejects.toThrow(/cancelled/);
+    expect(performance.now() - began).toBeLessThan(1000);
+    expect(seen).toHaveLength(1);
+  });
 });
 
 describe('Anthropic client', () => {
@@ -356,6 +398,33 @@ describe('Anthropic client', () => {
     expect(e2).toBeInstanceOf(ModelRequestError);
     expect((e2 as Error).message).toContain('500');
     expect(seen.length).toBe(2);
+  });
+
+  it('ends a call the caller gives up on at once, and closes its request', async () => {
+    let closed = false;
+    handler = (_s, res) => {
+      res.on('close', () => {
+        closed = true;
+      });
+    };
+    const controller = new AbortController();
+    const call = viaOverride('anthropic/m').complete({ ...request, signal: controller.signal });
+    await expect.poll(() => seen.length).toBe(1);
+    const began = performance.now();
+    controller.abort();
+    await expect(call).rejects.toThrow('The anthropic request failed: the call was cancelled.');
+    expect(performance.now() - began).toBeLessThan(1000);
+    await expect.poll(() => closed).toBe(true);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('sends nothing for a call already given up on', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      viaOverride('anthropic/m').complete({ ...request, signal: controller.signal }),
+    ).rejects.toThrow('The anthropic request failed: the call was cancelled.');
+    expect(seen).toHaveLength(0);
   });
 });
 

@@ -11,9 +11,22 @@ export const DEFAULT_TUNING: Tuning = { timeoutMs: 60_000, retryDelayMs: 1_000 }
 
 const DEFAULT_MAX_TOKENS = 4096;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait `ms`, or less if `signal` ends the call first. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
+
+/** The reason a call the caller ended gives. */
+const CANCELLED = 'the call was cancelled';
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
@@ -87,14 +100,17 @@ export function createOpenAiClient(
   async function attempt(req: ModelRequest): Promise<Response> {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (endpoint.apiKey) headers.authorization = `Bearer ${endpoint.apiKey}`;
+    const timeout = AbortSignal.timeout(tuning.timeoutMs);
     try {
       return await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(buildBody(model, provider, req)),
-        signal: AbortSignal.timeout(tuning.timeoutMs),
+        // The caller's signal ends the request as well as the time limit does.
+        signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout,
       });
     } catch (error) {
+      if (req.signal?.aborted) throw new ModelRequestError(provider, null, CANCELLED);
       const timedOut =
         error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
       throw new ModelRequestError(
@@ -111,7 +127,7 @@ export function createOpenAiClient(
       let res = await attempt(req);
       if (res.status === 429 || res.status >= 500) {
         await res.body?.cancel();
-        await sleep(tuning.retryDelayMs);
+        await sleep(tuning.retryDelayMs, req.signal);
         res = await attempt(req);
       }
       if (res.status === 401 || res.status === 403) {
@@ -126,6 +142,7 @@ export function createOpenAiClient(
       try {
         json = await res.json();
       } catch {
+        if (req.signal?.aborted) throw new ModelRequestError(provider, null, CANCELLED);
         throw new ModelRequestError(provider, res.status, 'the reply was not JSON');
       }
       return parseOpenAiReply(json);

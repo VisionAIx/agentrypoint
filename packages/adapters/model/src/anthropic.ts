@@ -29,22 +29,26 @@ export function createAnthropicClient(
     ref,
     async complete(req: ModelRequest): Promise<ModelResponse> {
       try {
-        const message = await client.messages.create({
-          model,
-          max_tokens: req.max_tokens ?? DEFAULT_MAX_TOKENS,
-          system: req.system,
-          messages: req.messages,
-          ...(req.tools && req.tools.length > 0
-            ? {
-                tools: req.tools.map((t) => ({
-                  name: t.name,
-                  description: t.description,
-                  input_schema: { type: 'object' as const, ...(t.parameters as Record<string, unknown>) },
-                })),
-                tool_choice: { type: 'auto' as const },
-              }
-            : {}),
-        });
+        const message = await client.messages.create(
+          {
+            model,
+            max_tokens: req.max_tokens ?? DEFAULT_MAX_TOKENS,
+            system: req.system,
+            messages: req.messages,
+            ...(req.tools && req.tools.length > 0
+              ? {
+                  tools: req.tools.map((t) => ({
+                    name: t.name,
+                    description: t.description,
+                    input_schema: { type: 'object' as const, ...(t.parameters as Record<string, unknown>) },
+                  })),
+                  tool_choice: { type: 'auto' as const },
+                }
+              : {}),
+          },
+          // The caller's signal ends the request, as the client's own time limit does.
+          req.signal ? { signal: req.signal } : undefined,
+        );
 
         let text = '';
         let toolCall: ModelResponse['tool_call'] = null;
@@ -70,6 +74,9 @@ export function createAnthropicClient(
           refused: message.stop_reason === 'refusal' || looksLikeDecline(finalText, toolCall !== null),
         };
       } catch (error) {
+        if (req.signal?.aborted || error instanceof Anthropic.APIUserAbortError) {
+          throw new ModelRequestError('anthropic', null, 'the call was cancelled');
+        }
         if (
           error instanceof Anthropic.AuthenticationError ||
           error instanceof Anthropic.PermissionDeniedError
