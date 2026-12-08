@@ -81,8 +81,10 @@ export function tuningFromEnv(env: Record<string, string | undefined>): RunTunin
 
 /**
  * A step that ran out of time while the agent's model was answering: was the model the slow part?
- * The step limit is the measure of a model that is too slow, so it was if its call had taken that
- * long, whichever limit ended the step. A call still inside the step limit when the journey's own
+ * The step limit is the measure of a model that is too slow, so it was when the step's own limit ran
+ * out, however long the call itself had taken (the look at the page before it shares the step's
+ * time). It was too when the journey's time ran out on a call as long as the step limit, which the
+ * step limit itself normally ends first. A call still inside the step limit when the journey's own
  * time ran out was not: the journey ran out of time, which is a result.
  */
 export function modelWasTooSlow(

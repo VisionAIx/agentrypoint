@@ -162,9 +162,9 @@ A run also records its effort: steps taken, seconds spent and tokens used.
 | `AGENTRYPOINT_GEMINI_MODEL`         | The Gemini model the `gemini-approximation` profile uses.                                           |
 | `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` | How long one step may take, from 5 to 600 seconds. The default is 30. A slow model may need longer. |
 
-A call to the model that is still unanswered when the step limit has passed is an engine fault,
-whichever limit stopped it: the run is not completed and is not in the pass rate. If runs with a
-slow model end that way, raise the step limit. A journey whose time limit passes while the model is
+A step whose own limit runs out while the model is still answering is an engine fault: the run is
+not completed and is not in the pass rate. If runs with a slow model end that way, raise the step
+limit. A journey whose time limit passes while the model is
 still answering, within the step limit, ends as a time-out with the cause "Step limit or timeout
 reached", and is counted: the journey took longer than its `timeout_seconds`, and a slow model on
 every step can do that. A step that runs past its limit while the page is loading ends the same way,

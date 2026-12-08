@@ -208,14 +208,12 @@ the code anywhere. The attempt itself is always blocked.
 
 `max_steps` and `timeout_seconds` end a run that is not getting anywhere. A run that fails after
 using all its steps, or after running out of time, is recorded with the cause "Step limit or timeout
-reached". That is so even when the model was answering as the time ran out, as long as its call had
-not taken longer than the step limit: a journey that takes the agent longer than you gave it is a
-result.
+reached". That is so even when the model was answering as the journey's time ran out: a journey
+that takes the agent longer than you gave it is a result.
 
 `timeout_seconds` is the time the agent has. When it runs out, the agent is stopped, the success
-checks are made on the page as it stands, and the browser is closed. When it runs out while the
-model is answering a call that has already taken longer than the step limit, the run is an engine
-fault instead, as described below.
+checks are made on the page as it stands, and the browser is closed. When the step's own limit runs
+out first, while the model is answering, the run is an engine fault instead, as described below.
 
 Checking and closing come on top of `timeout_seconds`, in an allowance worked out from the checks:
 the step limit (30 seconds unless set) for each `judge` check's call to its model, and 20 seconds for
@@ -231,14 +229,14 @@ what the run was waiting for decides what the run is:
 
 - If it was waiting for the page or the browser, the run ends as `timeout`. That is a result about
   the store.
-- If it was waiting for the model, and the model's call had taken longer than the step limit, the
-  run is an engine fault: the model was the slow part. It says nothing about the store and is not
-  counted in the pass rate. A slow model needs a longer step limit, set with
+- If it was waiting for the model, and the step's own limit ran out while the model was answering,
+  the run is an engine fault: the model was the slow part. It says nothing about the store and is
+  not counted in the pass rate. A slow model needs a longer step limit, set with
   `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` (from 5 to 600).
-- If it was waiting for the model, but the journey's `timeout_seconds` passed while the call was
-  still inside the step limit, the run ends as `timeout` and is counted: the journey ran out of
-  time. A model that is slow at every step, though never past the step limit, can do that; a
-  journey for such a model needs a longer `timeout_seconds`.
+- If it was waiting for the model, but the journey's `timeout_seconds` ran out before the step's
+  own limit did, the run ends as `timeout` and is counted: the journey ran out of time. A model that
+  is slow at every step, though never past the step limit, can do that; a journey for such a model
+  needs a longer `timeout_seconds`.
 
 The success checks end when that allowance is used up, counted from the journey's time limit. That
 is so whether the agent finished early or ran out of time, and stopping a run that ran out of time

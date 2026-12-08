@@ -598,7 +598,7 @@ describe('what ran out of time decides what the run is', () => {
     expect(passRateText(agent?.passed ?? 0, agent?.total ?? 0)).toBe('2 of 5 passed');
   });
 
-  test("a call to the agent's model that has run longer than the step limit is the slow part, whichever limit ended the step", () => {
+  test("the step's own limit running out on the agent's model makes the model the slow part, however long the call had taken", () => {
     // The step limit ended it: the call ran the whole of it, less the look at the page before it.
     expect(modelWasTooSlow('step_timeout', 2000, 2000)).toBe(true);
     expect(modelWasTooSlow('step_timeout', 1700, 2000)).toBe(true);

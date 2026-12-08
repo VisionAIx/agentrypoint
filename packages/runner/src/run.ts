@@ -481,10 +481,10 @@ export async function runOnceWithTuning(
         }
 
         // The step ran past its own limit, or the journey's. What it was waiting for decides what
-        // that means. A model call that has taken longer than the step limit says nothing about the
-        // shop: the model was the slow part, and that is the engine's fault, not a result, whichever
-        // limit ran out. A call still inside the step limit when the journey's time ran out is not:
-        // the journey ran out of time, as it does when the page is the slow part.
+        // that means. The step's own limit running out while the model is answering says nothing
+        // about the shop: the model was the slow part, and that is the engine's fault, not a result.
+        // A call still inside the step limit when the journey's time ran out is not: the journey ran
+        // out of time, as it does when the page is the slow part.
         if (model?.waiting() && modelWasTooSlow(outcome.kind, model.callAgeMs(), tuning.stepTimeoutMs)) {
           throw new Error(agentModelTooSlow(tuning.stepTimeoutMs, model.client.ref));
         }
