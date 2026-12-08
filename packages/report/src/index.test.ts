@@ -247,6 +247,8 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
     // As a result file from before the rule might hold it: an error that kept its verdicts.
     const verdicts = fiveRuns().runs[4] as RunResult;
     const run = fault('run-1', {
+      // Before the rule, such a result also kept how the agent's part ended.
+      ended_by: 'goal',
       agent_claim: { success: true, message: 'Bought it.' },
       false_success: true,
       checks: verdicts.checks,
@@ -262,6 +264,9 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
 
     const section = await shown(run);
     expect(section).toContain('<span class="chip warn">Not completed</span>');
+    // Not "reached the goal" beside "Not completed": the run did not finish.
+    expect(section).toContain('did not finish</span>');
+    expect(section).not.toContain('reached the goal');
     expect(section).toContain('The run&#39;s files could not be written: EISDIR.');
     expect(section).toContain('No verdict: the run was not completed');
     expect(section).not.toContain('False success');
@@ -276,6 +281,7 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
 
     // The same run, finished, shows all of it: what decides is the status, nothing else.
     const finished = await shown({ ...run, status: 'failed', ended_by: 'gave_up' });
+    expect(finished).toContain('gave up</span>');
     expect(finished).toContain('False success');
     expect(finished).toContain('<h3>Cause</h3>');
     expect(finished).toContain('Suggested fix');

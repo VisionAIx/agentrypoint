@@ -141,6 +141,14 @@ const ENDED_BY: Record<RunResult['ended_by'], string> = {
   error: 'did not finish',
 };
 
+/**
+ * How the run ended. A run the engine could not finish did not finish, whatever its result file
+ * says about the agent's part: one written before that rule may still hold, say, `goal`.
+ */
+function endedBy(run: RunResult): string {
+  return ENDED_BY[run.status === 'error' ? 'error' : run.ended_by];
+}
+
 function statusChip(status: RunResult['status']): string {
   if (status === 'passed') return '<span class="chip pass">Passed</span>';
   if (status === 'failed') return '<span class="chip fail">Failed</span>';
@@ -286,7 +294,7 @@ async function runHtml(run: RunResult, opts: ReportOptions): Promise<string> {
 
   return (
     `<section class="run" aria-label="Run ${esc(run.run_id)}">` +
-    `<div class="run-head">${statusChip(run.status)}<span>${esc(run.agent.label)} ${esc(ENDED_BY[run.ended_by])}</span><span class="id">${esc(run.run_id)}</span></div>` +
+    `<div class="run-head">${statusChip(run.status)}<span>${esc(run.agent.label)} ${esc(endedBy(run))}</span><span class="id">${esc(run.run_id)}</span></div>` +
     falseSuccess +
     `<div class="compare"><div class="box"><h4>What the agent said</h4><p>${esc(claim)}</p></div>` +
     `<div class="box"><h4>What the judge found</h4><p>${esc(judged)}</p></div></div>` +

@@ -110,7 +110,14 @@ const CLAIM: ScriptedAction = { finish: { success: true, message: 'The shirt is 
 
 /** The one assertion: an error, with nothing about the site, in what was returned and what was written. */
 async function expectNoVerdict(result: RunResult): Promise<void> {
-  const nothing = { status: 'error', cause: null, cause_reason: null, fix: null, false_success: false };
+  const nothing = {
+    status: 'error',
+    ended_by: 'error',
+    cause: null,
+    cause_reason: null,
+    fix: null,
+    false_success: false,
+  };
   expect(result).toMatchObject(nothing);
   expect(result.checks).toEqual([]);
   expect(typeof result.error).toBe('string');

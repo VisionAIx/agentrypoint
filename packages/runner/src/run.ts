@@ -236,11 +236,19 @@ export function runTimeBoundSeconds(
  * Every result is finished here, and nowhere else. A run the engine could not finish
  * (`status: 'error'`) says nothing about the site, so it carries no cause, no fix, no false success
  * and no passed or failed checks, whichever way it came to be an error: a fault during the run, or
- * files that could not be written after it.
+ * files that could not be written after it. It ended by `error`, whatever the agent's part did.
  */
 function finalised(result: RunResult): RunResult {
   if (result.status !== 'error') return result;
-  return { ...result, checks: [], cause: null, cause_reason: null, fix: null, false_success: false };
+  return {
+    ...result,
+    ended_by: 'error',
+    checks: [],
+    cause: null,
+    cause_reason: null,
+    fix: null,
+    false_success: false,
+  };
 }
 
 export async function runOnceWithTuning(
