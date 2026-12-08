@@ -736,10 +736,44 @@ export function readAddress(address: string): ReadAddress | null {
   };
 }
 
-/** A body as its server reads it when it is a form: the raw text and the text decoded once. */
+/**
+ * A body as its server may read it: the raw text, the text decoded once as a form's, and, when it
+ * parses as JSON, every string in it as JSON decodes it, so that `placeOrder` is `placeOrder`.
+ * An entry known by its body matches if any of these does.
+ */
 function bodyTexts(body: string | null | undefined): string[] {
   const text = body ?? '';
-  return [text, decodedOnce(text.replace(/\+/g, ' '))];
+  return [text, decodedOnce(text.replace(/\+/g, ' ')), ...jsonStrings(text)];
+}
+
+/**
+ * Every string in a text that parses as JSON, each name and each value, decoded. Walked without
+ * recursion, so that a body nested however deep is read whole and cannot throw. None for a text
+ * that does not parse: its raw text is read all the same.
+ */
+function jsonStrings(text: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  const pending: unknown[] = [parsed];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'string') {
+      found.push(value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) pending.push(item);
+    } else if (value !== null && typeof value === 'object') {
+      for (const [name, item] of Object.entries(value)) {
+        found.push(name);
+        pending.push(item);
+      }
+    }
+  }
+  return found;
 }
 
 /**

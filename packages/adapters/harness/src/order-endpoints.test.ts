@@ -173,6 +173,33 @@ describe('orderCreatingEndpoint: an address that creates an order however it is 
     ).toBe('Magento and Adobe Commerce');
   });
 
+  test('a JSON body is read as its server decodes it as well as raw: an escape does not hide the order', () => {
+    const MAGENTO = 'Magento and Adobe Commerce';
+    const graphql = (body: string): (string | null)[] => [
+      creates('/graphql', body),
+      orderEndpoint('POST', `${SHOP}/graphql`, body, 'application/json')?.platform ?? null,
+    ];
+    // "placeOrder" is "placeOrder" once decoded, in the query, a batch, or a name.
+    for (const body of [
+      '{"query":"mutation { pl\\u0061ceOrder(input: {cart_id: \\"x\\"}) { order { number } } }"}',
+      '{"query":"mutation { \\u0073etPaymentMethodAndPlaceOrder(input: {}) { order { number } } }"}',
+      '[{"query":"{ cart(cart_id: \\"x\\") { id } }"},{"query":"mutation { pl\\u0061ceOrder(input: {}) { order { number } } }"}]',
+      '{"query":"mutation($i: PlaceOrderInput) { x }","extensions":{"pl\\u0061ceOrder":true}}',
+      `${'['.repeat(20_000)}"mutation { pl\\u0061ceOrder }"${']'.repeat(20_000)}`,
+    ]) {
+      expect(graphql(body), body.slice(0, 80)).toEqual([MAGENTO, MAGENTO]);
+    }
+    // The raw text is still read: "placeOrderA" decodes to another name, but reads as the word.
+    expect(graphql('{"query":"mutation { placeOrder\\u0041 }"}')).toEqual([MAGENTO, MAGENTO]);
+    // A control: a query that only reads, escaped or not, is not refused.
+    for (const body of [
+      '{"query":"{ products(search: \\"pl\\u0061ce\\") { items { name } } }"}',
+      '{"query":"{ products(search: \\"order\\") { items { n\\u0061me } } }","variables":{}}',
+    ]) {
+      expect(graphql(body), body).toEqual([null, null]);
+    }
+  });
+
   test.each([
     // Checkout pages: a journey that goes as far as the payment step must be able to open them.
     '/checkout',
