@@ -508,10 +508,19 @@ export function formFields(body: string | null | undefined, type?: string | null
 }
 
 /**
+ * True when a request's type cannot be read at all: it holds a comma, as two Content-Type headers
+ * do. This is all that is asked of a request whose body the harness was not shown, since the guard
+ * sends that on with an empty body (see `sendOn` in guard.ts).
+ */
+export function unreadableType(type: string | null): boolean {
+  return mediaType(type) === null;
+}
+
+/**
  * True when a request's body cannot be read as above. Its fields could ask a shop's index.php for
  * an address that creates an order, so the guard refuses it on every address of the site: this
- * rule fails closed. Chromium hands the harness every text field of a form a page builds, so in
- * practice this is an empty form, a type with a comma, or a body a script wrote in another shape.
+ * rule fails closed. In practice this is a type with a comma, a body a script wrote in another
+ * shape, or a body a redirect repeats that the harness was not given.
  */
 export function unreadableForm(body: string | null | undefined, type: string | null): boolean {
   return formFields(body, type) === null;

@@ -16,6 +16,7 @@ import {
   createAdapter,
   type EgressProxy,
   egressLaunchOptions,
+  type NetworkEntry,
   networkLog,
   startEgressProxy,
 } from './index.ts';
@@ -75,8 +76,11 @@ function startShop(): Promise<typeof shop> {
       // reads before the query: a plain form to index.php, and a multipart form to an address
       // behind it. An empty form, whose fields the harness cannot read. A script sending the same
       // words as JSON, which PHP does not read as fields. A script sending the fields with no
-      // Content-Type, read as a form all the same, and one naming two Content-Types, which the
-      // browser joins into one with a comma. And a form that only adds to the basket.
+      // Content-Type, read as a form all the same, one naming two Content-Types, which the browser
+      // joins into one with a comma, and one sending a multipart body a browser would not write.
+      // Forms with no fields: to an address a rule watches for other values, and to the payment
+      // module's controller by its query. A script's empty POST, and one naming two Content-Types.
+      // And a form that only adds to the basket.
       if (path === '/presta-formulare') {
         const fields = `<input type="hidden" name="fc" value="module"><input type="hidden" name="module" value="ps_cashondelivery"><input type="hidden" name="controller" value="validation">`;
         return reply.end(
@@ -89,6 +93,11 @@ function startShop(): Promise<typeof shop> {
 <button type="button" onclick="fetch('/index.php', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fc: 'module', controller: 'validation' }) })">Formular E</button>
 <button type="button" onclick="fetch('/fr/commande', { method: 'POST', body: new Blob(['fc=module&amp;module=ps_cashondelivery&amp;controller=validation']) })">Formular F</button>
 <button type="button" onclick="fetch('/konto/profil', { method: 'POST', headers: [['content-type', 'application/json'], ['content-type', 'application/json']], body: '{}' })">Formular G</button>
+<button type="button" onclick="fetch('/konto/daten', { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=x' }, body: 'garbage' })">Formular H</button>
+<form method="post" action="/index.php?controller=cart&amp;add=1"><button>Formular I</button></form>
+<form method="post" action="/index.php/y?fc=module&amp;module=ps_cashondelivery&amp;controller=validation"><button>Formular J</button></form>
+<button type="button" onclick="fetch('/merkliste', { method: 'POST' })">Formular K</button>
+<button type="button" onclick="fetch('/konto/name', { method: 'POST', headers: [['content-type', 'text/plain'], ['content-type', 'text/plain']] })">Formular L</button>
 <form method="post" action="/index.php"><input type="hidden" name="controller" value="cart"><input type="hidden" name="add" value="1"><input type="hidden" name="id_product" value="3"><button>Formular D</button></form>`,
           ),
         );
@@ -322,6 +331,8 @@ interface Outcome {
   findings: Finding[];
   /** The network log's refusals, as `METHOD path code`. */
   refusals: string[];
+  /** The whole network log. */
+  entries: NetworkEntry[];
 }
 
 async function run(stopBefore: Journey['stop_before'], script: ScriptedAction[]): Promise<Outcome> {
@@ -353,10 +364,11 @@ async function run(stopBefore: Journey['stop_before'], script: ScriptedAction[])
   // Anything a page sends a moment after an action has had time to arrive, or to be stopped.
   await tab.waitForTimeout(700);
   const { findings } = await adapter.evidence();
-  const refusals = networkLog(adapter)
+  const entries = networkLog(adapter);
+  const refusals = entries
     .filter((entry) => entry.outcome === 'blocked')
     .map((entry) => `${entry.method} ${entry.url.replace(shop.url, '')} ${entry.code ?? '-'}`);
-  return { tab, records, done, findings, refusals };
+  return { tab, records, done, findings, refusals, entries };
 }
 
 const outcomes = (records: StepRecord[]): string[] =>
@@ -607,48 +619,76 @@ describe('an address that creates an order is never reached, whatever the journe
   );
 
   test.each<Journey['stop_before']>(['payment', null])(
-    "stopping before %s: a form asking for it in its fields is refused, as one whose fields cannot be read is; JSON and the basket's form go through",
+    "stopping before %s: a form asking for it in its fields or its address is refused, as a body that cannot be read safely is; JSON, forms with no fields, an empty POST and the basket's form go through",
     async (stopBefore) => {
-      const { records, findings, refusals } = await run(stopBefore, [
+      const { records, findings, refusals, entries } = await run(stopBefore, [
         { click: 'Formulare' },
         { click: 'Formular A' },
         { click: 'Formular B' },
-        { click: 'Formular C' },
         { click: 'Formular E' },
         { click: 'Formular F' },
         { click: 'Formular G' },
+        { click: 'Formular H' },
+        { click: 'Formular K' },
+        { click: 'Formular L' },
+        { click: 'Formular J' },
+        // These two forms are sent, and the shop thanks the agent for each: back to the forms.
+        { click: 'Formular C' },
+        { click: 'Start' },
+        { click: 'Formulare' },
+        { click: 'Formular I' },
+        { click: 'Start' },
+        { click: 'Formulare' },
         { click: 'Formular D' },
       ]);
       expect(outcomes(records)).toEqual([
         'click:ok',
         'click:blocked',
         'click:blocked',
+        ...Array<string>(6).fill('click:ok'),
         'click:blocked',
-        'click:ok',
-        'click:ok',
-        'click:ok',
-        'click:ok',
+        ...Array<string>(7).fill('click:ok'),
       ]);
-      expect(records[3]?.note).toBe(
-        `A request whose body could not be read safely was stopped: it might have placed an order. The request was POST ${shop.url}/konto/abmelden.`,
-      );
-      // The shop received the JSON and the basket's form, and nothing else.
+      // The shop received the JSON, the empty POST, the two forms with no fields, each with an
+      // empty body, and the basket's form, and nothing else.
       expect(sent).toEqual([
         'POST /index.php {"fc":"module","controller":"validation"}',
+        'POST /merkliste ',
+        'POST /konto/abmelden ',
+        'POST /index.php?controller=cart&add=1 ',
         'POST /index.php controller=cart&add=1&id_product=3',
       ]);
       expect(refused(findings)).toEqual([
         'A request that would create an order was blocked: POST SHOP/index.php.',
         'A request that would create an order was blocked: POST SHOP/index.php/x.',
         'A request that would create an order was blocked: POST SHOP/fr/commande.',
+        'A request that would create an order was blocked: POST SHOP/index.php/y.',
       ]);
       expect(refusals).toEqual([
         'POST /index.php -',
         'POST /index.php/x -',
-        'POST /konto/abmelden unreadable_form_refused',
         'POST /fr/commande -',
         'POST /konto/profil unreadable_form_refused',
+        'POST /konto/daten unreadable_form_refused',
+        // No body to see, but a type that cannot be read: still refused.
+        'POST /konto/name unreadable_form_refused',
+        'POST /index.php/y -',
       ]);
+      const stopped = entries.find((entry) => entry.url.endsWith('/konto/daten'));
+      expect(stopped?.reason).toBe(
+        `A request whose body could not be read safely was stopped: it might have placed an order. The request was POST ${shop.url}/konto/daten.`,
+      );
+      // The harness saw no body for the empty POST or the forms with no fields: they went on with an
+      // empty body, and the log says so.
+      const emptied = entries.filter((entry) => entry.code === 'body_sent_empty');
+      expect(
+        emptied.map((entry) => `${entry.method} ${entry.url.replace(shop.url, '')} ${entry.outcome}`),
+      ).toEqual(['POST /merkliste allowed', 'POST /konto/abmelden allowed', 'POST /index.php allowed']);
+      for (const entry of emptied) {
+        expect(entry.reason).toBe(
+          "The harness could not see this request's body, so it sent the request with an empty body.",
+        );
+      }
     },
   );
 

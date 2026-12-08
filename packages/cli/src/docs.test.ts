@@ -601,7 +601,7 @@ describe('the documents', () => {
     }
     // Names as PHP reads them, and a form's fields, which the code reads as parameters.
     expect(flat).toContain(
-      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as forms, a multipart form is read only in the exact shape a browser writes, and any other body is read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type holds a comma (two types), is refused, and logged as `unreadable_form_refused`.",
+      "A parameter's name is read as PHP reads it, so `rest.route` is `rest_route`, and a form's fields count as parameters, since PrestaShop reads them before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as forms, a multipart form is read only in the exact shape a browser writes, and any other body is read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type holds a comma (two types), is refused, and logged as `unreadable_form_refused`. A body the browser does not show the harness is not read: the request is sent on with an empty body instead (see the limits below).",
     );
     // What the rule says of a body's type is what the code does with one.
     const VALIDATION = 'fc=module&module=x&controller=validation';
@@ -617,15 +617,20 @@ describe('the documents', () => {
       `A request stopped because its body could not be read safely is marked \`${code}\`, and is not a finding.`,
     );
     expect(security).not.toContain('A form refused because it could not be read');
-    // The browser shows the harness no body for a form with no fields, just as for a body it
-    // cannot read, so such a form is refused too: a limit, and the limits say so.
+    const emptied: NetworkEntry['code'] = 'body_sent_empty';
+    expect(security).toContain(
+      `A request sent on with an empty body, because the browser did not show the harness its body, is marked \`${emptied}\`.`,
+    );
+    // The browser shows the harness no body for a form with no fields, nor for a body it streams,
+    // so such a request is sent with an empty body: a limit, and the limits say so.
     const limits = section(raw('security.md'), '## Limits you should know about', '### ').replace(
       /\s+/g,
       ' ',
     );
     expect(limits).toContain(
-      `**A form with no fields is refused.** The browser gives the harness no body for a form with no fields, just as for a body it cannot read, so such a form sent on the site (an "Empty basket" button, say) is refused as \`${code}\`, and a journey that needs one stops there.`,
+      `**A body the browser does not show is sent empty.** The browser shows the harness no body for a form with no fields, nor for one it streams, and nothing tells the two apart, so such a request is judged by its address alone and, if allowed, sent on with an empty body (marked \`${emptied}\`): a page that streams a body to its own site gets an empty one.`,
     );
+    expect(limits).not.toContain('A form with no fields is refused');
     expect(orderCreatingEndpoint('https://shop.example/?rest.route=/wc/store/v1/checkout')).not.toBeNull();
     expect(
       orderCreatingEndpoint(

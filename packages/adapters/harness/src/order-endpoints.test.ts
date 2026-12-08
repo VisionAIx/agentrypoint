@@ -5,6 +5,7 @@ import {
   orderEndpoint,
   plainSegment,
   unreadableForm,
+  unreadableType,
 } from './order-endpoints.ts';
 
 const SHOP = 'https://shop.example';
@@ -465,7 +466,16 @@ describe('an address is read as the shop server reads it', () => {
         expect(unreadableForm(FIELDS, type)).toBe(true);
         expect(unreadableForm('{}', type)).toBe(true);
         expect(unreadableForm(multipart(...VALIDATION), type)).toBe(true);
+        // Even with no body to see: the type itself cannot be read.
+        expect(unreadableType(type)).toBe(true);
       });
+
+      test.each([FORM, MULTIPART, 'multipart/form-data', 'application/json', 'text/plain', null])(
+        'the type %j can be read, whatever body comes with it',
+        (type) => {
+          expect(unreadableType(type)).toBe(false);
+        },
+      );
 
       test.each([
         'application/json',
@@ -501,7 +511,9 @@ describe('an address is read as the shop server reads it', () => {
         // a name with a null byte in it is matched as PHP would read it, ending there.
         expect(unreadableForm(null, type ?? null)).toBe(false);
         expect(unreadableForm('fc%00x=module', type ?? null)).toBe(false);
-        expect(orderCreatingEndpoint(`${SHOP}/index.php`, `fc%00x=module&controller=validation`, type)).not.toBeNull();
+        expect(
+          orderCreatingEndpoint(`${SHOP}/index.php`, `fc%00x=module&controller=validation`, type),
+        ).not.toBeNull();
       });
 
       test.each([

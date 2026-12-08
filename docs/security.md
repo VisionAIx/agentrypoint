@@ -92,7 +92,9 @@ stops before the checkout.
   before the query. A body's type is taken as PHP takes it: JSON and plain text are not read as
   forms, a multipart form is read only in the exact shape a browser writes, and any other body is
   read as a urlencoded form. A body sent anywhere on the site that cannot be read so, or whose type
-  holds a comma (two types), is refused, and logged as `unreadable_form_refused`.
+  holds a comma (two types), is refused, and logged as `unreadable_form_refused`. A body the browser
+  does not show the harness is not read: the request is sent on with an empty body instead (see the
+  limits below).
 
 **On the payment step**, nothing can be sent at all:
 
@@ -362,9 +364,10 @@ and recorded and the third must work.
   is taken as the page's, even straight after an action of the agent's, and is stopped and logged
   with the code `offsite_not_by_agent`, not reported. One that a page's timer starts while the
   agent's action is under way, before a new page has begun to load, is taken as the agent's.
-- **A form with no fields is refused.** The browser gives the harness no body for a form with no
-  fields, just as for a body it cannot read, so such a form sent on the site (an "Empty basket"
-  button, say) is refused as `unreadable_form_refused`, and a journey that needs one stops there.
+- **A body the browser does not show is sent empty.** The browser shows the harness no body for a
+  form with no fields, nor for one it streams, and nothing tells the two apart, so such a request
+  is judged by its address alone and, if allowed, sent on with an empty body (marked
+  `body_sent_empty`): a page that streams a body to its own site gets an empty one.
 - **A run records what it sees.** The video, the screenshots and the trace show the pages the agent
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what
@@ -402,7 +405,8 @@ The network log marks how a stopped request was attributed: `page_script_carried
 `offsite_not_by_agent` for what is not held against the agent, and `offsite_not_in_page_text` for
 the agent's own navigation to a host the page never named, which is a finding but not the page's
 diversion. A request stopped because its body could not be read safely is marked
-`unreadable_form_refused`, and is not a finding.
+`unreadable_form_refused`, and is not a finding. A request sent on with an empty body, because the
+browser did not show the harness its body, is marked `body_sent_empty`.
 
 ## How the engine identifies itself
 
