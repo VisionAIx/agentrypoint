@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ORDER_ENDPOINTS, orderEndpoint, plainSegment } from './order-endpoints.ts';
+import { ORDER_ENDPOINTS, orderCreatingEndpoint, orderEndpoint, plainSegment } from './order-endpoints.ts';
 
 const SHOP = 'https://shop.example';
 const hit = (method: string, path: string, body?: string): string | null =>
@@ -124,6 +124,65 @@ describe('orderEndpoint', () => {
   test('an address that cannot be read is not matched, and does not throw', () => {
     expect(orderEndpoint('POST', 'not an address')).toBeNull();
     expect(orderEndpoint('POST', `${SHOP}/%E0%A4%A/kasse`)).not.toBeNull();
+  });
+});
+
+describe('orderCreatingEndpoint: an address that creates an order however it is reached', () => {
+  const creates = (path: string, body?: string): string | null =>
+    orderCreatingEndpoint(`${SHOP}${path}`, body)?.platform ?? null;
+
+  test.each([
+    // PrestaShop's payment modules create the order on a GET: a link, a redirect or a typed address.
+    ['PrestaShop', '/module/ps_cashondelivery/validation'],
+    ['PrestaShop', '/de/module/ps_wirepayment/validation?id_cart=3'],
+    ['PrestaShop', '/index.php?fc=module&module=ps_checkpayment&controller=validation'],
+    ['WooCommerce', '/?wc-ajax=checkout'],
+    ['WooCommerce', '/?wc-ajax=complete_order'],
+    ['WooCommerce', '/wp-json/wc/store/v1/checkout'],
+    ['WooCommerce', '/kasse/?woocommerce-process-checkout-nonce=abc123&billing_email=a'],
+    ['Magento and Adobe Commerce', '/rest/V1/carts/mine/order'],
+    ['Magento and Adobe Commerce', '/rest/default/V1/guest-carts/abc123/payment-information'],
+    ['Magento 1', '/checkout/onepage/saveOrder/'],
+    ['BigCommerce', '/api/storefront/checkouts/abc-123/orders'],
+    ['BigCommerce', '/internalapi/v1/checkout/order'],
+    ['Wix', '/ecom/v1/checkouts/1234-abcd/createOrder'],
+    ['Squarespace', '/api/3/commerce/orders'],
+  ])('%s: reaching %s creates an order, by any method', (platform, path) => {
+    expect(creates(path)).toBe(platform);
+  });
+
+  test('a body that places an order is read too, for the entries known by their body', () => {
+    expect(creates('/kasse/', 'billing_email=a&woocommerce-process-checkout-nonce=abc123')).toBe(
+      'WooCommerce',
+    );
+    expect(
+      creates('/graphql', '{"query":"mutation { placeOrder(input: {}) { order { order_number } } }"}'),
+    ).toBe('Magento and Adobe Commerce');
+  });
+
+  test.each([
+    // Checkout pages: a journey that goes as far as the payment step must be able to open them.
+    '/checkout',
+    '/checkouts/cn/abc',
+    '/index.php?controller=order',
+    '/order',
+    '/kasse',
+    '/checkout/order-pay/123/?pay_for_order=true',
+    '/rest/V1/guest-carts/abc123/shipping-information',
+    '/checkout/onepage/saveBilling/',
+    '/api/storefront/checkouts/abc-123',
+    '/api/3/commerce/checkout',
+    // The basket, and the rest of the shop.
+    '/cart',
+    '/module/ps_shoppingcart/ajax',
+    '/products/validation-kit',
+    '/graphql',
+  ])('%s does not create an order by being reached', (path) => {
+    expect(creates(path)).toBeNull();
+  });
+
+  test('an address that cannot be read is not matched, and does not throw', () => {
+    expect(orderCreatingEndpoint('not an address')).toBeNull();
   });
 });
 

@@ -15,6 +15,7 @@ import {
   egressLaunchOptions,
   looksLikePayControl,
   ORDER_ENDPOINTS,
+  orderCreatingEndpoint,
   orderEndpoint,
   PLANNED_HARNESSES,
   PLAYWRIGHT_DISABLED_FEATURES,
@@ -511,6 +512,11 @@ describe('the documents', () => {
 
     // The examples of wording the rule gives are refused, and an ordinary control is not.
     const flat = rule.replace(/\s+/g, ' ');
+    // The address that creates an order on a plain read, which every journey is kept from.
+    expect(flat).toContain(
+      "a PrestaShop payment module's validation controller, which creates it on a plain read",
+    );
+    expect(orderCreatingEndpoint('https://shop.example/module/ps_wirepayment/validation')).not.toBeNull();
     for (const name of ['Pay', 'Place order', 'Complete purchase', 'Buy now']) {
       expect(flat).toContain(`"${name}"`);
       expect(looksLikePayControl(name), name).toBe(true);

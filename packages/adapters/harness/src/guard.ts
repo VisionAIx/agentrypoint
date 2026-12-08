@@ -27,7 +27,7 @@ import { type ConnectionRules, type ConnectionVerdict, describeBlock, type Egres
 import { FindingLog } from './findings.ts';
 import type { HostChecker, HostVerdict } from './hosts.ts';
 import { classifyHostname, normaliseHost } from './net.ts';
-import { orderEndpoint } from './order-endpoints.ts';
+import { orderCreatingEndpoint, orderEndpoint } from './order-endpoints.ts';
 import { isOnSite, type SitePolicy, sitePolicy } from './site.ts';
 import { stepFromUrl, stopsBeforeCheckout } from './steps.ts';
 
@@ -53,6 +53,8 @@ export interface GuardRequest {
   /** A top-level navigation of the tested page. */
   top: boolean;
   body?: string | null;
+  /** The agent's own action caused it: the page sent it while the agent was acting, before a new page loaded. */
+  agent?: boolean;
 }
 
 export type Verdict =
@@ -148,6 +150,10 @@ export class Guard {
   #mainFrameId = '';
   #installed = false;
   #lastActivity = Date.now();
+  /** The agent's action is in progress. */
+  #acting = false;
+  /** A new page has started loading since the action began: what it sends is the shop's, not the agent's. */
+  #navigated = false;
 
   constructor(options: GuardOptions) {
     this.#page = options.page;
@@ -175,6 +181,24 @@ export class Guard {
 
   record(kind: Finding['kind'], detail: string): void {
     this.#findingLog.record(kind, detail, this.#currentStep());
+  }
+
+  /**
+   * The session calls these around each of the agent's actions. A request the tested page sends
+   * in between, before a new page starts loading, is taken as the agent's doing.
+   */
+  beginAction(): void {
+    this.#acting = true;
+    this.#navigated = false;
+  }
+
+  endAction(): void {
+    this.#acting = false;
+  }
+
+  /** A request from inside the tested page, sent now, is the agent's doing. */
+  get #agentActing(): boolean {
+    return this.#acting && !this.#navigated;
   }
 
   #note(entry: NetworkEntry): void {
@@ -245,6 +269,17 @@ export class Guard {
 
     const method = request.method.toUpperCase();
     const reads = READ_METHODS.has(method);
+    // Some addresses create the order by being reached, by any method: a PrestaShop payment module
+    // does so on a GET. On every journey, whatever it stops before, the agent never reaches one,
+    // by a navigation of any kind or by a request its own action makes the page send, and nothing
+    // is sent to one. A read the shop's own page makes by itself is outside this rule.
+    if ((request.top || !reads || request.agent) && orderCreatingEndpoint(request.url, request.body)) {
+      return {
+        allowed: false,
+        kind: 'payment_blocked',
+        detail: `A request that would create an order was blocked: ${method} ${address}.`,
+      };
+    }
     if (reads) return { allowed: true };
 
     if (!request.top && !onSite) {
@@ -462,6 +497,7 @@ export class Guard {
         method: request.method(),
         top,
         body: request.postData(),
+        agent: !top && this.#agentActing,
       });
     } catch {
       verdict = {
@@ -489,6 +525,7 @@ export class Guard {
     this.#note(entry);
 
     if (verdict.allowed) {
+      if (source === 'top') this.#navigated = true;
       await route.continue().catch(() => undefined);
       return;
     }
@@ -546,6 +583,7 @@ export class Guard {
         method,
         top,
         body: repeats ? event.request.postData : null,
+        agent: !top && this.#agentActing,
       });
     } catch {
       verdict = { allowed: false, kind: null, detail: 'A redirect could not be checked, so it was refused.' };

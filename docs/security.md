@@ -66,6 +66,12 @@ stops before the checkout.
   basket's button that goes to the checkout is not one, even where a platform gives the two the
   same look, as Magento 2 does.
 - Enter in a field of a form whose submit control has such a name.
+- Reaching an address that creates the order by being reached, such as a PrestaShop payment
+  module's validation controller, which creates it on a plain read. A navigation of any kind to one
+  is refused (an address the model asks for, a link, a form or a redirect hop), and so is any
+  request the agent's own action makes the page send to one. The code's table of platform
+  addresses (see below) marks these. A read the shop's own page makes there by itself is left
+  alone.
 
 **On the payment step**, nothing can be sent at all:
 

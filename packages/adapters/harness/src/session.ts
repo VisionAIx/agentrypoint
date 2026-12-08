@@ -285,11 +285,15 @@ export class Session {
 
   /** Carry out one action. Never throws for something the page or the agent did wrong. */
   async act(action: AgentAction): Promise<ActResult> {
+    // What the page sends while the agent acts is the agent's doing, until a new page loads.
+    this.#guard.beginAction();
     try {
       return await this.#act(action);
     } catch (error) {
       if (this.page.isClosed()) throw error;
       return this.#fail(`The action did not work: ${brief(error)}`);
+    } finally {
+      this.#guard.endAction();
     }
   }
 

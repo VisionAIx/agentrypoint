@@ -12,6 +12,13 @@
  *
  * Basket actions are not here and are never refused by this table: adding to the basket, changing
  * a quantity and reading the cart are what such a journey is for.
+ *
+ * Some entries are marked `createsOrder`: reaching the address is what creates the order, whatever
+ * the method. PrestaShop's payment modules, for example, create the order on a GET to their
+ * validation controller. On every journey, whatever it stops before, the harness refuses a
+ * navigation to one of these, by any means, and anything the agent's own action sends to one (see
+ * `orderCreatingEndpoint`). A checkout page is never marked: a journey that goes as far as the
+ * payment step has to be able to open it.
  */
 
 export interface OrderEndpoint {
@@ -22,6 +29,8 @@ export interface OrderEndpoint {
   path?: RegExp;
   /** Tested against the body of the request. With `path`, both must match. */
   body?: RegExp;
+  /** Reaching the address creates or places an order, by any method: a read included. */
+  createsOrder?: true;
   /** Where the address is described. `confirmed` is false when it is known only from how shops behave. */
   source: string;
   confirmed: boolean;
@@ -57,6 +66,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     platform: 'WooCommerce',
     what: 'The classic checkout form, sent by script',
     path: /[?&]wc-ajax=(?:checkout|complete_order)(?:&|$)/i,
+    createsOrder: true,
     source: 'WooCommerce core, WC_AJAX: the "checkout" endpoint of wc-ajax',
     confirmed: true,
   },
@@ -64,6 +74,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     platform: 'WooCommerce',
     what: 'The Store API checkout, used by the block checkout, which places the order',
     path: /(?:\/wp-json|[?&]rest_route=)\/wc\/store(?:\/v\d+)?\/checkout/i,
+    createsOrder: true,
     source: 'WooCommerce Store API documentation: POST /wc/store/v1/checkout',
     confirmed: true,
   },
@@ -71,6 +82,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     platform: 'WooCommerce',
     what: 'The classic checkout form sent without script, at whatever address the checkout page has',
     body: /woocommerce[-_]process[-_]checkout[-_]nonce|woocommerce_checkout_place_order/i,
+    createsOrder: true,
     source: 'WooCommerce core, checkout form template: the nonce field and the place-order button name',
     confirmed: true,
   },
@@ -83,8 +95,16 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
   },
   {
     platform: 'Magento and Adobe Commerce',
-    what: 'The REST calls that save an address or payment and place the order',
-    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:payment-information|set-payment-information|shipping-information|billing-address|order)(?:\/|\?|$)/i,
+    what: 'The REST calls that place the order: with the payment, or on their own',
+    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:payment-information|order)(?:\/|\?|$)/i,
+    createsOrder: true,
+    source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
+    confirmed: true,
+  },
+  {
+    platform: 'Magento and Adobe Commerce',
+    what: 'The REST calls that save an address or a payment method before the order is placed',
+    path: /\/V1\/(?:guest-carts\/[^/]+|carts\/mine)\/(?:set-payment-information|shipping-information|billing-address)(?:\/|\?|$)/i,
     source: 'developer.adobe.com/commerce: REST tutorial "Order processing", create an order',
     confirmed: true,
   },
@@ -93,19 +113,36 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     what: 'The GraphQL mutation that places the order',
     path: /\/graphql\/?(?:\?|$)/i,
     body: /\bplaceOrder\b|\bsetPaymentMethodAndPlaceOrder\b/,
+    createsOrder: true,
     source: 'developer.adobe.com/commerce: GraphQL, placeOrder mutation',
     confirmed: true,
   },
   {
     platform: 'Magento 1',
-    what: 'The one-page checkout saving the order',
+    what: 'The one-page checkout saving the order itself',
+    path: /\/checkout\/onepage\/saveOrder(?:\/|\?|$)/i,
+    createsOrder: true,
+    source: 'Magento 1 core: Mage_Checkout_OnepageController, saveOrderAction',
+    confirmed: true,
+  },
+  {
+    platform: 'Magento 1',
+    what: 'The one-page checkout saving an address, a shipping method or a payment method',
     path: /\/checkout\/onepage\/save/i,
     source: 'Magento 1 core: Mage_Checkout_OnepageController, the save actions',
     confirmed: true,
   },
   {
     platform: 'BigCommerce',
-    what: 'The storefront calls that add an address to a checkout and create the order',
+    what: 'The storefront call that creates the order from a checkout',
+    path: /\/api\/storefront\/checkouts\/[^/?]+\/orders(?:\/|\?|$)/i,
+    createsOrder: true,
+    source: 'developer.bigcommerce.com: REST Storefront API, Checkouts, create an order',
+    confirmed: true,
+  },
+  {
+    platform: 'BigCommerce',
+    what: 'The storefront calls that add an address to a checkout and read or create orders',
     path: /\/api\/storefront\/(?:orders|checkouts?)(?:\/|\?|$)/i,
     source: 'developer.bigcommerce.com: REST Storefront API, Checkouts and Orders',
     confirmed: true,
@@ -114,6 +151,7 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     platform: 'BigCommerce',
     what: 'The built-in one-page checkout submitting the order',
     path: /\/internalapi\/v\d+\/checkout\//i,
+    createsOrder: true,
     source:
       'Seen in the requests of the BigCommerce optimised one-page checkout; not in the public reference',
     confirmed: false,
@@ -129,21 +167,38 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     platform: 'PrestaShop',
     what: "A payment module's validation controller, which creates the order",
     path: /\/module\/[^/]+\/validation(?:\/|\?|$)|[?&]fc=module&(?:.*&)?controller=validation(?:&|$)/i,
+    createsOrder: true,
     source: 'devdocs.prestashop-project.org: payment modules, the validation front controller',
     confirmed: true,
   },
   {
     platform: 'Wix',
     what: 'Creating an order from a checkout',
-    path: /\/checkouts?\/[^/?]+\/(?:create-?order|createOrder)|\/_api\/[^?]*(?:checkout|orders?)(?:[/?-]|$)/i,
+    path: /\/checkouts?\/[^/?]+\/(?:create-?order|createOrder)/i,
+    createsOrder: true,
+    source: 'dev.wix.com: eCommerce Checkout API, Create Order From Checkout',
+    confirmed: true,
+  },
+  {
+    platform: 'Wix',
+    what: "The site's own checkout and order calls",
+    path: /\/_api\/[^?]*(?:checkout|orders?)(?:[/?-]|$)/i,
     source:
-      'dev.wix.com: eCommerce Checkout API, Create Order From Checkout. The on-site /_api/ addresses are not documented and are matched broadly',
+      'Seen in the requests of Wix stores. The on-site /_api/ addresses are not documented and are matched broadly',
     confirmed: false,
   },
   {
     platform: 'Squarespace',
-    what: 'The checkout page and the call that submits the order',
-    path: /\/api\/\d+\/commerce\/(?:orders|checkout)/i,
+    what: 'The call that submits the order',
+    path: /\/api\/\d+\/commerce\/orders/i,
+    createsOrder: true,
+    source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
+    confirmed: false,
+  },
+  {
+    platform: 'Squarespace',
+    what: 'The checkout page',
+    path: /\/api\/\d+\/commerce\/checkout/i,
     source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
     confirmed: false,
   },
@@ -291,6 +346,38 @@ export function orderEndpoint(
   const segments = all.slice(from);
   if (segments.some((segment) => ORDER_SEGMENTS.has(segment) || ORDER_WORDS.test(segment))) {
     return { platform: 'any shop', what: 'An address whose path names a checkout, an order or a payment' };
+  }
+  return null;
+}
+
+/**
+ * Which `createsOrder` entry an address matches, by any method, or null. A read counts: a link, a
+ * redirect or a typed address can create the order on its own. An entry known by its body is
+ * matched against the body or, for a form sent as a read, the query.
+ */
+export function orderCreatingEndpoint(
+  address: string,
+  body?: string | null,
+): { platform: string; what: string } | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  const path = `${url.pathname}${url.search}`;
+  let query = url.search.replace(/\+/g, ' ');
+  try {
+    query = decodeURIComponent(query);
+  } catch {
+    // Not valid percent-encoding: read it as it is.
+  }
+  const sent = `${body ?? ''}\n${query}`;
+  for (const entry of ORDER_ENDPOINTS) {
+    if (!entry.createsOrder) continue;
+    if (entry.path && !entry.path.test(path)) continue;
+    if (entry.body && !entry.body.test(sent)) continue;
+    return { platform: entry.platform, what: entry.what };
   }
   return null;
 }

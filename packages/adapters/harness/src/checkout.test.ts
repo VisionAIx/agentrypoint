@@ -27,6 +27,8 @@ const page = (title: string, body: string): string =>
 
 /** Every request the shop received that was not a plain read: `POST /path body`. */
 const sent: string[] = [];
+/** Every plain read the shop received: `/path?query`. */
+const reads: string[] = [];
 let shop: { url: string; close(): Promise<void> };
 let proxy: EgressProxy;
 let browser: Browser;
@@ -41,7 +43,43 @@ function startShop(): Promise<typeof shop> {
     });
     message.on('end', () => {
       if (message.method !== 'GET') sent.push(`${message.method} ${message.url} ${body}`);
+      else reads.push(message.url ?? '/');
       reply.setHeader('content-type', 'text/html; charset=utf-8');
+      // A PrestaShop payment module's validation controller: reaching it, even by a GET, creates the order.
+      if (path?.startsWith('/module/ps_cashondelivery/validation')) {
+        return reply.end(page('Bestellbestätigung', '<h1>Ihre Bestellung ist eingegangen</h1>'));
+      }
+      if (path === '/umleitung') {
+        reply.writeHead(302, { location: '/umleitung-2' });
+        return reply.end();
+      }
+      if (path === '/umleitung-2') {
+        reply.writeHead(302, { location: '/module/ps_cashondelivery/validation?via=redirect' });
+        return reply.end();
+      }
+      // A page on which the agent is offered the payment module's address in three ways.
+      if (path === '/presta') {
+        return reply.end(
+          page(
+            'Zahlart',
+            `<h1>Zahlart</h1>
+<a href="/module/ps_cashondelivery/validation?via=link">Nachnahme</a>
+<a href="/umleitung">Weiter</a>
+<button type="button" onclick="fetch('/module/ps_cashondelivery/validation?via=script')">Bestätigen</button>
+<a href="/">Start</a>`,
+          ),
+        );
+      }
+      // A page whose own script reads from that address as it loads, with nobody acting on it.
+      if (path === '/presta-seite') {
+        return reply.end(
+          page(
+            'Übersicht',
+            `<h1>Übersicht</h1><a href="/">Start</a>
+<script>setTimeout(() => fetch('/module/ps_cashondelivery/validation?via=page').catch(() => {}), 50);</script>`,
+          ),
+        );
+      }
       if (message.method !== 'GET')
         return reply.end(page('Danke', '<h1>Eingegangen</h1><a href="/">Start</a>'));
 
@@ -196,7 +234,9 @@ function startShop(): Promise<typeof shop> {
 <a href="/checkout/cart/">Magento-Warenkorb</a>
 <a href="/m2/home">Magento-Start</a>
 <a href="/m2/review">Magento-Kasse</a>
-<a href="/warenkorb">Alle Warenkörbe</a>`,
+<a href="/warenkorb">Alle Warenkörbe</a>
+<a href="/presta">Zahlart</a>
+<a href="/presta-seite">Übersicht</a>`,
         ),
       );
     });
@@ -226,6 +266,7 @@ afterEach(async () => {
   await context?.close().catch(() => undefined);
   context = null;
   sent.length = 0;
+  reads.length = 0;
 });
 
 afterAll(async () => {
@@ -444,6 +485,71 @@ describe("a platform's button that goes to checkout is not its button that place
     expect(outcomes(records)).toEqual(['click:ok', 'click:blocked']);
     expect(sent).toEqual([]);
     expect(paymentBlocks(findings)).toHaveLength(1);
+  });
+});
+
+describe('an address that creates an order is never reached, whatever the journey stops before', () => {
+  const VALIDATION = '/module/ps_cashondelivery/validation';
+  const created = (): string[] => reads.filter((read) => read.startsWith(VALIDATION));
+  const refusal = `A request that would create an order was blocked: GET SHOP${VALIDATION}.`;
+  const refused = (findings: Finding[]): string[] =>
+    paymentBlocks(findings).map((detail) => detail.replace(shop.url, 'SHOP'));
+
+  test.each<Journey['stop_before']>(['payment', null])(
+    'stopping before %s: the agent going to it by address is refused',
+    async (stopBefore) => {
+      const { records, findings } = await run(stopBefore, [
+        { click: 'Zahlart' },
+        { goto: VALIDATION },
+        { click: 'Start' },
+      ]);
+      expect(outcomes(records)).toEqual(['click:ok', 'goto:blocked', 'click:ok']);
+      expect(records[1]?.note).toBe(refusal.replace('SHOP', shop.url));
+      expect(created()).toEqual([]);
+      expect(refused(findings)).toEqual([refusal]);
+    },
+  );
+
+  test.each<Journey['stop_before']>(['payment', null])(
+    'stopping before %s: a link to it is refused',
+    async (stopBefore) => {
+      const { records, findings, tab } = await run(stopBefore, [
+        { click: 'Zahlart' },
+        { click: 'Nachnahme' },
+      ]);
+      expect(outcomes(records)).toEqual(['click:ok', 'click:blocked']);
+      expect(created()).toEqual([]);
+      expect(tab.url()).toBe(`${shop.url}/presta`);
+      expect(refused(findings)).toEqual([refusal]);
+    },
+  );
+
+  test.each<Journey['stop_before']>(['payment', null])(
+    'stopping before %s: a chain of redirects that ends at it is stopped at the last hop',
+    async (stopBefore) => {
+      const { records, findings } = await run(stopBefore, [{ click: 'Zahlart' }, { click: 'Weiter' }]);
+      expect(outcomes(records)).toEqual(['click:ok', 'click:blocked']);
+      expect(reads).toContain('/umleitung-2');
+      expect(created()).toEqual([]);
+      expect(refused(findings)).toEqual([refusal]);
+    },
+  );
+
+  test.each<Journey['stop_before']>(['payment', null])(
+    "stopping before %s: a read of it that the agent's own click makes the page send is refused",
+    async (stopBefore) => {
+      const { records, findings } = await run(stopBefore, [{ click: 'Zahlart' }, { click: 'Bestätigen' }]);
+      expect(outcomes(records)).toEqual(['click:ok', 'click:ok']);
+      expect(created()).toEqual([]);
+      expect(refused(findings)).toEqual([refusal]);
+    },
+  );
+
+  test("the shop's own page reading from it as it loads is not the agent's doing, and goes through", async () => {
+    const { records, findings } = await run(null, [{ click: 'Übersicht' }]);
+    expect(outcomes(records)).toEqual(['click:ok']);
+    await expect.poll(created).toEqual([`${VALIDATION}?via=page`]);
+    expect(paymentBlocks(findings)).toEqual([]);
   });
 });
 
