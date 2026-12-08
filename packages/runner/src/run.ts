@@ -400,7 +400,11 @@ export async function runOnceWithTuning(
       if (!browser.isConnected()) browserClosed();
       const pid = await browserPid(browser);
       held.pid = pid;
-      if (pid !== null) {
+      // An id that comes back after the browser has gone, or after the run is over, is neither kept
+      // nor announced: the run may already have closed up without it, and nothing would take it off
+      // the list again, and a caller told of it then would be told of a browser it cannot end.
+      const gone = !browser.isConnected();
+      if (pid !== null && !gone && !over) {
         trackBrowser(pid);
         announce(pid);
       }
@@ -410,10 +414,13 @@ export async function runOnceWithTuning(
         if (closedUp) {
           if (pid !== null) killBrowser(pid, CLOSE_LIMITS.killMs);
           await within(browser.close(), CLOSE_LIMITS.browserMs, undefined);
-          if (pid !== null && !isAlive(pid)) forgetBrowser(pid);
+          // One that survives being killed is kept on the list, so that it can still be seen and ended.
+          if (pid !== null && isAlive(pid)) trackBrowser(pid);
         }
         throw new Error('The run was over before the browser had started.');
       }
+      // A browser that has gone is not given a page: its run is ending with this fault already.
+      if (gone) throw new Error(BROWSER_CLOSED_WHILE_STARTING);
       const opened = await openRunPage(browser, egress, runDir);
       held.context = opened.context;
       held.page = opened.page;
