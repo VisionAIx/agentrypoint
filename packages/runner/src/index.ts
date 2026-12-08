@@ -26,6 +26,11 @@ export {
 } from './limits.ts';
 export { killRunBrowsers, liveBrowserPids } from './processes.ts';
 export {
+  /**
+   * A run's `error`, word for word, when its browser closed or was ended before the run's first
+   * step: the browser, not the site. A caller that sorts faults can match on it.
+   */
+  BROWSER_CLOSED_WHILE_STARTING,
   RUN_OVERRUN_LIMIT_SECONDS,
   runCheckWithTuning,
   runOnceWithTuning,
@@ -53,7 +58,8 @@ export { ENGINE_VERSION } from './version.ts';
  *
  * `opts.onBrowser` is told the process id of the run's browser as soon as it is known, so that a
  * caller can end one stuck run's browser without touching any other run's. A run whose browser is
- * ended that way still settles, as an engine fault.
+ * ended that way still settles, as an engine fault. One ended before the run's first step settles at
+ * once, with `BROWSER_CLOSED_WHILE_STARTING`, however far its start had got.
  *
  * The limit of the second promise: the process id is asked of the browser itself, straight after it
  * starts. A browser that does not answer cannot be killed by id, and `onBrowser` is not called for

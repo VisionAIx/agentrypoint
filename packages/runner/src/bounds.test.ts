@@ -403,12 +403,14 @@ describe("the caller is told which process is a run's browser", () => {
 
   test('the id is enough to end one stuck run without touching another', async () => {
     const slow = await stuck();
-    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
-      limits: { max_steps: 5, timeout_seconds: 20 },
-    });
+    const limits = { max_steps: 5, timeout_seconds: 20 };
+    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang?run=first' }], { limits });
+    const [otherJourney, otherAgent] = journeyOn(`${slow.url}/`, [{ goto: '/hang?run=second' }], { limits });
     const mine: number[] = [];
     const others: number[] = [];
-    const tuning = { stepTimeoutMs: 6000 };
+    // Each step waits up to 12 seconds, so the second run is still stuck long after the first one
+    // has been ended and has returned.
+    const tuning = { stepTimeoutMs: 12_000 };
     const first = runOnceWithTuning(
       journey,
       agent,
@@ -416,12 +418,18 @@ describe("the caller is told which process is a run's browser", () => {
       tuning,
     );
     const second = runOnceWithTuning(
-      journey,
-      agent,
+      otherJourney,
+      otherAgent,
       options({ onBrowser: (info) => others.push(info.pid) }),
       tuning,
     );
     await expect.poll(() => mine.length + others.length, { timeout: 20_000 }).toBe(2);
+    // Both runs are stuck: each browser has asked for the page that never answers.
+    await expect
+      .poll(() => ['first', 'second'].every((run) => slow.requests.includes(`GET /hang?run=${run}`)), {
+        timeout: 20_000,
+      })
+      .toBe(true);
     const [stuckPid = 0] = mine;
     const [otherPid = 0] = others;
     // A watchdog ends the first run's browser from outside. The second run's is left alone.
@@ -438,6 +446,62 @@ describe("the caller is told which process is a run's browser", () => {
     expect(carriedOn.ended_by).toBe('timeout');
     expect(carriedOn.error).toBeUndefined();
     expect(isAlive(otherPid)).toBe(false);
+    expect(liveBrowserPids()).toEqual([]);
+  });
+
+  /**
+   * A browser that is ended while its run is still starting: the run ends at once, as an engine
+   * fault that says so, and does not wait for the journey's time limit. The cloud worker sorts this
+   * fault as the browser failing by the words "browser closed", so they are pinned here.
+   */
+  const ENDED_WHILE_STARTING = { ...NO_VERDICT, error: 'The browser closed while the run was starting.' };
+
+  test('a browser ended as soon as its id is known ends its run at once, with that said', async () => {
+    const slow = await stuck();
+    const [journey, agent] = journeyOn(`${slow.url}/`, [{ goto: '/hang' }], {
+      limits: { max_steps: 5, timeout_seconds: 30 },
+    });
+    const pids: number[] = [];
+    const began = performance.now();
+    const result = await runOnceWithTuning(
+      journey,
+      agent,
+      options({
+        onBrowser: (info) => {
+          pids.push(info.pid);
+          killBrowser(info.pid);
+        },
+      }),
+      { stepTimeoutMs: 20_000 },
+    );
+    expect(result).toMatchObject(ENDED_WHILE_STARTING);
+    expect(result.error).toMatch(/browser (?:has been |was )?closed/);
+    expect(result.steps).toEqual([]);
+    expect(written(result, 'result.json')).toBe(true);
+    // Its browser was gone: nothing was left to wait for, least of all the journey's 30 seconds.
+    expect(performance.now() - began).toBeLessThan(10_000);
+    expect(pids).toHaveLength(1);
+    expect(isAlive(pids[0] ?? 0)).toBe(false);
+    expect(liveBrowserPids()).toEqual([]);
+  });
+
+  test('a browser ended while the site is first opening is the same fault, at once', async () => {
+    const slow = await stuck();
+    // The site's own address never answers, so the run is still opening it, before its first step.
+    const [journey, agent] = journeyOn(`${slow.url}/hang`, [{ goto: '/' }], {
+      limits: { max_steps: 5, timeout_seconds: 30 },
+    });
+    const pids: number[] = [];
+    const running = runOnceWithTuning(journey, agent, options({ onBrowser: (info) => pids.push(info.pid) }), {
+      stepTimeoutMs: 20_000,
+    });
+    await expect.poll(() => slow.requests.includes('GET /hang'), { timeout: 20_000 }).toBe(true);
+    const killedAt = performance.now();
+    killBrowser(pids[0] ?? 0);
+    const result = await running;
+    expect(result).toMatchObject(ENDED_WHILE_STARTING);
+    expect(result.steps).toEqual([]);
+    expect(performance.now() - killedAt).toBeLessThan(10_000);
     expect(liveBrowserPids()).toEqual([]);
   });
 

@@ -99,6 +99,12 @@ const LAUNCH_BACKSTOP_MS = 250;
 const MAX_CONCURRENCY = 8;
 const CANCELLED = 'The run was cancelled.';
 
+/**
+ * The fault for a run whose browser closed, or was ended, before the run's first step: while the
+ * browser was being set up or the site was first opening. A caller that sorts faults can match on it.
+ */
+export const BROWSER_CLOSED_WHILE_STARTING = 'The browser closed while the run was starting.';
+
 /** A fault's first line, at most `FAULT_TEXT_LIMIT` characters: what a result's `error` holds. */
 function brief(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -374,10 +380,24 @@ export async function runOnceWithTuning(
     // browser is then either in hand, to be closed like any other, or was never started.
     const egress = await startEgressProxy({ allowLocalhost: opts.allowLocalhost === true });
     proxy = egress;
+
+    // A browser that closes, or is ended, before the first step ends the run at once. The start is
+    // not waited for: a call to a browser that dies during it may never come back (Playwright's
+    // `newPage()` does not, when the browser dies while it is making the page), and the run would
+    // then wait out the journey's whole time limit for nothing. Playwright says the browser has
+    // disconnected before it fails the calls that were waiting on it, so this is what the run reports.
+    let browserClosed = (): void => undefined;
+    const closedWhileStarting = new Promise<never>((_, reject) => {
+      browserClosed = () => reject(new Error(BROWSER_CLOSED_WHILE_STARTING));
+    });
+    closedWhileStarting.catch(() => undefined);
+
     const startMs = Math.max(1, Math.min(launchLimitMs, deadline - performance.now()));
     const start = (async (): Promise<Page> => {
       const browser = await launchRunBrowser(egress, opts.headed === true, startMs + LAUNCH_BACKSTOP_MS);
       held.browser = browser;
+      browser.once('disconnected', browserClosed);
+      if (!browser.isConnected()) browserClosed();
       const pid = await browserPid(browser);
       held.pid = pid;
       if (pid !== null) {
@@ -399,14 +419,16 @@ export async function runOnceWithTuning(
       held.page = opened.page;
       return opened.page;
     })();
+    const startOrClose = Promise.race([start, closedWhileStarting]);
     opening = {
-      ended: start.then(
+      // A browser that has gone is in hand already: there is nothing left to wait for.
+      ended: startOrClose.then(
         () => undefined,
         () => undefined,
       ),
       by: performance.now() + startMs + LAUNCH_BACKSTOP_MS + LAUNCH_SETTLE_MS,
     };
-    const launched = await bounded(start, bounds(launchLimitMs));
+    const launched = await bounded(startOrClose, bounds(launchLimitMs));
     if (launched.kind === 'failed') throw launched.error;
     if (launched.kind === 'aborted') throw new Error(CANCELLED);
     if (launched.kind !== 'done') {
@@ -429,15 +451,19 @@ export async function runOnceWithTuning(
       answering = await freePage(liveContext, live, late(LATE_FREE_MS));
     };
 
+    // Opening the site is still part of the start.
     const started = await bounded(
-      adapter.start(journey, {
-        page: live,
-        journey,
-        agent,
-        model: model ? model.client : null,
-        runDir,
-        allowLocalhost: opts.allowLocalhost === true,
-      }),
+      Promise.race([
+        adapter.start(journey, {
+          page: live,
+          journey,
+          agent,
+          model: model ? model.client : null,
+          runDir,
+          allowLocalhost: opts.allowLocalhost === true,
+        }),
+        closedWhileStarting,
+      ]),
       bounds(tuning.stepTimeoutMs),
     );
     if (started.kind === 'failed') throw started.error;
