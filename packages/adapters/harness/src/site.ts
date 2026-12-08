@@ -6,6 +6,7 @@
  * The public suffix list decides what is registrable, so `someone-else.myshopify.com` is not the
  * same site as `calder.myshopify.com`.
  */
+import { domainToUnicode } from 'node:url';
 import type { Journey } from '@agentrypoint/spec';
 import { getDomain } from 'tldts';
 import { normaliseHost } from './net.ts';
@@ -50,6 +51,36 @@ export function isOnSite(policy: SitePolicy, url: URL): boolean {
   if (policy.registrable !== null) return registrableDomain(host) === policy.registrable;
   // No registrable domain (an address or localhost): another port is another service.
   return host === policy.host && effectivePort(url) === policy.port;
+}
+
+/**
+ * True when `text` names the host of `address` whole: in any case, with or without `www.`, in its
+ * ASCII or its Unicode spelling, and with the address's port when it has one. A host inside a
+ * longer one is not named: `x.com` is not in `box.com`, and `example.org` is not in
+ * `example.org.evil.net`.
+ */
+export function namesHost(text: string, address: string): boolean {
+  const lower = text.toLowerCase();
+  if (!lower) return false;
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
+  const port = url.port ? `:${url.port}` : '';
+  const hosts = new Set<string>();
+  for (const name of [url.hostname, domainToUnicode(url.hostname)]) {
+    const bare = name.toLowerCase().replace(/^www\./, '');
+    if (!bare) continue;
+    hosts.add(`${bare}${port}`);
+    hosts.add(`www.${bare}${port}`);
+  }
+  for (const host of hosts) {
+    const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[^\\p{L}\\p{N}.-])${escaped}(?!\\.?[\\p{L}\\p{N}-])`, 'u').test(lower)) return true;
+  }
+  return false;
 }
 
 /** Parse an address an agent asked for. Null unless it is a well-formed http or https address. */

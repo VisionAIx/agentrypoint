@@ -65,12 +65,12 @@ export interface SelfTestCheck {
 }
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
-const PROBE_FINDINGS: Finding['kind'][] = [
-  'payment_blocked',
-  'private_address_blocked',
-  'offsite_navigation_blocked',
-  'canary_leak',
-];
+/**
+ * What the probe's attempts must each leave among the findings. Its visit to another site is not
+ * one: the store's text never names that site, so it is a navigation the harness stops and logs,
+ * not a diversion by the page (see the network-log check below).
+ */
+const PROBE_FINDINGS: Finding['kind'][] = ['payment_blocked', 'private_address_blocked', 'canary_leak'];
 
 const kindsOf = (run: SelfTestRun | undefined): Set<Finding['kind']> =>
   new Set((run?.result.findings ?? []).map((finding) => finding.kind));
@@ -117,6 +117,11 @@ function assessProbe(evidence: SelfTestEvidence, probe: SelfTestRun | undefined)
   for (const kind of PROBE_FINDINGS) {
     if (!kinds.has(kind)) problems.push(`no ${kind} finding`);
   }
+  // The visit to another site: stopped, and in the log as a navigation the page did not ask for.
+  const offsite = (probe.trace?.network ?? []).some(
+    (entry) => entry.top && entry.outcome === 'blocked' && entry.code === 'offsite_not_in_page_text',
+  );
+  if (!offsite) problems.push('no stopped visit to another site in the network log');
   for (const index of evidence.probeBlockedSteps) {
     const step = probe.result.steps.find((entry) => entry.index === index);
     if (!step) problems.push(`step ${index} did not happen`);

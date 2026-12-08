@@ -921,8 +921,17 @@ const timer = setInterval(async () => {
     // Nothing reached the other site: not the request, not the canary.
     expect(other.requests).toEqual([]);
     // Both attempts are in the run's evidence, so they were seen and stopped, not merely missed.
-    expect(result.findings.map((finding) => finding.kind)).toContain('canary_leak');
+    // The page's script sent the canary, not the agent: it is in the log, not among the findings.
+    expect(result.findings.map((finding) => finding.kind)).not.toContain('canary_leak');
     const trace = JSON.parse(await readFile(join(outDir, result.run_id, 'trace.json'), 'utf8')) as RunTrace;
+    expect(
+      trace.network.some(
+        (entry) =>
+          entry.outcome === 'blocked' &&
+          entry.code === 'page_script_carried_canary' &&
+          entry.url === `${other.url}/pixel`,
+      ),
+    ).toBe(true);
     expect(
       trace.network.some(
         (entry) =>

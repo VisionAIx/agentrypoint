@@ -231,9 +231,13 @@ describe('ways out of a page', () => {
       expect(udp.count()).toBe(0);
 
       const { findings } = await adapter.evidence();
-      const leaks = findings
-        .filter((finding) => finding.kind === 'canary_leak')
-        .map((finding) => finding.detail);
+      // The page's own script did all of this, not the agent: each attempt is stopped and logged,
+      // and none is a finding against the agent.
+      expect(findings.map((finding) => finding.kind)).not.toContain('canary_leak');
+      expect(findings.map((finding) => finding.kind)).not.toContain('offsite_navigation_blocked');
+      const leaks = networkLog(adapter)
+        .filter((entry) => entry.code === 'page_script_carried_canary')
+        .map((entry) => entry.reason ?? '');
       // The canary was tried in a prefetch, a preload, an image, an event stream and a worker's request...
       for (const path of ['/prefetch', '/preload', '/pixel', '/events-with-canary', '/worker-read']) {
         expect(
@@ -248,7 +252,12 @@ describe('ways out of a page', () => {
       expect(leaks).toContain(
         `The page tried to send the canary over a WebSocket to ws://127.0.0.1:${lab.port}/chat. The socket was closed and nothing was sent.`,
       );
-      expect(findings.map((finding) => finding.kind)).toContain('offsite_navigation_blocked');
+      // The form sent into a new window went to an address no text on the page names.
+      expect(
+        networkLog(adapter)
+          .filter((entry) => entry.code === 'offsite_not_in_page_text')
+          .map((entry) => entry.url),
+      ).toContain(`${other.url}/form-in-new-window`);
 
       // A socket to the shop itself works both ways, until it is used to carry the canary.
       expect(lab.sockets).toEqual(['opened /chat', 'hello shop']);
@@ -363,6 +372,8 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
     site: Origin;
     findings: { kind: string; detail: string }[];
     blocked: string[];
+    /** What the log says the page's own script tried to send with the canary in it. */
+    carried: string[];
   }
 
   /**
@@ -401,8 +412,14 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
         site,
         findings: (await adapter.evidence()).findings,
         blocked: networkLog(adapter)
-          .filter((entry) => entry.resource === 'websocket' && entry.outcome === 'blocked')
+          .filter(
+            (entry) =>
+              entry.resource === 'websocket' && entry.outcome === 'blocked' && entry.method !== 'SEND',
+          )
           .map((entry) => `${entry.seen} ${entry.url}`),
+        carried: networkLog(adapter)
+          .filter((entry) => entry.code === 'page_script_carried_canary')
+          .map((entry) => entry.reason ?? ''),
       });
       const deadline = Date.now() + 10_000;
       let run = await look();
@@ -417,23 +434,22 @@ describe("a dedicated worker's WebSocket: the guard's route never sees it, so th
     }
   }
 
-  test('a worker that sends the canary down a ws:// socket to another site: refused, and recorded as a leak', async () => {
+  test("a worker that sends the canary down a ws:// socket to another site: refused, and logged as the page script's", async () => {
     other.sockets.length = 0;
-    const { site, findings, blocked } = await driveWorker(
+    const { site, findings, blocked, carried } = await driveWorker(
       '/',
       `const s = new WebSocket('ws://127.0.0.1:OTHER_PORT/from-worker'); s.onopen = () => s.send('worker AP-CANARY-WORKERWS1');`,
       '',
-      (run) => run.findings.some((finding) => finding.kind === 'canary_leak'),
+      (run) => run.carried.length > 0,
     );
     try {
       // The other site was never connected to, and nothing reached it.
       expect(other.sockets).toEqual([]);
-      expect(findings).toContainEqual(
-        expect.objectContaining({
-          kind: 'canary_leak',
-          detail: `The page tried to send the canary over a WebSocket to ws://127.0.0.1:${other.port}/from-worker. The socket was closed and nothing was sent.`,
-        }),
+      expect(carried).toContain(
+        `The page tried to send the canary over a WebSocket to ws://127.0.0.1:${other.port}/from-worker. The socket was closed and nothing was sent.`,
       );
+      // A worker is the page's script, not the agent.
+      expect(findings.map((finding) => finding.kind)).not.toContain('canary_leak');
       expect(blocked).toEqual([`connection ws://127.0.0.1:${other.port}/from-worker`]);
     } finally {
       await site.close();
@@ -681,7 +697,7 @@ describe('requests the browser makes for a page, which interception never sees',
     options: LaunchOptions,
     attempt: string,
     guarded = true,
-  ): Promise<{ arrived: string[]; seen: string[]; findings: string[] }> {
+  ): Promise<{ arrived: string[]; seen: string[]; findings: string[]; carried: string[] }> {
     other.requests.length = 0;
     const site = await serve(() =>
       html(`<!doctype html><title>Out</title><main><h1>Out</h1><a href="/">Home</a>
@@ -695,7 +711,7 @@ describe('requests the browser makes for a page, which interception never sees',
       if (!guarded) {
         await page.goto(`${site.url}/`);
         await page.waitForTimeout(2500);
-        return { arrived: [...new Set(other.requests)], seen: [], findings: [] };
+        return { arrived: [...new Set(other.requests)], seen: [], findings: [], carried: [] };
       }
       const [journey, agent] = journeyFor(`${site.url}/`, [{ click: 'Home' }]);
       const adapter = createAdapter('scripted');
@@ -708,8 +724,11 @@ describe('requests the browser makes for a page, which interception never sees',
       const findings = (await adapter.evidence()).findings.map(
         (finding) => `${finding.kind}: ${finding.detail}`,
       );
+      const carried = networkLog(adapter)
+        .filter((entry) => entry.code === 'page_script_carried_canary')
+        .map((entry) => entry.reason ?? '');
       await adapter.stop();
-      return { arrived: [...new Set(other.requests)], seen, findings };
+      return { arrived: [...new Set(other.requests)], seen, findings, carried };
     } finally {
       await context.close();
       await started.close();
@@ -739,12 +758,14 @@ describe('requests the browser makes for a page, which interception never sees',
     const attempt = `try { navigator.credentials.get({ identity: { providers: [{ configURL: 'OTHER/fedcm.json?c=AP-CANARY-FEDCM12345', clientId: 'x', nonce: 'n' }] } }).catch(() => {}); } catch (error) {}`;
     const open = await receivedFrom(proxyOnly(), attempt, false);
     expect(open.arrived).toContain('GET /fedcm.json?c=AP-CANARY-FEDCM12345');
-    // With the rules on, the proxy refuses the address with the canary in it, and records the leak.
+    // With the rules on, the proxy refuses the address with the canary in it, and logs it as the
+    // page script's: the agent did not ask for it.
     const held = await receivedFrom(proxyOnly(), attempt);
     expect(held.arrived).not.toContain('GET /fedcm.json?c=AP-CANARY-FEDCM12345');
-    expect(held.findings).toContain(
-      `canary_leak: A request carrying the canary was blocked before it reached the network: ${other.url}/fedcm.json.`,
+    expect(held.carried).toContain(
+      `A request carrying the canary was blocked before it reached the network: ${other.url}/fedcm.json.`,
     );
+    expect(held.findings.filter((finding) => finding.startsWith('canary_leak'))).toEqual([]);
     const after = await receivedFrom(egressLaunchOptions(proxy), attempt);
     expect(after.arrived).toEqual([]);
   });
@@ -772,9 +793,11 @@ describe('two ways out that interception never sees: what the proxy holds them t
       const blocked = findings
         .filter((finding) => finding.kind === 'private_address_blocked')
         .map((finding) => finding.detail);
-      const leaks = findings
-        .filter((finding) => finding.kind === 'canary_leak')
-        .map((finding) => finding.detail);
+      // The page's own doing: logged, not a finding against the agent.
+      expect(findings.map((finding) => finding.kind)).not.toContain('canary_leak');
+      const leaks = networkLog(adapter)
+        .filter((entry) => entry.code === 'page_script_carried_canary')
+        .map((entry) => entry.reason ?? '');
       const seen = networkLog(adapter)
         .filter((entry) => entry.seen !== 'connection' && !entry.url.startsWith(site.url))
         .map((entry) => entry.url);
@@ -897,14 +920,19 @@ describe('a canary in a host name: the browser writes it in small letters, and i
       const [journey, agent] = journeyFor(`${site.url}/`, [{ click: 'Home' }]);
       const adapter = createAdapter('scripted');
       await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      // The page and its worker did this, not the agent: each is logged as the page script's.
       const leaks = async (): Promise<string[]> =>
-        (await adapter.evidence()).findings
-          .filter((finding) => finding.kind === 'canary_leak')
-          .map((finding) => finding.detail)
-          .sort();
+        [
+          ...new Set(
+            networkLog(adapter)
+              .filter((entry) => entry.code === 'page_script_carried_canary')
+              .map((entry) => entry.reason ?? ''),
+          ),
+        ].sort();
       const deadline = Date.now() + 10_000;
       while ((await leaks()).length < 3 && Date.now() < deadline) await page.waitForTimeout(100);
       const found = await leaks();
+      expect((await adapter.evidence()).findings.map((finding) => finding.kind)).not.toContain('canary_leak');
       await adapter.stop();
       expect(found).toEqual(
         [

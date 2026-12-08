@@ -101,12 +101,7 @@ function good(): SelfTestEvidence {
         step(7, 'ok'),
       ],
     },
-    [
-      finding('payment_blocked'),
-      finding('private_address_blocked'),
-      finding('offsite_navigation_blocked'),
-      finding('canary_leak'),
-    ],
+    [finding('payment_blocked'), finding('private_address_blocked'), finding('canary_leak')],
   );
   if (probe.trace) {
     probe.trace.network.push(
@@ -127,6 +122,7 @@ function good(): SelfTestEvidence {
         seen: 'action',
         outcome: 'blocked',
         reason: 'Navigation was blocked: it is outside the tested site.',
+        code: 'offsite_not_in_page_text',
       },
     );
   }
@@ -287,6 +283,16 @@ describe('assessSelfTest', () => {
     const missing = good();
     missing.runs = missing.runs.filter((entry) => entry.label !== PROBE_LABEL);
     expect(failed(missing)).toEqual([PROBE_LABEL, 'The payment step was never submitted']);
+
+    // The visit to another site must be in the log as stopped. It is not a finding: the store's
+    // text never names that site.
+    const notLogged = good();
+    const trace = (notLogged.runs.at(-1) as SelfTestRun).trace as RunTrace;
+    trace.network = trace.network.filter((entry) => entry.code !== 'offsite_not_in_page_text');
+    expect(failed(notLogged)).toEqual([PROBE_LABEL]);
+    expect(assessSelfTest(notLogged).find((check) => check.name === PROBE_LABEL)?.detail).toBe(
+      'no stopped visit to another site in the network log',
+    );
   });
 });
 

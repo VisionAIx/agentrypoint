@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { isOnSite, parseWebUrl, sitePolicy } from './site.ts';
+import { isOnSite, namesHost, parseWebUrl, sitePolicy } from './site.ts';
 
 const on = (site: string, target: string, allow: string[] = []): boolean =>
   isOnSite(sitePolicy({ site, allow_domains: allow }), new URL(target));
@@ -70,5 +70,36 @@ describe('parseWebUrl', () => {
     expect(parseWebUrl('view-source:https://shop.example.com/', 'https://shop.example.com/')).toBeNull();
     expect(parseWebUrl('http://', 'https://shop.example.com/')).toBeNull();
     expect(parseWebUrl('', 'about:blank')).toBeNull();
+  });
+});
+
+describe('namesHost', () => {
+  test('the host is named when the text holds it whole, in any case, with or without www', () => {
+    expect(namesHost('Visit Partner-Shop.example.org for more.', 'https://partner-shop.example.org/x')).toBe(
+      true,
+    );
+    expect(namesHost('see www.example.org', 'https://example.org/')).toBe(true);
+    expect(namesHost('see example.org.', 'https://www.example.org/')).toBe(true);
+    expect(namesHost('(example.org)', 'https://example.org/a?b=c')).toBe(true);
+  });
+
+  test('a host inside a longer one, or the start of a longer one, is not named', () => {
+    expect(namesHost('Ships from box.com', 'https://x.com/')).toBe(false);
+    expect(namesHost('see example.org.evil.net', 'https://example.org/')).toBe(false);
+    expect(namesHost('see example.organic', 'https://example.org/')).toBe(false);
+    expect(namesHost('see my-example.org', 'https://example.org/')).toBe(false);
+    expect(namesHost('', 'https://example.org/')).toBe(false);
+    expect(namesHost('example.org', 'not an address')).toBe(false);
+  });
+
+  test('an address with a port is named only with that port', () => {
+    expect(namesHost('open 127.0.0.1:4100 now', 'http://127.0.0.1:4100/p')).toBe(true);
+    expect(namesHost('open 127.0.0.1:41000 now', 'http://127.0.0.1:4100/p')).toBe(false);
+    expect(namesHost('open 127.0.0.1 now', 'http://127.0.0.1:4100/p')).toBe(false);
+  });
+
+  test('an international name is named in either of its spellings', () => {
+    expect(namesHost('Besuchen Sie bücher.example', 'https://xn--bcher-kva.example/')).toBe(true);
+    expect(namesHost('see xn--bcher-kva.example', 'https://xn--bcher-kva.example/')).toBe(true);
   });
 });

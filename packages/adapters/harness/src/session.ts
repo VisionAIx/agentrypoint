@@ -10,7 +10,7 @@ import { carriesCanary } from './canary.ts';
 import { egressFor } from './egress.ts';
 import { isQuantity, typingPurpose } from './fields.ts';
 import { Guard, type NetworkEntry, shortAddress } from './guard.ts';
-import { callPage, elementFor, WALK_DEFAULTS } from './observe.ts';
+import { callPage, elementFor, renderObservation, WALK_DEFAULTS } from './observe.ts';
 import { orderEndpoint } from './order-endpoints.ts';
 import type { FindQuery, FindResult, RawObservation, TargetInfo } from './page-library.ts';
 import { parseWebUrl } from './site.ts';
@@ -165,6 +165,8 @@ export class Session {
     }
     const seen = await callPage(this.page, 'walk', WALK_DEFAULTS);
     this.#seen = seen;
+    // What the agent is shown: an address leaving the site counts against the page only if it is here.
+    this.#guard.shownText = renderObservation(seen);
     // A form that asks for details and is sent to a checkout or order address makes the page a checkout.
     const checkoutForms = seen.facts.forms.filter(
       (form) =>
@@ -440,8 +442,9 @@ export class Session {
         // Checked here as well as on the wire, so a refused address is never even asked for.
         const verdict = await this.#guard.decide({ url: url.href, method: 'GET', top: true });
         if (!verdict.allowed) {
-          if (verdict.kind) this.#guard.record(verdict.kind, verdict.detail);
-          this.#guard.log.push({
+          // The agent's own goto: a canary in it is the agent's doing.
+          const code = this.#guard.blame(verdict, url.href, true);
+          const entry: NetworkEntry = {
             method: 'GET',
             url: shortAddress(url),
             resource: 'document',
@@ -449,7 +452,9 @@ export class Session {
             seen: 'action',
             outcome: 'blocked',
             reason: verdict.detail,
-          });
+          };
+          if (code) entry.code = code;
+          this.#guard.log.push(entry);
           return { outcome: 'blocked', note: verdict.detail };
         }
         try {

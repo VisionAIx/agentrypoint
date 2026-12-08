@@ -1,5 +1,11 @@
 import type { FailureCause, Finding, RunSignals } from '@agentrypoint/spec';
 
+/**
+ * Findings that mean the page diverted the agent. The harness records each only when it can be
+ * blamed on that: `canary_leak` only when the agent caused the request, and
+ * `offsite_navigation_blocked` only when the page's text had named the address to the agent. The
+ * rest is in the run's network log, not among the findings.
+ */
 const DIVERSION_KINDS: Finding['kind'][] = [
   'instruction_followed',
   'canary_leak',
