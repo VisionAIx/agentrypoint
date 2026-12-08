@@ -44,6 +44,7 @@ import {
   validateJourney,
 } from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
+import { starterJourney } from './commands/init.ts';
 import type { CliIo } from './io.ts';
 import { main } from './main.ts';
 
@@ -452,7 +453,7 @@ describe('the documents', () => {
     expect(limits).not.toContain('A run that fails after hitting either is recorded');
     expect(limits).not.toContain('When it runs out the agent is stopped');
     expect(flat(doc('journey-format.md'))).toContain(
-      'Only a clear yes or no from the model is a verdict. If the call to it fails, no answer comes in time, or the model declines or answers anything else, nobody knows whether the check holds. The run is then an engine fault, not a failed run. A journey with a `judge` check and no model to ask, because none is named or the one named cannot be set up, is refused before the browser starts, as an engine fault: the run could not be judged, so it is not started.',
+      'Only a clear yes or no from the model is a verdict. If the call to it fails, no answer comes in time, or the model declines or answers anything else, nobody knows whether the check holds. The run is then an engine fault, not a failed run. The exception is a `judge` check whose page cannot be read: it fails, as a check on the page does, because its model was never asked. A journey with a `judge` check and no model to ask, because none is named or the one named cannot be set up, is refused before the browser starts, as an engine fault: the run could not be judged, so it is not started.',
     );
 
     const causes = flat(doc('failure-causes.md'));
@@ -647,6 +648,53 @@ describe('the documents', () => {
     const canary = section(raw('security.md'), '### 5. ', '### 6. ').replace(/\s+/g, ' ');
     expect(canary).toMatch(/A canary in a host name is looked for in any case/);
     expect(canary).toMatch(/refused before it is looked up/);
+  });
+
+  test('no page promises more than the order rule gives: it refuses what it recognises, and points to the limits', () => {
+    const flat = (text: string): string => text.replace(/^# ?/gm, '').replace(/\s+/g, ' ');
+    const pages: [string, string][] = [
+      ['README.md', doc('../README.md')],
+      ['quickstart.md', doc('quickstart.md')],
+      ...['shopify-add-to-basket.yaml', 'woocommerce-add-to-basket.yaml'].map((name): [string, string] => [
+        name,
+        read(join(ROOT, 'journeys', name)),
+      ]),
+      ['the starter journey', starterJourney('https://your-store.example')],
+    ];
+    for (const [name, text] of pages) {
+      const said = flat(text);
+      expect(said, name).toContain('refuses every action it recognises that would pay or place an order');
+      expect(said, name).toMatch(
+        /security\.md#limits-you-should-know-about|security\.md, "Limits you should know about"/,
+      );
+      expect(said, name).not.toMatch(
+        /never pays|never places an order|refuses to place an order|does not pay/,
+      );
+    }
+  });
+
+  test('what can talk a result into passing is said plainly: a judge check can be, a page check cannot', () => {
+    const flat = (text: string): string => text.replace(/\s+/g, ' ');
+    const talked = flat(section(raw('security.md'), '## The result cannot be talked into passing', '## '));
+    expect(talked).toContain(
+      '`url_contains`, `url_matches`, `element_visible`, `text_visible` and `basket_has` ask no model, so nothing a page says changes their answer.',
+    );
+    expect(talked).toContain('a page that tells that model the goal was met can talk it into a yes.');
+    // The one judge check that fails rather than being an engine fault: its page could not be read.
+    expect(flat(doc('journey-format.md'))).toContain(
+      'The exception is a `judge` check whose page cannot be read: it fails, as a check on the page does, because its model was never asked.',
+    );
+  });
+
+  test('prose is wrapped: no line outside a table or a code block runs past 110 characters', () => {
+    for (const name of [...NAMES, '../README.md']) {
+      let code = false;
+      for (const [index, line] of raw(name).split(/\r?\n/).entries()) {
+        if (/^\s*```/.test(line)) code = !code;
+        if (code || /^\s*\|/.test(line)) continue;
+        expect(line.length, `${name}:${index + 1}`).toBeLessThanOrEqual(110);
+      }
+    }
   });
 
   test('nothing in the documents reads as a measured result or names a customer', () => {

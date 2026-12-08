@@ -25,7 +25,7 @@ export async function validateCommand(io: CliIo, file: string): Promise<number> 
   }
   if (journey.stop_before === null) {
     io.out(
-      'Note: stop_before is null. The harness still refuses to pay, but nothing else ends the run early.',
+      'Note: stop_before is null. The harness still refuses every action it recognises that would pay or place an order, but nothing else ends the run early.',
     );
   }
   return EXIT.OK;

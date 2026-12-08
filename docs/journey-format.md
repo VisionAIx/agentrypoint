@@ -113,9 +113,11 @@ as untrusted data.
 
 Only a clear yes or no from the model is a verdict. If the call to it fails, no answer comes in
 time, or the model declines or answers anything else, nobody knows whether the check holds. The run
-is then an engine fault, not a failed run. A journey with a `judge` check and no model to ask,
-because none is named or the one named cannot be set up, is refused before the browser starts, as
-an engine fault: the run could not be judged, so it is not started.
+is then an engine fault, not a failed run. The exception is a `judge` check whose page cannot be
+read: it fails, as a check on the page does, because its model was never asked. A journey with a
+`judge` check and no model to ask, because none is named or the one named cannot be set up, is
+refused before the browser starts, as an engine fault: the run could not be judged, so it is not
+started.
 
 ## Agents
 

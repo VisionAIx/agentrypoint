@@ -798,6 +798,11 @@ describe('the command itself', () => {
     for (const command of ['init', 'validate', 'run', 'report', 'doctor']) {
       expect(help.out).toMatch(new RegExp(`^ {2}${command}\\b`, 'm'));
     }
-    expect(help.out).toContain('never pays');
+    // What is true: the harness refuses what it recognises, and says where to read the limits.
+    expect(help.out).toContain(
+      'the harness refuses every action it recognises that would pay or\nplace an order',
+    );
+    expect(help.out).toContain('docs/security.md, "Limits you should know about"');
+    expect(help.out).not.toContain('never pays');
   });
 });

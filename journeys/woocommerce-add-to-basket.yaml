@@ -6,8 +6,10 @@
 #   3. Check the file:  agentrypoint validate woocommerce-add-to-basket.yaml
 #   4. Run it:          agentrypoint run woocommerce-add-to-basket.yaml
 #
-# The run ends if the checkout is reached, so no order is started. The harness never pays and never
-# places an order, whatever this file says.
+# The run ends if the checkout is reached, so no order is started. Whatever this file says, the
+# harness refuses every action it recognises that would pay or place an order, and before the
+# checkout it types no customer details and sends nothing to an order address. Where recognising
+# a payment step can miss: docs/security.md, "Limits you should know about".
 
 name: woocommerce-add-to-basket
 site: https://your-store.example

@@ -23,7 +23,8 @@ Start here:
   agentrypoint init            write a starter journey file for your own store
 
 Exit codes: 0 done (for "run": every run passed), 1 a problem with the file or the result, 2 wrong usage.
-The harness never pays and never places an order, whatever a journey file says.`;
+Whatever a journey file says, the harness refuses every action it recognises that would pay or
+place an order. Where that recognition can miss: docs/security.md, "Limits you should know about".`;
 
 export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DEPS): Promise<number> {
   let code: number = EXIT.OK;

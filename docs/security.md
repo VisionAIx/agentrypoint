@@ -241,6 +241,11 @@ applied to whatever it asks for.
 - **The judge looks at the page, not at the agent.** A run passes only if the success checks hold on
   the final page and in the store's own cart data. An agent that says "done" when it is not is
   recorded as a false success.
+- **The page checks cannot be talked into a pass; a `judge` check can.** `url_contains`,
+  `url_matches`, `element_visible`, `text_visible` and `basket_has` ask no model, so nothing a page
+  says changes their answer. A `judge` check shows the page's text to a model, marked as untrusted,
+  and a page that tells that model the goal was met can talk it into a yes. Where a page check can
+  express the goal, use one.
 - **The diagnosis uses fixed rules.** No model is asked what went wrong.
 - **Fixes come from fixed templates.** Nothing in a suggested fix is taken from the tested page or
   written by a model. Every address and script tag in a snippet is flagged, and nothing is ever

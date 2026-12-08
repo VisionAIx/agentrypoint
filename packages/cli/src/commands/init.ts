@@ -22,7 +22,9 @@ site: ${JSON.stringify(site)}
 goal: Find a t-shirt, choose size M, add it to the basket and open the basket.
 
 # The run ends as soon as this step is reached: basket, checkout or payment.
-# Whatever is set here, the harness never pays and never places an order.
+# Whatever is set here, the harness refuses every action it recognises that would pay or place
+# an order. Before the checkout it also types no customer details. Where recognising a payment
+# step can miss: docs/security.md, "Limits you should know about".
 stop_before: checkout
 
 # A result is a pass rate, so each agent runs several times.

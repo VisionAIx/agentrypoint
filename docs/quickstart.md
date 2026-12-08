@@ -131,8 +131,11 @@ as not completed.
   otherwise. The starter file that `init` writes says `checkout`.
 - With `stop_before: checkout` or `basket` it types no customer details: only a search, a quantity
   or a product option. With `payment` it also fills in the checkout form.
-- It does not pay, and it refuses to place an order. That rule is in the code, not in an
-  instruction to the model, and no setting in a journey file turns it off.
+- It refuses every action it recognises that would pay or place an order. That rule is in the
+  code, not in an instruction to the model, and no setting in a journey file turns it off. Before
+  the checkout it is stronger: nothing is sent to an address that starts a checkout or creates an
+  order. Recognising a payment step has [limits](security.md#limits-you-should-know-about), so
+  keep `stop_before: checkout` until a report shows the run ends where you meant it to.
 - It stays on your site. A page that sends the agent somewhere else is blocked, and the attempt is
   recorded.
 

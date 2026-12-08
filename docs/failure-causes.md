@@ -85,10 +85,10 @@ failed. That is so when, for example:
 - the site could not be opened at all.
 
 A run that was stopped part-way, or whose files could not be written, is recorded the same way. An
-engine fault says nothing about the store, so the run is not part of the pass rate. A pass rate is over the runs that finished with a
-verdict, passed or failed. A run that ended in an engine fault is shown beside the rate as not
-completed: four passes and one engine fault read "4 of 4 passed" with "1 not completed", and five
-engine faults read "No run completed", with no rate at all.
+engine fault says nothing about the store, so the run is not part of the pass rate. A pass rate is
+over the runs that finished with a verdict, passed or failed. A run that ended in an engine fault
+is shown beside the rate as not completed: four passes and one engine fault read "4 of 4 passed"
+with "1 not completed", and five engine faults read "No run completed", with no rate at all.
 
 **False success.** An agent sometimes says it has finished when it has not. The result of a run is
 decided by the success checks on the page, never by the agent's own account. When an agent claims
@@ -117,8 +117,9 @@ A run whose time limit passes while the engine is waiting for the model also end
 is counted: the journey ran out of time. The exception is a call to the model that has taken longer
 than the step limit, the measure of a model that is too slow. Then, whichever limit ran out, the
 run ends as `error`, with no cause. The same is true of a `judge` check whose model is still
-answering after its limit for one call. The checks have an allowance after the journey's time limit; if it runs out first, while
-nothing was past its own limit, the run ran out of time and ends as `timeout`.
+answering after its limit for one call. The checks have an allowance after the journey's time
+limit; if it runs out first, while nothing was past its own limit, the run ran out of time and ends
+as `timeout`.
 
 ## Findings
 
