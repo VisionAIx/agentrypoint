@@ -32,8 +32,9 @@
  * that deletes characters, cuts a value or embeds it in a longer one can only turn a value that
  * already contains the word into the word: such rewriting can cause a false refusal, never a missed
  * order. A request matches if any reading does. A parameter's name is not read loosely: it is read
- * as PHP reads it (`phpName`). Nor is Wix's `/_api/`: its first segment is compared exactly, decoded
- * once and lower-cased (an `=` step), because its skeleton would be any shop's own `/api/`.
+ * as PHP reads it (`phpName`). Nor is Wix's `/_api/` as a skeleton, which would be any shop's own
+ * `/api/`: its first segment is an exact step (`=`), which keeps the underscore that tells Wix apart
+ * and still covers every deletion a server makes (`exactReadings`).
  */
 
 /**
@@ -41,9 +42,10 @@
  * skeletons: a word the skeleton equals, several separated by `|`, a word ending in `*` that the
  * skeleton starts with (where the platform's own address goes on after the word), `~word` for a
  * skeleton that contains the word, `*` for any one segment, `**` for any number of them, `@locale`
- * for a language segment (two or four letters) and `$` for the end of the path. `=word` is exact:
- * the address's own segment, decoded once and lower-cased, equals the word (Wix's `_api`, whose
- * skeleton `api` would take any shop's own `/api/`).
+ * for a language segment (two or four letters) and `$` for the end of the path. `=word` is exact
+ * about the characters that tell a platform apart: the segment decoded once or twice, lower-cased,
+ * with everything but letters, digits and `_` deleted, whole or cut at its first `;`, equals the word
+ * (Wix's `_api`, whose skeleton `api` would take any shop's own `/api/`).
  */
 export interface SegmentRule {
   /** Whether a way starts at the path's first segment or anywhere in it. */
@@ -280,8 +282,8 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
     confirmed: false,
   },
-  // `_api` is compared exactly, decoded once and lower-cased: as a skeleton it would be `api`, and
-  // take a shop's own `/api/` calls whose names merely hold "order" or "checkout".
+  // `_api` keeps its underscore (an exact step): as a skeleton it would be `api`, and take a shop's
+  // own `/api/` calls whose names merely hold "order" or "checkout".
   {
     platform: 'Wix',
     what: "The site's own checkout and order calls",
@@ -438,19 +440,30 @@ function valueMatches(ways: string[], value: string): boolean {
 
 /**
  * A path segment in one reading: its plain text, lower-cased and without accents, and its skeleton;
- * and, where it is known, the address's own segment decoded once and lower-cased (`once`), which an
- * exact step compares.
+ * and, where they are known, the readings an exact step compares (`exact`).
  */
 interface Segment {
   plain: string;
   skeleton: string;
-  once?: string;
+  exact?: string[];
 }
 
-function segmentsOf(parts: { text: string; once?: string }[]): Segment[] {
+function segmentsOf(parts: { text: string; exact?: string[] }[]): Segment[] {
   return parts
     .filter(({ text }) => text !== '')
-    .map(({ text, once }) => ({ plain: plainText(text), skeleton: skeleton(text), once }));
+    .map(({ text, exact }) => ({ plain: plainText(text), skeleton: skeleton(text), exact }));
+}
+
+/**
+ * What an exact step compares, from a segment's decoded readings: each lower-cased with every
+ * character deleted that is not a letter, a digit or `_`, both whole and cut at its first `;` (a
+ * path parameter, which some servers drop). The characters that tell a platform apart (Wix's
+ * underscore) are kept, and every deletion a server makes is still covered.
+ */
+function exactReadings(decoded: string[]): string[] {
+  return decoded
+    .flatMap((text) => [text, text.split(';', 1)[0] ?? text])
+    .map((text) => text.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, ''));
 }
 
 /** Lower-cased and without accents, nothing deleted: how a basket word is recognised. */
@@ -464,24 +477,27 @@ function plainText(text: string): string {
 
 /**
  * The path's segments in each reading, split after decoding and before it, so that `%2F` counts
- * either way. `rawPath` is the path as written in the address. A segment split before decoding is
- * one of the address's own, so its single decode is known in every reading; one split after
- * decoding is known so only in the first reading, the path decoded once.
+ * either way. `rawPath` is the path as written in the address. An exact step compares a segment
+ * decoded once and twice (`exactReadings`). A segment split before decoding is one of the address's
+ * own, so both are known in every reading. One split after decoding is known decoded once and
+ * twice in the first reading (the path decoded once), and decoded twice in the third.
  */
 function pathLists(rawPath: string): Segment[][] {
   const raw = rawPath.split('/');
   const lists: Segment[][] = [];
   readings(decodedOnce(rawPath)).forEach((reading, index) => {
-    lists.push(
-      segmentsOf(
-        reading.split('/').map((text) => ({ text, once: index === 0 ? text.toLowerCase() : undefined })),
-      ),
-    );
+    const exactAfter = (text: string): string[] | undefined =>
+      index === 0
+        ? exactReadings([text, decodedOnce(text)])
+        : index === 2
+          ? exactReadings([text])
+          : undefined;
+    lists.push(segmentsOf(reading.split('/').map((text) => ({ text, exact: exactAfter(text) }))));
     lists.push(
       segmentsOf(
         raw.map((part) => {
           const once = decodedOnce(part);
-          return { text: readings(once)[index] ?? part, once: once.toLowerCase() };
+          return { text: readings(once)[index] ?? part, exact: exactReadings([once, decodedOnce(once)]) };
         }),
       ),
     );
@@ -491,8 +507,8 @@ function pathLists(rawPath: string): Segment[][] {
 
 function stepMatches(step: string, segment: Segment): boolean {
   if (step === '*') return true;
-  // An exact step: the segment decoded once and lower-cased, never its skeleton.
-  if (step.startsWith('=')) return segment.once === step.slice(1);
+  // An exact step: one of the segment's exact readings, never its skeleton.
+  if (step.startsWith('=')) return segment.exact?.includes(step.slice(1)) ?? false;
   const letters = segment.skeleton;
   if (step === '@locale') return letters.length === 2 || letters.length === 4;
   if (step.startsWith('~'))

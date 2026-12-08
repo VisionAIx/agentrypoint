@@ -427,24 +427,44 @@ describe('an address is read as the shop server reads it', () => {
       for (const path of ['/api/border-styles', '/api/v1/reorder', '/api/v2/recorder', '/api/checkout-faq']) {
         expect(hit('POST', path), path).toBeNull();
       }
-      // Wix's own calls are still refused, in any case and with the underscore encoded once.
+      // Wix's own calls are still refused: `_api` decoded once or twice, lower-cased, with every
+      // character deleted that is not a letter, a digit or `_`, and also cut at its first `;`.
+      for (const first of [
+        '_api',
+        '_api%00',
+        '_api;x',
+        '_api.',
+        '_api%20',
+        '_API',
+        '%5Fapi',
+        '%5fAPI',
+        '%255Fapi',
+        '_a-pi',
+        '_api%3Bjsessionid=1',
+        // Whole as well as cut: cut at the `;`, this is `_a`.
+        '_a;pi',
+      ]) {
+        expect(hit('POST', `/${first}/checkout-server/v1/x`), first).toBe('Wix');
+      }
       for (const path of [
         '/_api/checkout-server/v1/checkouts/1234/place',
         '/_api/ecom-orders/v1/orders',
-        '/_API/checkout-server/v1/x',
-        '/%5Fapi/checkout-server/v1/x',
         '/%5fAPI/order-service/x',
+        // A `/` encoded once or twice still splits the path.
         '/_api%2Fcheckout-server%2Fx',
+        '/%255Fapi%252Fcheckout-server%252Fx',
         // The rest of the entry is read loosely, in every reading: "%6F" deleted gives "checkout".
         '/_api/check%256Fout-server/x',
         '/%5Fapi/check%256Fout-server/x',
+        '/%255Fapi/check%256Fout-server/x',
       ]) {
         expect(hit('POST', path), path).toBe('Wix');
       }
-      // `_api` is compared after a single decode, never as a skeleton or decoded twice.
-      expect(hit('POST', '/_a-pi/checkout-server/v1/x')).toBeNull();
-      expect(hit('POST', '/api/checkout-server/v1/x')).toBeNull();
-      expect(hit('POST', '/%255Fapi/checkout-server/v1/x')).toBeNull();
+      // The underscore tells Wix's `/_api/` from a shop's own: it is never deleted, and a letter or a
+      // digit is never deleted either.
+      for (const first of ['api', 'xapi', '_apis', '_api2', 'a_pi']) {
+        expect(hit('POST', `/${first}/checkout-server/v1/x`), first).toBeNull();
+      }
       expect(hit('POST', '/_api/consent')).toBeNull();
       expect(hit('POST', '/api/consent')).toBeNull();
     });
