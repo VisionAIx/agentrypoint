@@ -32,7 +32,8 @@
  * that deletes characters, cuts a value or embeds it in a longer one can only turn a value that
  * already contains the word into the word: such rewriting can cause a false refusal, never a missed
  * order. A request matches if any reading does. A parameter's name is not read loosely: it is read
- * as PHP reads it (`phpName`).
+ * as PHP reads it (`phpName`). Nor is Wix's `/_api/`: its first segment is compared exactly, decoded
+ * once and lower-cased (an `=` step), because its skeleton would be any shop's own `/api/`.
  */
 
 /**
@@ -40,7 +41,9 @@
  * skeletons: a word the skeleton equals, several separated by `|`, a word ending in `*` that the
  * skeleton starts with (where the platform's own address goes on after the word), `~word` for a
  * skeleton that contains the word, `*` for any one segment, `**` for any number of them, `@locale`
- * for a language segment (two or four letters) and `$` for the end of the path.
+ * for a language segment (two or four letters) and `$` for the end of the path. `=word` is exact:
+ * the address's own segment, decoded once and lower-cased, equals the word (Wix's `_api`, whose
+ * skeleton `api` would take any shop's own `/api/`).
  */
 export interface SegmentRule {
   /** Whether a way starts at the path's first segment or anywhere in it. */
@@ -277,12 +280,12 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     source: 'Seen in the requests of Squarespace Commerce checkout; not in the public reference',
     confirmed: false,
   },
-  // Last, being the broadest: `_api` is `api` as a skeleton, so this also takes any `/api/` path
-  // whose later segment holds "checkout" or "order". An entry above names its platform first.
+  // `_api` is compared exactly, decoded once and lower-cased: as a skeleton it would be `api`, and
+  // take a shop's own `/api/` calls whose names merely hold "order" or "checkout".
   {
     platform: 'Wix',
     what: "The site's own checkout and order calls",
-    segments: { at: 'anywhere', ways: [['api', '**', '~checkout|order']] },
+    segments: { at: 'anywhere', ways: [['=_api', '**', '~checkout|order']] },
     source:
       'Seen in the requests of Wix stores. The on-site /_api/ addresses are not documented and are matched broadly',
     confirmed: false,
@@ -433,16 +436,21 @@ function valueMatches(ways: string[], value: string): boolean {
   });
 }
 
-/** A path segment two ways: its plain text, lower-cased and without accents, and its skeleton. */
+/**
+ * A path segment in one reading: its plain text, lower-cased and without accents, and its skeleton;
+ * and, where it is known, the address's own segment decoded once and lower-cased (`once`), which an
+ * exact step compares.
+ */
 interface Segment {
   plain: string;
   skeleton: string;
+  once?: string;
 }
 
-function segmentsOf(parts: string[]): Segment[] {
+function segmentsOf(parts: { text: string; once?: string }[]): Segment[] {
   return parts
-    .filter((part) => part !== '')
-    .map((part) => ({ plain: plainText(part), skeleton: skeleton(part) }));
+    .filter(({ text }) => text !== '')
+    .map(({ text, once }) => ({ plain: plainText(text), skeleton: skeleton(text), once }));
 }
 
 /** Lower-cased and without accents, nothing deleted: how a basket word is recognised. */
@@ -456,32 +464,48 @@ function plainText(text: string): string {
 
 /**
  * The path's segments in each reading, split after decoding and before it, so that `%2F` counts
- * either way. `rawPath` is the path as written in the address.
+ * either way. `rawPath` is the path as written in the address. A segment split before decoding is
+ * one of the address's own, so its single decode is known in every reading; one split after
+ * decoding is known so only in the first reading, the path decoded once.
  */
 function pathLists(rawPath: string): Segment[][] {
   const raw = rawPath.split('/');
   const lists: Segment[][] = [];
   readings(decodedOnce(rawPath)).forEach((reading, index) => {
-    lists.push(segmentsOf(reading.split('/')));
-    lists.push(segmentsOf(raw.map((part) => readings(decodedOnce(part))[index] ?? part)));
+    lists.push(
+      segmentsOf(
+        reading.split('/').map((text) => ({ text, once: index === 0 ? text.toLowerCase() : undefined })),
+      ),
+    );
+    lists.push(
+      segmentsOf(
+        raw.map((part) => {
+          const once = decodedOnce(part);
+          return { text: readings(once)[index] ?? part, once: once.toLowerCase() };
+        }),
+      ),
+    );
   });
   return lists;
 }
 
-function stepMatches(step: string, segment: string): boolean {
+function stepMatches(step: string, segment: Segment): boolean {
   if (step === '*') return true;
-  if (step === '@locale') return segment.length === 2 || segment.length === 4;
+  // An exact step: the segment decoded once and lower-cased, never its skeleton.
+  if (step.startsWith('=')) return segment.once === step.slice(1);
+  const letters = segment.skeleton;
+  if (step === '@locale') return letters.length === 2 || letters.length === 4;
   if (step.startsWith('~'))
     return step
       .slice(1)
       .split('|')
-      .some((word) => segment.includes(word));
+      .some((word) => letters.includes(word));
   return step
     .split('|')
-    .some((word) => (word.endsWith('*') ? segment.startsWith(word.slice(0, -1)) : segment === word));
+    .some((word) => (word.endsWith('*') ? letters.startsWith(word.slice(0, -1)) : letters === word));
 }
 
-function stepsMatch(steps: string[], list: string[], at: number): boolean {
+function stepsMatch(steps: string[], list: Segment[], at: number): boolean {
   const [step, ...rest] = steps;
   if (step === undefined) return true;
   if (step === '$') return at === list.length;
@@ -493,8 +517,8 @@ function stepsMatch(steps: string[], list: string[], at: number): boolean {
   return segment !== undefined && stepMatches(step, segment) && stepsMatch(rest, list, at + 1);
 }
 
-/** True when one of the rule's ways matches the segments' skeletons, from the start or anywhere. */
-function segmentsMatch(rule: SegmentRule, list: string[]): boolean {
+/** True when one of the rule's ways matches the segments, from the start or anywhere. */
+function segmentsMatch(rule: SegmentRule, list: Segment[]): boolean {
   const starts = rule.at === 'start' ? [0] : list.map((_, index) => index);
   return rule.ways.some((way) => starts.some((from) => stepsMatch(way, list, from)));
 }
@@ -783,17 +807,7 @@ function jsonStrings(text: string): string[] {
  */
 function addressMatches(entry: OrderEndpoint, read: ReadAddress, fields: Param[]): boolean {
   const { segments, pathContains } = entry;
-  if (
-    segments &&
-    !read.lists.some((list) =>
-      segmentsMatch(
-        segments,
-        list.map((s) => s.skeleton),
-      ),
-    )
-  ) {
-    return false;
-  }
+  if (segments && !read.lists.some((list) => segmentsMatch(segments, list))) return false;
   if (pathContains && !read.wholes.some((whole) => containsInOrder(whole, pathContains))) return false;
   const given = [...read.params, ...fields];
   for (const [name, ways] of Object.entries(entry.query ?? {})) {

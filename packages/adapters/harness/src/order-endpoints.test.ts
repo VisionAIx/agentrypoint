@@ -422,10 +422,30 @@ describe('an address is read as the shop server reads it', () => {
       expect(creates(path)).not.toBeNull();
     });
 
-    test("Wix's /_api/ entry, read as a skeleton, takes any /api/ path that names an order or a checkout", () => {
-      expect(hit('POST', '/api/createOrder')).toBe('Wix');
-      expect(hit('POST', '/_a-pi/checkout-server/v1/x')).toBe('Wix');
-      expect(hit('POST', '/api/v1/reorder')).toBe('Wix');
+    test("Wix's /_api/ entry keeps `_api` exactly: a shop's own /api/ is not Wix's", () => {
+      // A shop's own API, whose names merely hold "order" or "checkout", goes through.
+      for (const path of ['/api/border-styles', '/api/v1/reorder', '/api/v2/recorder', '/api/checkout-faq']) {
+        expect(hit('POST', path), path).toBeNull();
+      }
+      // Wix's own calls are still refused, in any case and with the underscore encoded once.
+      for (const path of [
+        '/_api/checkout-server/v1/checkouts/1234/place',
+        '/_api/ecom-orders/v1/orders',
+        '/_API/checkout-server/v1/x',
+        '/%5Fapi/checkout-server/v1/x',
+        '/%5fAPI/order-service/x',
+        '/_api%2Fcheckout-server%2Fx',
+        // The rest of the entry is read loosely, in every reading: "%6F" deleted gives "checkout".
+        '/_api/check%256Fout-server/x',
+        '/%5Fapi/check%256Fout-server/x',
+      ]) {
+        expect(hit('POST', path), path).toBe('Wix');
+      }
+      // `_api` is compared after a single decode, never as a skeleton or decoded twice.
+      expect(hit('POST', '/_a-pi/checkout-server/v1/x')).toBeNull();
+      expect(hit('POST', '/api/checkout-server/v1/x')).toBeNull();
+      expect(hit('POST', '/%255Fapi/checkout-server/v1/x')).toBeNull();
+      expect(hit('POST', '/_api/consent')).toBeNull();
       expect(hit('POST', '/api/consent')).toBeNull();
     });
 
@@ -788,6 +808,12 @@ describe('an address is read as the shop server reads it', () => {
       for (const way of entry.segments?.ways ?? []) {
         for (const step of way) {
           if (['*', '**', '$', '@locale'].includes(step)) continue;
+          // An exact step is compared with the segment decoded once and lower-cased, not its skeleton.
+          if (step.startsWith('=')) {
+            expect(step.slice(1), entry.what).toBe(step.slice(1).toLowerCase());
+            expect(step.slice(1), entry.what).not.toMatch(/[%/|*~]/);
+            continue;
+          }
           for (const w of step.replace(/^~/, '').split('|')) {
             expect(w.replace(/\*$/, ''), entry.what).toMatch(word);
           }
