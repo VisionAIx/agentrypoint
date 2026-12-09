@@ -5,7 +5,7 @@ import { PROVIDERS, resolveEndpoint } from './providers.ts';
 
 export type { ModelClient, ModelMessage, ModelRequest, ModelResponse, ToolDef } from '@agentrypoint/spec';
 export { DEFAULT_ANTHROPIC_MODEL } from './anthropic.ts';
-export type { Tuning } from './openai.ts';
+export { type Tuning, toolsNeedReasoningOff } from './openai.ts';
 export {
   type Endpoint,
   type Env,

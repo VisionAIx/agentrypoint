@@ -12,6 +12,7 @@ import {
   parseRef,
   resolveEndpoint,
   toolCallFromText,
+  toolsNeedReasoningOff,
 } from './index.ts';
 
 interface Seen {
@@ -150,6 +151,25 @@ describe('OpenAI-compatible client', () => {
     expect(s?.body.model).toBe('m1');
     expect(s?.body.tool_choice).toBe('auto');
     expect(s?.body.max_completion_tokens).toBe(4096);
+    expect(s?.body.reasoning_effort).toBeUndefined();
+  });
+
+  it('turns reasoning off for the OpenAI models that refuse tools with it on', async () => {
+    handler = (_s, res) => json(res, 200, chat({ content: 'hi' }));
+    await viaOverride('openai/gpt-6-luna').complete(request);
+    expect(seen[0]?.body.reasoning_effort).toBe('none');
+    await viaOverride('openai/gpt-6-luna').complete({ system: 's', messages: [] });
+    expect(seen[1]?.body.reasoning_effort).toBeUndefined();
+  });
+
+  it('knows which models those are', () => {
+    for (const model of ['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-5.6-luna', 'gpt-6']) {
+      expect(toolsNeedReasoningOff('openai', model), model).toBe(true);
+    }
+    for (const model of ['gpt-5.4-mini', 'gpt-5.5', 'gpt-4.1', 'gpt-60', 'o3']) {
+      expect(toolsNeedReasoningOff('openai', model), model).toBe(false);
+    }
+    expect(toolsNeedReasoningOff('openrouter', 'gpt-6-luna')).toBe(false);
   });
 
   it('keeps the whole model id after the provider, slashes included', async () => {

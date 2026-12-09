@@ -32,6 +32,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
+/**
+ * OpenAI's GPT-6 and GPT-5.6 models answer 400 to function tools on /chat/completions unless
+ * reasoning is off ("Function tools with reasoning_effort are not supported … set reasoning_effort
+ * to 'none'"). Older OpenAI models do not need it, and those without reasoning refuse the field,
+ * so it is sent to these only. The model proxy (agentrypoint-cloud) holds the same rule.
+ */
+export function toolsNeedReasoningOff(provider: string, model: string): boolean {
+  return provider === 'openai' && /^gpt-(?:6|5\.6)(?:[.-]|$)/.test(model);
+}
+
 function buildBody(model: string, provider: string, req: ModelRequest): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model,
@@ -45,6 +55,7 @@ function buildBody(model: string, provider: string, req: ModelRequest): Record<s
       function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
     body.tool_choice = 'auto';
+    if (toolsNeedReasoningOff(provider, model)) body.reasoning_effort = 'none';
   }
   return body;
 }
