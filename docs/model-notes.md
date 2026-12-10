@@ -25,8 +25,9 @@ The engine has no default model of its own apart from Claude's: to use this one,
   Each model's first run was a smoke run, made to measure its cost before the rest. It counts as the
   model's first run: the same command, the same engine commit and the same settings as the others.
   Those were made one at a time as well, so that the account's use could be checked before each one.
-- **Account.** The Cloudflare account used is on the Workers Free plan, so GLM 5.3, which that plan
-  does not include, could not be tested: its one run was refused.
+- **Account.** The Cloudflare account used was then on the Workers Free plan, so GLM 5.3, which that
+  plan does not include, could not be tested: its one run was refused. It was tested on 10 December
+  (below).
 
 ## Results
 
@@ -81,5 +82,30 @@ From Cloudflare's Workers AI pricing page, read on 8 December 2026:
 - gpt-oss-120b passed 5 of 5, more than any other model tested. It was also the cheapest per completed
   run.
 - It is the documented default, and it passed at least 4 of 5.
+
+## The re-check of 10 December 2026
+
+The Cloudflare account moved to the Workers Paid plan on 10 December 2026. Before the hosted free test
+was opened to real stores, the documented default was run again against the bar for that (at least 4
+passes in 5 runs of the fault-free demo journey), and GLM 5.3 had its first completed run.
+
+- **What was run.** The same journey, command and tuning as on 8 December, between 13:39 and 13:43
+  UTC: five runs of gpt-oss-120b in one command (`--runs 5`), then one run of GLM 5.3.
+- **Engine.** Commit `7da3857`, Node.js 24.21.0, Chromium 159.
+- **Account.** Workers Paid. GLM 5.3 was accepted.
+
+| Model on 10 December | Reference                                  | Passed | Failed | Not completed | Pass rate                   | Median steps | Median seconds | Tokens | Neurons per completed run |
+| -------------------- | ------------------------------------------ | ------ | ------ | ------------- | --------------------------- | ------------ | -------------- | ------ | ------------------------- |
+| gpt-oss-120b, again  | `workers-ai/@cf/openai/gpt-oss-120b`       | 5      | 0      | 0             | 5 of 5                      | 10           | 25.2           | 57,223 | 405                       |
+| GLM 5.3, first run   | `workers-ai/@cf/zai-org/glm-5.3`           | 1      | 0      | 0             | 1 of 1 (four runs not made) | 10           | 13.5           | 14,315 | 2,070                     |
+
+- **gpt-oss-120b** passed 5 of 5 again, on a newer engine. It clears the bar for real stores.
+- **GLM 5.3** passed its one run in about half the time gpt-oss-120b took, at about five times the
+  neurons.
+  - Its other four runs were not made: gpt-oss-120b had passed 5 of 5, so GLM 5.3 could at most tie
+    it, and a tie goes to the cheaper model.
+  - The choice counts passes and then cost, not time. A store's free test is watched as it runs, so
+    time may be worth weighing; that would be a change to the rule, not a result of these runs.
+- **The choice stands:** gpt-oss-120b.
 
 Runs on the demo store say nothing about how any model does on other stores.
