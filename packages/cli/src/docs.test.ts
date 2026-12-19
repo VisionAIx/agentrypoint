@@ -201,7 +201,7 @@ describe('the documents', () => {
 
   test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    const commands = ['init', 'validate', 'run', 'report', 'doctor'];
+    const commands = ['init', 'validate', 'run', 'report', 'traffic', 'doctor'];
     for (const command of commands) {
       const part = section(text, `## ${command}`, '## ');
       expect(part, command).not.toBe('');

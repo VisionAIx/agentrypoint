@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { CheckSummary } from '@agentrypoint/spec';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -717,6 +718,92 @@ describe('report', () => {
   });
 });
 
+describe('traffic', () => {
+  const LOG = [
+    '203.0.113.7 - - [18/Dec/2026:10:31:07 +0000] "GET / HTTP/1.1" 200 5120 "-" "Mozilla/5.0; compatible; ChatGPT-User/1.0; +https://openai.com/bot"',
+    '203.0.113.7 - - [19/Dec/2026:09:00:00 +0000] "GET /cart HTTP/1.1" 403 310 "-" "Mozilla/5.0; compatible; ChatGPT-User/1.0; +https://openai.com/bot"',
+    '198.51.100.2 - - [19/Dec/2026:09:00:01 +0000] "GET /robots.txt HTTP/1.1" 200 90 "-" "Mozilla/5.0; compatible; GPTBot/1.3; +https://openai.com/gptbot"',
+    '192.0.2.44 - - [19/Dec/2026:09:00:02 +0000] "GET / HTTP/1.1" 200 5120 "-" "Mozilla/5.0 (Windows NT 10.0) Chrome/143.0 Safari/537.36"',
+    '',
+  ].join('\r\n');
+
+  test("counts the requests in an access log that name an AI agent, and keeps no visitor's address", async () => {
+    const cwd = await folder('traffic', { 'access.log': LOG });
+    const plain = await cli(['traffic', 'access.log'], { cwd });
+    expect(plain).toMatchObject({ code: 0, err: '' });
+    const lines = plain.out.split('\n');
+    expect(lines[0]).toBe('4 requests read. From 2026-12-18 to 2026-12-19: 2 days.');
+    expect(lines[1]).toBe('3 requests name an AI agent.');
+    expect(plain.out).toContain(
+      '  ChatGPT-User  2 requests, 2 visits, on 2 days, 1 answered, 1 turned away, 0 failed',
+    );
+    expect(plain.out).toContain(
+      '  GPTBot  1 request, 1 visit, on 1 day, 1 answered, 0 turned away, 0 failed',
+    );
+    expect(plain.out).toContain('Turned away half the time or more: ChatGPT-User.');
+    expect(plain.out).not.toContain('203.0.113.7');
+
+    const json = await cli(['traffic', 'access.log', '--json'], { cwd });
+    expect(json.code).toBe(0);
+    const report = JSON.parse(json.out) as {
+      lines: number;
+      agent_requests: number;
+      agents: { id: string }[];
+    };
+    expect(report).toMatchObject({
+      lines: 4,
+      agent_requests: 3,
+      from: '2026-12-18',
+      to: '2026-12-19',
+      days: 2,
+    });
+    expect(report.agents.map((agent) => agent.id)).toEqual(['chatgpt-user', 'gptbot']);
+    expect(json.out).not.toContain('203.0.113.7');
+  });
+
+  test('unpacks a gzip file whatever its name, reads UTF-16, and refuses a zip archive', async () => {
+    const cwd = await folder('traffic-kinds');
+    await writeFile(join(cwd, 'access.log.1'), gzipSync(LOG));
+    const packed = await cli(['traffic', 'access.log.1', '--json'], { cwd });
+    expect(packed.code).toBe(0);
+    expect(JSON.parse(packed.out)).toMatchObject({ lines: 4, unread: 0, agent_requests: 3 });
+
+    await writeFile(join(cwd, 'utf16.log'), Buffer.from(`\ufeff${LOG}`, 'utf16le'));
+    const wide = await cli(['traffic', 'utf16.log', '--json'], { cwd });
+    expect(JSON.parse(wide.out)).toMatchObject({ lines: 4, unread: 0, agent_requests: 3 });
+
+    await writeFile(join(cwd, 'logs.zip'), Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0]));
+    expect(await cli(['traffic', 'logs.zip'], { cwd })).toMatchObject({
+      code: 1,
+      out: '',
+      err: 'logs.zip is a zip archive. Unpack it and give the log inside.',
+    });
+  });
+
+  test('exits 1, and says so, for a file in which no line could be read', async () => {
+    const cwd = await folder('traffic-unread', { 'notes.txt': 'ChatGPT-User came by\nand again\n' });
+    expect(await cli(['traffic', 'notes.txt'], { cwd })).toMatchObject({
+      code: 1,
+      out: 'None of the 2 lines is in a layout this reads: the combined log format, or one JSON object a line.',
+    });
+    // A damaged gzip file is an error, not an empty count.
+    await writeFile(join(cwd, 'bad.gz'), Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8]));
+    const bad = await cli(['traffic', 'bad.gz'], { cwd });
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('bad.gz could not be read');
+  });
+
+  test('exits 1 for a file that is not there, and 2 with no file', async () => {
+    const cwd = await folder('traffic-missing');
+    expect(await cli(['traffic', 'nowhere.log'], { cwd })).toMatchObject({
+      code: 1,
+      out: '',
+      err: 'There is no file at nowhere.log.',
+    });
+    expect((await cli(['traffic'], { cwd })).code).toBe(2);
+  });
+});
+
 describe('doctor', () => {
   const SECRETS = {
     OPENAI_API_KEY: 'sk-test-openai-0123456789abcdef',
@@ -795,7 +882,7 @@ describe('the command itself', () => {
     expect(version).toMatchObject({ code: 0, out: '0.1.0' });
     const help = await cli(['--help']);
     expect(help.code).toBe(0);
-    for (const command of ['init', 'validate', 'run', 'report', 'doctor']) {
+    for (const command of ['init', 'validate', 'run', 'report', 'traffic', 'doctor']) {
       expect(help.out).toMatch(new RegExp(`^ {2}${command}\\b`, 'm'));
     }
     // What is true: the harness refuses what it recognises, and says where to read the limits.

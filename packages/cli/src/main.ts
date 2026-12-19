@@ -1,5 +1,5 @@
 /**
- * The `agentrypoint` command: init, validate, run, report, doctor.
+ * The `agentrypoint` command: init, validate, run, report, traffic, doctor.
  *
  * `main` takes its arguments and everything it may touch as parameters and returns an exit code,
  * so the whole command can be run inside a test. `bin.ts` is the thin entry that passes the
@@ -11,6 +11,7 @@ import { doctorCommand } from './commands/doctor.ts';
 import { type InitFlags, initCommand } from './commands/init.ts';
 import { type ReportFlags, reportCommand } from './commands/report.ts';
 import { type RunFlags, runCommand } from './commands/run.ts';
+import { type TrafficFlags, trafficCommand } from './commands/traffic.ts';
 import { validateCommand } from './commands/validate.ts';
 import { brief, type CliDeps, type CliIo, EXIT } from './io.ts';
 
@@ -21,6 +22,7 @@ Start here:
   agentrypoint doctor          check this machine can run a test
   agentrypoint run --demo      test the built-in demo store: no site and no model needed
   agentrypoint init            write a starter journey file for your own store
+  agentrypoint traffic <log>   count the AI agents in your web server's access log
 
 Exit codes: 0 done (for "run": every run passed), 1 a problem with the file or the result, 2 wrong usage.
 Whatever a journey file says, the harness refuses every action it recognises that would pay or
@@ -91,6 +93,15 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--brand-accent <colour>', 'an accent colour, as a hex value such as #176B5B')
     .action(async (dir: string, flags: ReportFlags) => {
       code = await reportCommand(io, dir, flags);
+    });
+
+  program
+    .command('traffic')
+    .description("count the requests in a web server's access log that name an AI agent")
+    .argument('<file>', 'the access log')
+    .option('--json', 'print the counts as JSON')
+    .action(async (file: string, flags: TrafficFlags) => {
+      code = await trafficCommand(io, file, flags);
     });
 
   program

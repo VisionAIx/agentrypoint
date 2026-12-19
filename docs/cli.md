@@ -10,6 +10,7 @@ agentrypoint <command> [options]
 | [`validate`](#validate) | Checks a journey file.                                                 |
 | [`run`](#run)           | Runs a journey, prints a pass rate for each agent and writes a report. |
 | [`report`](#report)     | Writes the report again from a folder that `run` wrote.                |
+| [`traffic`](#traffic)   | Counts the AI agents in a web server's access log.                     |
 | [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
 
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
@@ -216,6 +217,76 @@ a version with the videos inside, or one with your own name on it.
 | `--brand-accent <colour>` | An accent colour, as a hex value such as `#176B5B`.            |
 
 The folder must hold the `summary.json` that `run` wrote.
+
+## traffic
+
+```
+agentrypoint traffic <file> [options]
+```
+
+Counts the requests in a web server's access log that name an AI agent. A shop's admin does not
+show how often AI agents come or how the store answers them. The web server's access log does:
+it holds every request with the user-agent the visitor gave. The file is read a piece at a time on
+this machine, however large it is, and nothing is sent anywhere.
+
+| Option   | What it does              |
+| -------- | ------------------------- |
+| `--json` | Print the counts as JSON. |
+
+Two layouts are read:
+
+- the combined log format that nginx and Apache write, with or without a host name in front;
+- one JSON object a line, as Caddy writes by default.
+
+A gzip file is unpacked as it is read, whatever its name, and a file in UTF-16 is read as one. A
+zip archive is refused. A line in neither layout is counted as not read and left out of every
+figure; the command says how many there were, and exits with 1 when no line could be read. The
+common log format is read too, but it has no user-agent, so no agent can be found in it.
+
+For each agent that is named it prints:
+
+| Figure      | What it counts                                                                    |
+| ----------- | --------------------------------------------------------------------------------- |
+| requests    | The lines whose user-agent names the agent.                                       |
+| visits      | The agent from one client address on one day counts once.                         |
+| days        | The different days it came on.                                                    |
+| answered    | Requests the store answered with a page or a redirect: a status below 400.        |
+| turned away | Requests the store answered with 401, 403 or 429, as a firewall or bot rule does. |
+| failed      | Requests that ended in a fault of the store's: a status of 500 or above.          |
+| other       | Any other status, such as 404, or one that could not be read.                     |
+
+The agents are listed under what each is for:
+
+| Name               | Maker        | What it is for                                        |
+| ------------------ | ------------ | ----------------------------------------------------- |
+| `ChatGPT-User`     | OpenAI       | Fetches a page because a person asked, in the moment. |
+| `Claude-User`      | Anthropic    | Fetches a page because a person asked, in the moment. |
+| `Perplexity-User`  | Perplexity   | Fetches a page because a person asked, in the moment. |
+| `Google-Agent`     | Google       | Fetches a page because a person asked, in the moment. |
+| `OAI-SearchBot`    | OpenAI       | Builds the index an assistant answers from.           |
+| `Claude-SearchBot` | Anthropic    | Builds the index an assistant answers from.           |
+| `PerplexityBot`    | Perplexity   | Builds the index an assistant answers from.           |
+| `GPTBot`           | OpenAI       | Gathers text to train models on.                      |
+| `ClaudeBot`        | Anthropic    | Gathers text to train models on.                      |
+| `AgentryPointBot`  | AgentryPoint | The test browser of this engine.                      |
+
+For the agents that act for a person it also gives the visits as a rate over 30 days: the visits,
+over the time from the first request in the log to the last. A log that covers less than a day
+gets no rate.
+
+What the figures cannot say:
+
+- An agent is recognised by its name in the user-agent field, and nowhere else in the line. Anyone
+  can send that name, so these are requests that name an agent, not proof of who sent them. A tool
+  that imitates an agent to test a store is counted under the agent it imitates.
+- Only the agents in the table are counted. An agent that browses as an ordinary browser, with no
+  name of its own, cannot be told from a person and is not counted.
+- The client address is the one the log gives for the request. Behind a proxy or a CDN that can be
+  the proxy's own, and then an agent's requests on one day count as one visit.
+- A visit is not an order. Whether an agent that came could have bought is what `run` tests.
+
+No part of a line is kept or printed: a client address is turned into a number to tell visits
+apart, and only the counts leave the command.
 
 ## doctor
 

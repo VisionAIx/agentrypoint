@@ -78,6 +78,7 @@ Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/
 | `@agentrypoint/diagnose`   | `packages/diagnose`         | Files a failed run under one cause.                                                  |
 | `@agentrypoint/fixer`      | `packages/fixer`            | Drafts a fix for a cause.                                                            |
 | `@agentrypoint/report`     | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
+| `@agentrypoint/traffic`    | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
 | `agentrypoint`             | `packages/cli`              | The command line.                                                                    |
 | `@agentrypoint/demo-store` | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
 

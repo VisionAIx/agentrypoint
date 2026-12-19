@@ -34,6 +34,7 @@
     "@agentrypoint/report": "workspace:*",
     "@agentrypoint/runner": "workspace:*",
     "@agentrypoint/spec": "workspace:*",
+    "@agentrypoint/traffic": "workspace:*",
     "commander": "15.1.0"
   },
   "devDependencies": {
