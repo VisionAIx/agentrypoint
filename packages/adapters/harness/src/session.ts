@@ -52,6 +52,9 @@ function quote(text: string): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
+/** The one challenge marker that is read from a page's words alone (page-library.ts). */
+const WORDS_ONLY_CHALLENGE = 'human-check';
+
 export class Session {
   readonly page: Page;
   readonly journey: Journey;
@@ -75,6 +78,10 @@ export class Session {
   #consent = false;
   #loginWall = false;
   #platform: RunSignals['platform'] = 'generic';
+  /**
+   * A vendor's challenge seen on any page of the run (Cloudflare, DataDome, ...). These stay for the
+   * whole run. `human-check` is not kept here: see `evidence()`.
+   */
   readonly #markers = new Set<string>();
   readonly #unlabelledPaths = new Set<string>();
 
@@ -178,7 +185,9 @@ export class Session {
     ).length;
     this.#step = detectStep(seen.url, { ...seen.facts, checkoutForms });
     this.#guard.onPayment = this.#step === 'payment';
-    for (const marker of seen.facts.challenges) this.#markers.add(marker);
+    for (const marker of seen.facts.challenges) {
+      if (marker !== WORDS_ONLY_CHALLENGE) this.#markers.add(marker);
+    }
     if (this.#platform === 'generic') this.#platform = seen.facts.platform;
 
     let path = '/';
@@ -526,7 +535,16 @@ export class Session {
     return {
       signals: {
         http_statuses: [...this.#guard.statuses],
-        challenge_markers: [...new Set([...this.#guard.markers, ...this.#markers])],
+        // `human-check` is only words on a short page, so it counts only while the last page the
+        // agent saw still carries them. An agent cannot get past a check meant for a human: if it is
+        // on another page, the words were about bots (a help page, a list of faults), not a check.
+        challenge_markers: [
+          ...new Set([
+            ...this.#guard.markers,
+            ...this.#markers,
+            ...(seen?.facts.challenges.includes(WORDS_ONLY_CHALLENGE) ? [WORDS_ONLY_CHALLENGE] : []),
+          ]),
+        ],
         overlay_blocking: overlay,
         consent_keywords: overlay && consent,
         unlabelled_count: seen?.unlabelled ?? 0,

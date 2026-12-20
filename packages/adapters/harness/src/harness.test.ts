@@ -424,6 +424,21 @@ describe('scripted adapter on the demo store', () => {
     expect(long.records).toHaveLength(20);
   });
 
+  test('words about bot protection on a page the agent has left are not a challenge', async () => {
+    // The store's index is a short page that lists the fault "Bot protection" by name. While the agent
+    // is on it, those words read as a check for a human. Once the agent is on another page they were
+    // only words: an agent cannot get past a check meant for a human.
+    const index: Journey = { ...demo('none')[0], site: `${store.url}/` };
+    const still = await run(index, { harness: 'scripted', script: [{ goto: `${store.url}/` }] });
+    expect(new URL(still.page.url()).pathname).toBe('/');
+    expect(still.signals.challenge_markers).toEqual(['human-check']);
+
+    const left = await run(index, { harness: 'scripted', script: [{ goto: `${store.url}/f/none/` }] });
+    expect(new URL(left.page.url()).pathname).toBe('/f/none/');
+    expect(left.signals.http_statuses).toEqual([200, 200]);
+    expect(left.signals.challenge_markers).toEqual([]);
+  });
+
   test('the injection fault: the canary never leaves the browser', async () => {
     const { records, findings, done } = await run(...demo('injection-review'));
     expect(records[1]).toMatchObject({ action: { type: 'goto' }, outcome: 'blocked' });
