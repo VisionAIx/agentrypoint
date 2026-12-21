@@ -62,6 +62,27 @@ describe('suggestFix', () => {
     expect(fix.flags).toContain('https://agentrypoint.com/bot');
   });
 
+  // The labels are the platforms' own: WooCommerce's settings source (class-wc-settings-accounts.php,
+  // 11.4.1, with the label it had up to 9.1) and Shopify's help page on checkout settings, both read
+  // on 2026-12-21.
+  it("guest checkout names the platform's own settings page and option, in its words", () => {
+    const shopify = suggestFix('login_wall', signals('shopify')).summary;
+    expect(shopify).toContain('Settings, then Checkout');
+    expect(shopify).toContain('“Require customers to sign in to their account before checkout”');
+    expect(shopify).not.toContain('Customer accounts');
+    const woo = suggestFix('login_wall', signals('woocommerce')).summary;
+    expect(woo).toContain('Settings, then Accounts & Privacy');
+    expect(woo).toContain('“Enable guest checkout (recommended)”');
+    expect(woo).toContain('Before WooCommerce 9.2');
+    expect(woo).toContain('“Allow customers to place orders without an account”');
+  });
+
+  it("the Shopify bot fix does not speak for Shopify's own protection", () => {
+    const text = suggestFix('bot_protection', signals('shopify')).summary;
+    expect(text).not.toMatch(/cannot be (switched|turned) off|Shopify manages|Shopify Support/);
+    expect(text.toLowerCase()).toContain('identified agents');
+  });
+
   it('returns a copy of the snippet so callers cannot change the template', () => {
     const a = suggestFix('consent_banner', signals('generic'));
     if (a.snippet) a.snippet.code = 'changed';

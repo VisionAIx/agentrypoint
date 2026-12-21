@@ -33,7 +33,7 @@ const TEMPLATES: Record<FailureCause, Record<Platform, Template>> = {
     shopify: {
       title: 'Allow identified agents through bot protection',
       summary:
-        'Shopify manages its own bot protection and it cannot be switched off. Do not remove protection. If a CDN or firewall app sits in front of the store, add a rule that allows identified agents such as AgentryPointBot, and ask Shopify Support to review the block if no such layer is yours.',
+        'Keep bot protection on. If a CDN, a firewall or a bot-protection app sits in front of the store, add a rule there that allows identified agents such as AgentryPointBot, and prefer verifying the agent over trusting its name alone where that layer offers it.',
       snippet: { language: 'text', code: RULE_EXPRESSION },
     },
     woocommerce: {
@@ -113,13 +113,13 @@ const TEMPLATES: Record<FailureCause, Record<Platform, Template>> = {
     shopify: {
       title: 'Offer guest checkout',
       summary:
-        'In the Shopify admin open Settings, then Customer accounts, and set accounts to optional so shoppers can check out without signing in.',
+        'In the Shopify admin open Settings, then Checkout, and in the Customer contact method section turn off “Require customers to sign in to their account before checkout”, so shoppers can check out without signing in.',
       snippet: null,
     },
     woocommerce: {
       title: 'Offer guest checkout',
       summary:
-        'In WooCommerce open Settings, then Accounts and privacy, and turn on "Allow customers to place orders without an account".',
+        'In WooCommerce open Settings, then Accounts & Privacy, and in the Checkout row tick “Enable guest checkout (recommended)”. Before WooCommerce 9.2 the same box is in the Guest checkout row and reads “Allow customers to place orders without an account”.',
       snippet: null,
     },
     generic: {
