@@ -87,6 +87,8 @@ const NAMES = [
   'security.md',
   'cli.md',
 ];
+/** The two front pages, as paths from `docs/`: the repository's, and the npm package's. */
+const READMES = ['../README.md', '../packages/cli/README.md'];
 
 async function help(argv: string[]): Promise<string> {
   const lines: string[] = [];
@@ -113,7 +115,7 @@ describe('the documents', () => {
             .replace(/\s+/g, '-'),
         ),
       );
-    const pages = [...NAMES.map((name) => join(DOCS, name)), join(ROOT, 'README.md')];
+    const pages = [...NAMES, ...READMES].map((name) => join(DOCS, name));
     for (const page of pages) {
       expect(existsSync(page), page).toBe(true);
       const text = read(page);
@@ -395,7 +397,7 @@ describe('the documents', () => {
     expect(flat(raw('security.md'))).toContain(
       'which says only what happened: a navigation to that host, started while the agent was acting, was stopped, because it is off the site. It does not say the agent meant to go there',
     );
-    for (const name of [...NAMES, '../README.md']) {
+    for (const name of [...NAMES, ...READMES]) {
       expect(flat(doc(name)), name).not.toMatch(
         /the agent tried to open (?:that host|an address off the site)/i,
       );
@@ -451,7 +453,7 @@ describe('the documents', () => {
     // and "a judge model that gives no clear yes or no"). These hold what the documents say about it.
     const flat = (text: string): string => text.replace(/\s+/g, ' ');
     // A page that says what a run that hits a limit becomes. Each one must state both exceptions.
-    const describing = [...NAMES, '../README.md'].filter((name) =>
+    const describing = [...NAMES, ...READMES].filter((name) =>
       /Step limit or timeout reached|`limit_reached`/.test(flat(doc(name))),
     );
     expect(describing.sort()).toEqual(['agents-and-models.md', 'failure-causes.md', 'journey-format.md']);
@@ -794,6 +796,7 @@ describe('the documents', () => {
     const flat = (text: string): string => text.replace(/^# ?/gm, '').replace(/\s+/g, ' ');
     const pages: [string, string][] = [
       ['README.md', doc('../README.md')],
+      ['the npm package README.md', doc('../packages/cli/README.md')],
       ['quickstart.md', doc('quickstart.md')],
       ...['shopify-add-to-basket.yaml', 'woocommerce-add-to-basket.yaml'].map((name): [string, string] => [
         name,
@@ -858,8 +861,21 @@ describe('the documents', () => {
     }
   });
 
+  test('the command that installs Chromium names the Playwright version the engine runs on', () => {
+    const runner = JSON.parse(read(join(ROOT, 'packages', 'runner', 'package.json'))) as {
+      dependencies: Record<string, string>;
+    };
+    const command = `npx playwright@${runner.dependencies.playwright} install chromium`;
+    for (const name of [...NAMES, ...READMES]) {
+      for (const match of raw(name).matchAll(/npx playwright@\d[^\s`]* install chromium/g)) {
+        expect(match[0], name).toBe(command);
+      }
+    }
+    for (const name of ['quickstart.md', ...READMES]) expect(raw(name), name).toContain(command);
+  });
+
   test('prose is wrapped: no line outside a table or a code block runs past 110 characters', () => {
-    for (const name of [...NAMES, '../README.md']) {
+    for (const name of [...NAMES, ...READMES]) {
       let code = false;
       for (const [index, line] of raw(name).split(/\r?\n/).entries()) {
         if (/^\s*```/.test(line)) code = !code;
@@ -870,7 +886,7 @@ describe('the documents', () => {
   });
 
   test('nothing in the documents reads as a measured result or names a customer', () => {
-    for (const name of [...NAMES, '../README.md']) {
+    for (const name of [...NAMES, ...READMES]) {
       const text = doc(name);
       // A percentage or a "times faster" would be a statistic, and there are none to give.
       expect(text, name).not.toMatch(/\d+(?:\.\d+)?\s?%/);

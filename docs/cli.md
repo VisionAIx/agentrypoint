@@ -16,8 +16,9 @@ agentrypoint <command> [options]
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
 options, and `agentrypoint --version` prints the engine version.
 
-In a copy of the repository the command is `node packages/cli/src/bin.ts`. It runs under plain Node
-24 with no build step.
+The command is the npm package `agentrypoint`: run it as `npx agentrypoint`, or install it with
+`npm install agentrypoint`. In a copy of the repository the command is
+`node packages/cli/src/bin.ts`. It runs under plain Node 24 with no build step.
 
 ## Exit codes
 
@@ -308,7 +309,9 @@ prints is the name of the default model, from `AGENTRYPOINT_MODEL`. So its outpu
 into a bug report, as long as that setting holds a model's name and nothing else.
 
 It exits with 1 if Node or Chromium is not usable. A provider that is not configured is not a
-problem, because the demo and scripted agents need no model.
+problem, because the demo and scripted agents need no model. When Chromium is not installed, it gives
+the command that installs the build this version of the engine starts:
+`npx playwright@<version> install chromium`, with the version of Playwright the engine runs on.
 
 ## Settings
 

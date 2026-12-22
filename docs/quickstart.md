@@ -10,22 +10,21 @@ This page takes you from nothing to a first report. The first run needs no store
 ## What you need
 
 - Node.js 24 or later
-- pnpm 10
-- A copy of this repository
 
 ## Install
 
-From the root of the repository:
+The command is the npm package `agentrypoint`. `npx agentrypoint` fetches it the first time it is
+used, so there is nothing to install first. To keep it with a project instead, run
+`npm install agentrypoint` there and use `npx agentrypoint` in that folder.
 
-```
-pnpm install
-pnpm exec playwright install chromium
-```
+Runs are made in Chromium, which Playwright downloads on its own. The next step says whether it is
+there, and if not, gives the command that installs it.
 
-The second command downloads the Chromium browser that runs are made in.
+The examples below write the command as `agentrypoint`. Type `npx agentrypoint` in its place.
 
-In a copy of the repository the command is `node packages/cli/src/bin.ts`. The examples below write
-it as `agentrypoint`. To type it that way, add an alias to your shell:
+In a copy of the repository the command is `node packages/cli/src/bin.ts`, after `pnpm install`
+and `pnpm exec playwright install chromium`. To type it as `agentrypoint`, add an alias to your
+shell:
 
 ```
 alias agentrypoint="node /path/to/repository/packages/cli/src/bin.ts"
@@ -40,6 +39,10 @@ agentrypoint doctor
 `doctor` says whether Node and Chromium are usable and which model providers are configured. It
 prints the names of the settings it looks for and never their values. With nothing configured it
 still reports "Ready", because the next step needs no model.
+
+If Chromium is not installed, `doctor` says so and gives the command that installs the build this
+version of the engine starts, such as `npx playwright@1.65.2 install chromium`. Run it, then run
+`doctor` again.
 
 ## 2. Run the demo
 

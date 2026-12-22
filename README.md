@@ -8,25 +8,28 @@ the store's own cart data, never from the agent's word. Each agent runs several 
 is a pass rate. Every failed run comes with a video, a step-by-step trace, one diagnosed cause and a
 suggested fix.
 
-This repository is the open-source engine. Status: early development. For now it is run from a copy
-of the repository.
+This repository is the open-source engine. Status: early development. The command is the npm
+package [`agentrypoint`](packages/cli/README.md).
 
 ## Try it
 
-You need Node.js 24 or later and pnpm 10.
+You need Node.js 24 or later.
 
 ```
-pnpm install
-pnpm exec playwright install chromium
-node packages/cli/src/bin.ts doctor
-node packages/cli/src/bin.ts run --demo
+npx agentrypoint doctor
+npx agentrypoint run --demo
 ```
 
-The last command starts a small demo shop on your machine, sends a scripted agent through it, and
-writes a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run
-fail and be diagnosed.
+`doctor` checks this machine. Runs are made in Chromium, which Playwright downloads on its own; if
+`doctor` says it is not installed, run the command it gives, such as
+`npx playwright@1.65.2 install chromium`, and then `doctor` again.
 
-To test your own store, see the [quickstart](docs/quickstart.md).
+`run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
+a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail
+and be diagnosed.
+
+To test your own store, see the [quickstart](docs/quickstart.md). To run the engine from a copy of
+this repository instead, see [Develop](#develop).
 
 ## What a run will not do
 
@@ -79,14 +82,19 @@ Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/
 | `@agentrypoint/fixer`      | `packages/fixer`            | Drafts a fix for a cause.                                                            |
 | `@agentrypoint/report`     | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
 | `@agentrypoint/traffic`    | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
-| `agentrypoint`             | `packages/cli`              | The command line.                                                                    |
+| `agentrypoint`             | `packages/cli`              | The command line, published to npm with the packages above bundled in.               |
 | `@agentrypoint/demo-store` | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
 
 ## Develop
 
+You need Node.js 24 or later and pnpm 10. In a copy of the repository the command is
+`node packages/cli/src/bin.ts`:
+
 ```
 pnpm install
 pnpm exec playwright install chromium
+node packages/cli/src/bin.ts doctor
+node packages/cli/src/bin.ts run --demo
 pnpm test
 pnpm typecheck
 pnpm selftest
@@ -97,7 +105,9 @@ and fails unless each gives the cause it was built to give, the planted canary r
 blocked request got through, and no payment form was submitted.
 
 Packages export their TypeScript source and Node runs it directly, so there is no build step during
-development. See [CONTRIBUTING.md](CONTRIBUTING.md).
+development. The npm package is the exception: `pnpm --filter agentrypoint build` bundles the command
+and the engine's packages into `packages/cli/dist/bin.js`, and `npm pack` in `packages/cli` runs that
+build first. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
