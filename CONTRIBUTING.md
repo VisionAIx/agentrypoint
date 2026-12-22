@@ -13,3 +13,12 @@ Thank you for helping. A few rules keep the engine trustworthy.
 - **No secrets.** Never commit an environment file or a key. `.env.example` lists names only.
 - **Results are pass rates.** A result is never reported as a single pass or fail, and a report always
   names the agent, the model and whether it is the real product or an approximation.
+
+## Licence of contributions
+
+The engine is licensed under the Apache License, Version 2.0. As section 5 of that licence says, a
+contribution you submit for inclusion is licensed under the same terms, unless you state otherwise.
+
+## Security problems
+
+Please do not open a public issue for a security problem. See [SECURITY.md](SECURITY.md).
