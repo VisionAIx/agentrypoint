@@ -1,33 +1,55 @@
 {
   "name": "agentrypoint",
   "version": "0.1.0",
-  "description": "The agentrypoint command: test whether AI agents can complete a journey on your site.",
+  "description": "Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.",
+  "keywords": [
+    "ai-agents",
+    "agent-readiness",
+    "agentic-commerce",
+    "ecommerce",
+    "checkout",
+    "browser-testing",
+    "playwright",
+    "llm",
+    "cli"
+  ],
+  "homepage": "https://agentrypoint.com/open-source/",
+  "bugs": {
+    "url": "https://github.com/VisionAIx/agentrypoint/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VisionAIx/agentrypoint.git",
+    "directory": "packages/cli"
+  },
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
-  "exports": {
-    ".": "./src/index.ts"
+  "bin": {
+    "agentrypoint": "dist/bin.js"
   },
   "files": [
     "dist",
-    "src",
-    "!src/**/*.test.ts"
+    "LICENSE",
+    "NOTICE"
   ],
-  "publishConfig": {
-    "access": "public",
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
-    }
+  "engines": {
+    "node": ">=24"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "node scripts/build.ts",
+    "prepack": "node scripts/build.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "commander": "15.1.0",
+    "playwright": "1.65.2",
+    "tldts": "7.6.6",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
     "@agentrypoint/demo-store": "workspace:*",
     "@agentrypoint/harness": "workspace:*",
     "@agentrypoint/models": "workspace:*",
@@ -35,14 +57,9 @@
     "@agentrypoint/runner": "workspace:*",
     "@agentrypoint/spec": "workspace:*",
     "@agentrypoint/traffic": "workspace:*",
-    "commander": "15.1.0"
-  },
-  "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
-  },
-  "bin": {
-    "agentrypoint": "./src/bin.ts"
   }
 }
