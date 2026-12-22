@@ -2,6 +2,7 @@
  * The browser for a run: a new Chromium process, a clean context behind the egress proxy, and
  * video recording. Nothing is shared between runs.
  */
+import { createRequire } from 'node:module';
 import { bindEgress, type EgressProxy, egressLaunchOptions } from '@agentrypoint/harness';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { applyIdentity, browserIdentity } from './identity.ts';
@@ -56,6 +57,22 @@ export interface BrowserStatus {
   detail: string;
 }
 
+/**
+ * The command that downloads the Chromium build this engine's Playwright drives. It names
+ * Playwright's exact version: without one, `npx` would fetch the newest Playwright, whose browser
+ * build may not be the one this engine starts.
+ */
+export function chromiumInstallCommand(): string {
+  let version: string | undefined;
+  try {
+    const manifest = createRequire(import.meta.url)('playwright/package.json') as { version?: string };
+    version = manifest.version;
+  } catch {
+    // Not found: the command without a version is still the right one to try.
+  }
+  return `npx playwright${version ? `@${version}` : ''} install chromium`;
+}
+
 /** Start Chromium once and close it, to say whether runs can work on this machine. */
 export async function browserStatus(): Promise<BrowserStatus> {
   let browser: Browser | null = null;
@@ -70,7 +87,7 @@ export async function browserStatus(): Promise<BrowserStatus> {
       ok: false,
       version: null,
       detail: missing
-        ? 'Chromium is not installed. Install it with: pnpm exec playwright install chromium'
+        ? `Chromium is not installed. Install it with: ${chromiumInstallCommand()}`
         : `Chromium did not start: ${(message.split('\n')[0] ?? '').slice(0, 200)}`,
     };
   } finally {

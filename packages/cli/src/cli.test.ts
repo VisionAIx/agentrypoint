@@ -844,7 +844,7 @@ describe('doctor', () => {
   });
 
   test('exits 1 when Chromium does not start, and says how to install it', async () => {
-    const detail = 'Chromium is not installed. Install it with: pnpm exec playwright install chromium';
+    const detail = 'Chromium is not installed. Install it with: npx playwright@1.65.2 install chromium';
     const result = await cli(['doctor'], {
       cwd: await folder('doctor-no-browser'),
       deps: { browserStatus: async () => ({ ok: false, version: null, detail }) },
