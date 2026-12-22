@@ -17,8 +17,8 @@ The command is the npm package `agentrypoint`. `npx agentrypoint` fetches it the
 used, so there is nothing to install first. To keep it with a project instead, run
 `npm install agentrypoint` there and use `npx agentrypoint` in that folder.
 
-Runs are made in Chromium, which Playwright downloads on its own. The next step says whether it is
-there, and if not, gives the command that installs it.
+Runs are made in Chromium, which is a separate download, made once. The next step says whether it
+is there, and if not, gives the command that installs it.
 
 The examples below write the command as `agentrypoint`. Type `npx agentrypoint` in its place.
 

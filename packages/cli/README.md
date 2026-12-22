@@ -17,9 +17,9 @@ npx agentrypoint doctor
 npx agentrypoint run --demo
 ```
 
-`doctor` checks this machine. Runs are made in Chromium, which Playwright downloads on its own; if
-`doctor` says it is not installed, run the command it gives, such as
-`npx playwright@1.65.2 install chromium`, and then `doctor` again.
+`doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
+The first time, `doctor` says it is not installed and gives the command that installs it, such as
+`npx playwright@1.65.2 install chromium`. Run that, and then `doctor` again.
 
 `run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
 a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail

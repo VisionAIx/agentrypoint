@@ -20,9 +20,9 @@ npx agentrypoint doctor
 npx agentrypoint run --demo
 ```
 
-`doctor` checks this machine. Runs are made in Chromium, which Playwright downloads on its own; if
-`doctor` says it is not installed, run the command it gives, such as
-`npx playwright@1.65.2 install chromium`, and then `doctor` again.
+`doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
+The first time, `doctor` says it is not installed and gives the command that installs it, such as
+`npx playwright@1.65.2 install chromium`. Run that, and then `doctor` again.
 
 `run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
 a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail
@@ -82,7 +82,7 @@ Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/
 | `@agentrypoint/fixer`      | `packages/fixer`            | Drafts a fix for a cause.                                                            |
 | `@agentrypoint/report`     | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
 | `@agentrypoint/traffic`    | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
-| `agentrypoint`             | `packages/cli`              | The command line, published to npm with the packages above bundled in.               |
+| `agentrypoint`             | `packages/cli`              | The command line: the npm package, with the packages above bundled in.               |
 | `@agentrypoint/demo-store` | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
 
 ## Develop
