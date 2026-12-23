@@ -15,6 +15,7 @@ import {
   type EgressProxy,
   egressLaunchOptions,
   looksLikePayControl,
+  NETWORK_LOG_LIMIT,
   type NetworkEntry,
   ORDER_ENDPOINTS,
   orderCreatingEndpoint,
@@ -22,10 +23,12 @@ import {
   PLANNED_HARNESSES,
   PLAYWRIGHT_DISABLED_FEATURES,
   REMOVED_FROM_PAGES,
+  renderObservation,
   stopsBeforeCheckout,
 } from '@agentrypoint/harness';
 import { PROVIDERS } from '@agentrypoint/models';
 import {
+  agentUserAgent,
   DEFAULT_TUNING,
   JUDGE_CALL_LIMIT_MS,
   JUDGING_CAP_MS,
@@ -800,6 +803,7 @@ describe('the documents', () => {
       ['README.md', doc('../README.md')],
       ['the npm package README.md', doc('../packages/cli/README.md')],
       ['quickstart.md', doc('quickstart.md')],
+      ['method.md', doc('method.md')],
       ...['shopify-add-to-basket.yaml', 'woocommerce-add-to-basket.yaml'].map((name): [string, string] => [
         name,
         read(join(ROOT, 'journeys', name)),
@@ -816,6 +820,68 @@ describe('the documents', () => {
         /never pays|never places an order|refuses to place an order|does not pay/,
       );
     }
+  });
+
+  test('method: each sentence a result can be held against is what the code does', () => {
+    const flat = (text: string): string => text.replace(/\s+/g, ' ');
+    const method = flat(raw('method.md'));
+    const journey = (over: Record<string, unknown>): unknown => ({
+      name: 'example',
+      site: 'https://your-store.example',
+      goal: 'Do the thing.',
+      agents: [{ harness: 'scripted', script: [{ click: 'Home' }] }],
+      success: [{ url_contains: '/cart' }],
+      ...over,
+    });
+    const valid = (over: Record<string, unknown>): boolean => validateJourney(journey(over)).ok;
+
+    // One run is a journey the format takes, so a result is not always several runs.
+    expect([valid({ runs: 1 }), valid({ runs: 20 }), valid({ runs: 0 }), valid({ runs: 21 })]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(method).toContain('A journey may ask for 1 to 20 runs');
+    expect(method).not.toMatch(/always several runs|is never reported/);
+    // A journey with no stop point is one the format takes too.
+    expect(valid({ stop_before: null })).toBe(true);
+    expect(method).toContain('A journey may also name no step');
+
+    // What a model is shown: the page's title, its address and some of its text, with its controls.
+    const shown = renderObservation({
+      url: 'https://your-store.example/',
+      title: 'Shop',
+      elements: [],
+      total: 0,
+      unlabelled: 0,
+      unlabelledHints: [],
+      text: 'Welcome',
+      facts: {},
+    } as never);
+    expect(shown).toContain('Page title: Shop');
+    expect(shown).toContain('Address: https://your-store.example/');
+    expect(shown).toContain('Text on the page:');
+    expect(method).toContain("the page's title, its address, a short excerpt of its text");
+
+    // Who the browser says it is: Chromium's own user agent with one word changed and the name added.
+    expect(agentUserAgent('Mozilla/5.0 HeadlessChrome/140.0.0.0 Safari/537.36')).toBe(
+      `Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36 ${USER_AGENT}`,
+    );
+    expect(method).toContain(USER_AGENT);
+    expect(method).toContain('with `HeadlessChrome` written as `Chrome`');
+
+    // The requests kept for a run are addresses, and there is a most.
+    expect(method).toContain(
+      `the addresses of the requests the browser made (the first ${NETWORK_LOG_LIMIT.toLocaleString('en-GB')} of a run)`,
+    );
+    // The command line gives every run the same origin, so the page may not call it measured.
+    expect(method).toContain('The command line always writes `local`');
+    // The engine's version is the released one until the next release, and the page says what that leaves out.
+    expect(method).toContain('lists as unreleased');
+    // The command that checks a result is given with where to install it from.
+    expect(method).toMatch(/installed as the \[Quickstart\]\(quickstart\.md\) describes/);
+    expect(method).not.toContain('No run pays or places an order');
   });
 
   test('what can talk a result into passing is said plainly: a judge check can be, a page check cannot', () => {

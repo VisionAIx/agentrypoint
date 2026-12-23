@@ -3,7 +3,9 @@
 What a result from AgentryPoint measures, how it is reached, and what it does not measure. Anyone
 who is shown a result, a store's owner or an agency's client, can hold it against this page.
 
-Version 1 describes the engine from 0.1.0. The pages it links to give the detail.
+Version 1 describes the engine at release 0.1.0 together with what its
+[changelog](../CHANGELOG.md) lists as unreleased. A copy installed from release 0.1.0 does not have
+the unreleased parts. The pages this one links to give the detail.
 
 ## What is run
 
@@ -15,15 +17,17 @@ An **agent** is a harness that drives a browser, a model that decides what to do
 says what the result stands for. See [Agents and models](agents-and-models.md).
 
 A **run** is one agent attempting one journey once, in a new browser with nothing kept from the run
-before. A result is always several runs of the same journey, because an agent does not behave the
-same way twice.
+before. A journey may ask for 1 to 20 runs. A result is normally several, because an agent does not
+behave the same way twice, and it always says how many it rests on.
 
 ## What the agent is given
 
-At each step the agent is shown a short list of the things a person could use on the page: links,
-buttons, fields and choices, each with its role and its accessible name. A control with no
-accessible name is shown as having none, which is how an agent meets it on a store. The agent picks
-one of nine actions, and nothing else is open to it.
+At each step the agent is shown the page's title, its address, a short excerpt of its text, and a
+list of the things a person could use on it: links, buttons, fields and choices, each with its role
+and its accessible name. The list puts the most useful first and is cut off at a limit, and it says
+when something covers part of the page. A control with no accessible name is shown as having none,
+which is how an agent meets it on a store. The agent picks one of nine actions, and nothing else is
+open to it.
 
 An agent driven by a model is given no knowledge of the store beforehand: no map of the site, no
 selectors, no saved session. (A scripted agent replays a fixed list of actions and uses no model. A
@@ -31,8 +35,9 @@ report names it "Scripted agent", so that nobody takes its result for a model's.
 
 ## Who the browser says it is
 
-Every request carries Chromium's own user agent with `AgentryPointBot/0.1
-(+https://agentrypoint.com/bot)` added to the end. See
+Every request carries Chromium's own user agent, with `HeadlessChrome` written as `Chrome` and with
+`AgentryPointBot/0.1 (+https://agentrypoint.com/bot)` added to the end. The browser's client hints
+leave out its headless brand in the same way. See
 [How the engine identifies itself](security.md#how-the-engine-identifies-itself).
 
 **The requests are not signed.** The engine does not use HTTP Message Signatures (Web Bot Auth) and
@@ -45,22 +50,29 @@ publishes no address range. Three things follow, and a result should be read wit
 - When a run is stopped by bot protection, the result says what this browser was given, from where
   it ran. It does not say how the store treats any other agent, signed or not.
 
-Where a run came from is part of the result: a run from your own machine is `local`. A store may
-answer a visit from a data centre differently from one from a home connection.
+Where a run came from is named in the result. It is a label given by whoever started the run, and
+nothing measures it. The command line always writes `local`, on a build server as on your own
+machine. A store may answer a visit from a data centre differently from one from a home connection.
 
 ## Where a run stops
 
 A run ends at the step the journey names (`basket`, `checkout` or `payment`), before anything is
-done on it. Whatever the journey says, the harness refuses to pay or to place an order, and it
-enforces that itself: it does not rely on the model. See
-[The stop point](journey-format.md#the-stop-point) and the [Security model](security.md).
+done on it. A later step ends it too. A journey may also name no step, and then the run goes on
+until the agent finishes or a limit is reached.
+
+Whatever the journey says, the harness refuses every action it recognises that would pay or place
+an order, and it enforces that itself: it does not rely on the model. Recognition has limits. On a
+journey that goes past the checkout, a store that takes an order from a page with none of the signs
+of a payment step could place one. A journey that stops before the checkout does not rest on
+recognition. See [The stop point](journey-format.md#the-stop-point) and
+[Limits you should know about](security.md#limits-you-should-know-about).
 
 ## How a run is judged
 
 A run passes only if its checks hold on the page it ended on and in the store's own cart data.
 
 - The checks that read an address, a visible element, visible text or the basket ask no model, so
-  nothing a page says changes their answer.
+  no instruction on a page changes their answer.
 - `basket_has` reads the store's own cart data where the platform offers it (`/cart.js` on Shopify,
   `/wp-json/wc/store/v1/cart` on WooCommerce). Elsewhere it reads the basket the page shows, and
   only that.
@@ -68,15 +80,16 @@ A run passes only if its checks hold on the page it ended on and in the store's 
   the other checks cannot express, and a page can talk that model into a yes. A result that rests
   on one says so in its checks.
 - What the agent says does not count. An agent that says it is done when a check fails is recorded
-  as a **false success**, and the run fails.
+  as a **false success**, and the run fails. A claim the checks never got to test, because their
+  time ran out, is not recorded as false.
 
 See [Success checks](journey-format.md#success-checks) and
 [The result cannot be talked into passing](security.md#the-result-cannot-be-talked-into-passing).
 
 ## How a result is counted
 
-- A result is a pass rate over several runs, such as "4 of 5 passed". A single pass or fail is never
-  reported.
+- A result is a pass rate with its count, such as "4 of 5 passed", and each run's own verdict is
+  listed beneath it. One run gives "1 of 1" or "0 of 1", which says how little it rests on.
 - The rate is over the runs that finished with a verdict. A run the engine could not finish (no
   model answered, the site could not be opened) is shown beside the rate as not completed and is
   in neither number.
@@ -89,11 +102,15 @@ See [Reading a result](agents-and-models.md#reading-a-result).
 
 Each failed run is filed under exactly one cause from a fixed list of nine, chosen by fixed rules
 from what the harness recorded, in a fixed order. No model is asked what went wrong, so the same
-run always gets the same cause. The fix beside it comes from a fixed template: nothing in it is
-written by a model or taken from the tested page, and nothing is applied automatically.
+record always gets the same cause. One thing in the record is the agent's own reason when it gives
+up: a reason that says it could not find something is matched by a fixed pattern and counts as a
+sign that the control was missing.
 
-One of the nine is "Agent refused the task". It is counted, and reported apart from problems a
-store can fix.
+The fix beside a cause comes from a fixed template: nothing in it is written by a model or taken
+from the tested page, and nothing is applied automatically.
+
+One of the nine is "Agent refused the task". Such a run counts in the rate as a failed run, and it
+is filed under its own cause so that it is never mixed in with problems a store can fix.
 
 See [Failure causes and fixes](failure-causes.md).
 
@@ -105,12 +122,13 @@ Every agent carries one of three labels.
   can use the store, not what any one product would do.
 - **Approximation**: the same harness with one vendor's model, standing in for that vendor's agent.
   It is not the vendor's product.
-- **Real product**: the vendor's own agent. No harness of this kind is available yet, so no result
-  today carries this label.
+- **Real product**: the vendor's own agent. No harness of this kind is available yet, so no pass
+  rate today carries this label.
 
 ## What is not tested
 
-- **Payment and orders.** No run pays or places an order.
+- **Payment and orders.** A run is built to stop before either. How far that can be relied on is
+  under [Where a run stops](#where-a-run-stops).
 - **Any vendor's own shopping agent.** A result is a generic agent's or an approximation's.
 - **Anything but the pages a browser is given.** Product feeds, structured data, an agentic
   checkout API and an MCP endpoint are not exercised.
@@ -125,7 +143,9 @@ Every agent carries one of three labels.
 ## Checking a result yourself
 
 The engine is open source. The same journey file gives a result on your own machine, with your own
-model key, and the results hold each run's steps, its video and every request the browser made:
+model key. The results hold each run's steps, a picture after each step, its video and the
+addresses of the requests the browser made (the first 3,000 of a run). With the engine installed as
+the [Quickstart](quickstart.md) describes:
 
 ```
 npx agentrypoint run journey.yaml

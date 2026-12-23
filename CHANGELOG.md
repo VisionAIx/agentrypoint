@@ -14,15 +14,19 @@ the journey file format or the command's options; this page will say so.
   the Tab order, a hidden checkbox behind a label), the run records `keyboard_unreachable` with
   the control and its page. It is read from the markup just before the control is used, and the
   focus is not moved. It says what the markup shows and is not a statement about any accessibility
-  standard: a member of an arrow-key group, a card with a link inside it and a custom element that
-  draws its own inside are all taken to be reachable.
+  standard, and it errs towards reachable: a member of an arrow-key group, the words inside a link
+  or a button that takes focus, a label whose control takes focus, a hidden box whose label holds
+  what takes focus, a card with a link inside it and any custom element are all taken to be
+  reachable.
 - **Four more protection products are recognised by their own marks.** A run's
   `challenge_markers` can now hold `aws-waf-challenge` (the `x-amzn-waf-action` header AWS WAF
-  puts on its CAPTCHA and Challenge answers), `imperva-block` (the frame its block page loads
-  from its own resource path), `sucuri-block` (its block page's title, or its Block ID and Block
+  puts on its CAPTCHA and Challenge answers), `imperva-block` (the frame its page loads from its
+  own resource path, when the frame's address carries one of the error codes Imperva documents as
+  a CAPTCHA or a block: its page for a store that did not answer is not one), `sucuri-block` (its block page's title, or its Block ID and Block
   reason lines beside its name) and `wordfence-block` (the closing lines of its block pages, in
-  English). HUMAN's challenge is also recognised by its challenge script's address. Words alone
-  count only on a short page, so a help article about one of these products is not a block.
+  English). HUMAN's challenge is also recognised by its challenge script's address. Words and
+  titles alone count only on a short page, so a help article about one of these products is not a
+  block.
 
 ### Changed
 

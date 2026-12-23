@@ -9,6 +9,7 @@ import type { RunOptions } from './types.ts';
  */
 export { JUDGE_NO_VERDICT } from '@agentrypoint/judge';
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
+export { agentUserAgent } from './identity.ts';
 export {
   /**
    * How a run's `error` opens, word for word, when the agent's model did not answer within the

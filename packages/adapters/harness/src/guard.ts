@@ -105,7 +105,8 @@ export interface GuardOptions {
   currentStep: () => number;
 }
 
-const MAX_LOG = 3000;
+/** The most requests a run keeps in its trace. A page that makes more is cut off there. */
+export const NETWORK_LOG_LIMIT = 3000;
 const MAX_STATUSES = 300;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -383,7 +384,7 @@ export class Guard {
   }
 
   #note(entry: NetworkEntry): void {
-    if (this.log.length < MAX_LOG) this.log.push(entry);
+    if (this.log.length < NETWORK_LOG_LIMIT) this.log.push(entry);
   }
 
   #refusedHost(host: string, verdict: Extract<HostVerdict, { allowed: false }>): Verdict {

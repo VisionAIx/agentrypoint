@@ -13,7 +13,7 @@ export {
   PLAYWRIGHT_DISABLED_FEATURES,
   startEgressProxy,
 } from './egress.ts';
-export { type NetworkEntry, REMOVED_FROM_PAGES, shortAddress } from './guard.ts';
+export { NETWORK_LOG_LIMIT, type NetworkEntry, REMOVED_FROM_PAGES, shortAddress } from './guard.ts';
 export { HostChecker, type HostCheckerOptions, type HostVerdict } from './hosts.ts';
 export { type AddressKind, classifyAddress, classifyHostname } from './net.ts';
 export { renderObservation, toObservation } from './observe.ts';

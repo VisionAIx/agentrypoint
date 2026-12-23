@@ -614,14 +614,25 @@ export function pageLibrary() {
     ) {
       found.push('akamai-block');
     }
-    // Imperva answers a refused request with one frame from its own resource path. (On a page it let
-    // through, the same path is a script, never a frame.)
-    if (has('iframe[src*="/_Incapsula_Resource"]')) found.push('imperva-block');
+    // Imperva answers in place of a page with one frame from its own resource path, and the frame's
+    // address carries the error code (`edet`). The same frame is its page for a store that did not
+    // answer, so only the codes its documentation gives a block or a challenge count: 12 is a
+    // CAPTCHA, and 14 to 17 are "This request was blocked by our security service". (On a page it
+    // let through, the same path is a script, never a frame.)
+    for (const frame of Array.from(document.querySelectorAll('iframe[src*="/_Incapsula_Resource"]'))) {
+      const code = /[?&]edet=(\d+)(?:&|$)/.exec(frame.getAttribute('src') ?? '')?.[1];
+      if (code && ['12', '14', '15', '16', '17'].includes(code)) {
+        found.push('imperva-block');
+        break;
+      }
+    }
     // Sucuri's block page carries its name, with "Access Denied" in the title or a Block ID and a
-    // Block reason line. Its page for a store that did not answer carries the name too, and is no block.
+    // Block reason line. Its page for a store that did not answer carries the name too, and is no
+    // block. Like every mark made of words, it counts on a thin page only: an article may quote it.
     if (
-      /sucuri website firewall.*access denied/i.test(document.title) ||
-      (thin && /sucuri/i.test(head) && /block id:/i.test(body) && /block reason:/i.test(body))
+      thin &&
+      (/sucuri website firewall.*access denied/i.test(document.title) ||
+        (/sucuri/i.test(head) && /block id:/i.test(body) && /block reason:/i.test(body)))
     ) {
       found.push('sucuri-block');
     }
@@ -878,6 +889,14 @@ export function pageLibrary() {
     '[role="radiogroup"],[role="tablist"],[role="menu"],[role="menubar"],[role="listbox"],' +
     '[role="tree"],[role="grid"],[role="toolbar"],[role="combobox"]';
 
+  // What may take focus by itself or by a tabindex: the elements `takesTab` is worth asking about.
+  const FOCUS_CANDIDATES = 'a,button,input,select,textarea,summary,[tabindex]';
+  // A control that can hold another: what is inside it is reached by reaching it.
+  const HOLDS_CONTROLS =
+    'a[href],button,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],' +
+    '[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],' +
+    '[role="menuitemradio"],[role="option"],[onclick]';
+
   /** Whether one element takes focus from the Tab key. Nothing is focused to find out. */
   function takesTab(el: Element): boolean {
     if (!(el instanceof HTMLElement) && !(el instanceof SVGElement)) return false;
@@ -899,22 +918,36 @@ export function pageLibrary() {
 
   /**
    * Whether a person using only a keyboard can reach a control. It errs towards yes: a member of
-   * an arrow-key group is taken to be reachable, and so is a control whose visible label takes
-   * focus, one that holds something that takes focus (a card with a link inside it), and a custom
-   * element that draws its own inside, which cannot be read from here.
+   * an arrow-key group is taken to be reachable, and so is a control inside a control that takes
+   * focus (the words inside a link), a control whose visible label takes focus or holds what does,
+   * a label whose control takes focus, one that holds something that takes focus (a card with a
+   * link inside it), and a custom element that draws its own inside, which cannot be read from here.
    */
   function keyboardReach(el: Element): boolean {
     if (el.closest('[inert]')) return false;
     if (takesTab(el)) return true;
+    // Inside a control that takes focus (a link around a picture, a button around a label): the
+    // keyboard reaches that control. A region that takes focus but is no control does not count.
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      if (up.matches(HOLDS_CONTROLS) && takesTab(up)) return true;
+    }
     if (el.parentElement?.closest(ARROW_KEY_GROUP)) return true;
-    if (el.shadowRoot) return true;
-    for (const inner of Array.from(
-      el.querySelectorAll('a,button,input,select,textarea,summary,[tabindex]'),
-    )) {
+    // A custom element draws its own inside. An open one could be read; a closed one cannot, and
+    // both are told by the hyphen every custom element's name has.
+    if (el.shadowRoot || el.tagName.includes('-')) return true;
+    // A label that is clicked: the keyboard's way is the control it labels.
+    if (el instanceof HTMLLabelElement && el.control && takesTab(el.control)) return true;
+    for (const inner of Array.from(el.querySelectorAll(FOCUS_CANDIDATES))) {
       if (takesTab(inner)) return true;
     }
     if (el instanceof HTMLInputElement && el.labels) {
-      for (const label of Array.from(el.labels)) if (takesTab(label)) return true;
+      for (const label of Array.from(el.labels)) {
+        if (takesTab(label)) return true;
+        // A hidden box drawn as a switch or a swatch inside its label: that is what takes focus.
+        for (const inner of Array.from(label.querySelectorAll(FOCUS_CANDIDATES))) {
+          if (takesTab(inner)) return true;
+        }
+      }
     }
     return false;
   }
