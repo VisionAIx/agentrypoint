@@ -191,7 +191,7 @@ function stillRunning(pid: number): number[] {
         ],
         { encoding: 'utf8', timeout: 20_000, windowsHide: true },
       );
-      return out.split(/\s+/).filter(Boolean).map(Number);
+      return out.split(/\s+/).filter(Boolean).map(Number).filter(isAlive);
     }
     const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 20_000 });
     return out
@@ -206,7 +206,8 @@ function stillRunning(pid: number): number[] {
 
 /**
  * The browser processes this test process has started that still exist. Found by asking the
- * system, not the runner, so a browser the runner lost track of is seen here too.
+ * system, not the runner, so a browser the runner lost track of is seen here too. Windows can go on
+ * listing a process for a moment after it has ended, so each one listed is asked whether it is alive.
  */
 function ownBrowsers(): number[] {
   const browser = /chrom|headless/i;
@@ -224,7 +225,8 @@ function ownBrowsers(): number[] {
       return out
         .split(/\r?\n/)
         .filter((line) => browser.test(line))
-        .map((line) => Number(line.trim().split(' ')[0]));
+        .map((line) => Number(line.trim().split(' ')[0]))
+        .filter(isAlive);
     }
     const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 20_000 });
     return out

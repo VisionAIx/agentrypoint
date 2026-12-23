@@ -916,8 +916,11 @@ describe('one decision takes time in proportion to the length of the path', () =
   // limit, and a decision cannot be interrupted. A `**` step that rescanned the rest of the path for
   // every segment took 34 seconds at 10,000 segments.
   const SEGMENTS = 10_000;
-  /** The budget for one decision on 10,000 segments: a regression to rescanning takes seconds. */
-  const BUDGET_MS = 50;
+  /**
+   * The budget for one decision on 10,000 segments. It takes a few milliseconds, and a regression to
+   * rescanning takes tens of seconds, so the limit sits far from both: a slow machine is no failure.
+   */
+  const BUDGET_MS = 1000;
   /** The best of three, so that a busy machine does not fail a decision that is quick. */
   const fastest = (decide: () => unknown): number => {
     const times: number[] = [];
