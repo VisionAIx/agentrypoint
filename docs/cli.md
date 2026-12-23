@@ -16,9 +16,9 @@ agentrypoint <command> [options]
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
 options, and `agentrypoint --version` prints the engine version.
 
-The command is the npm package `agentrypoint`: run it as `npx agentrypoint`, or install it with
-`npm install agentrypoint`. In a copy of the repository the command is
-`node packages/cli/src/bin.ts`. It runs under plain Node 24 with no build step.
+The [quickstart](quickstart.md#install) installs the command, which is then run as `npx agentrypoint`.
+In a copy of the repository the command is `node packages/cli/src/bin.ts`. It runs under plain Node
+24 with no build step.
 
 ## Exit codes
 

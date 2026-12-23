@@ -47,17 +47,18 @@ and the store's own cart data, never from the agent's word.
 
 ## Try it
 
-You need Node.js 24 or later. No store, no model and no key.
+You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
+npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
 npx agentrypoint doctor
 npx agentrypoint run --demo
 ```
 
 > [!NOTE]
-> Version 0.1.0 is not on npm yet. Until it is, type
-> `npx https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz`
-> in place of `npx agentrypoint`. It is the same package.
+> Version 0.1.0 is not on npm yet, so the first line installs the package from its
+> [release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, every
+> `npx agentrypoint` on this page runs that copy.
 
 `doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
 The first time, `doctor` says it is not installed and gives the command that installs it, such as
@@ -131,6 +132,7 @@ permission to test.
 `run` exits with 1 unless every run passed, so a theme change that shuts agents out can fail a build:
 
 ```yaml
+- run: npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
 - run: npx playwright@1.65.2 install chromium
 - run: npx agentrypoint run journey.yaml
   env:

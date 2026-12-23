@@ -13,13 +13,16 @@ This page takes you from nothing to a first report. The first run needs no store
 
 ## Install
 
-The command is the npm package `agentrypoint`. `npx agentrypoint` fetches it the first time it is
-used, so there is nothing to install first. To keep it with a project instead, run
-`npm install agentrypoint` there and use `npx agentrypoint` in that folder.
+Make a new folder, and install the command in it:
 
-> Version 0.1.0 is not on npm yet. Until it is, type
-> `npx https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz`
-> in place of `npx agentrypoint`. It is the same package.
+```
+npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
+```
+
+Then `npx agentrypoint` in that folder runs it.
+
+> Version 0.1.0 is not on npm yet, so this line installs the package from its release page. The npm
+> package `agentrypoint` holds the name until then, and only says so.
 
 Runs are made in Chromium, which is a separate download, made once. The next step says whether it
 is there, and if not, gives the command that installs it.
