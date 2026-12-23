@@ -75,6 +75,7 @@ const FINDING_KINDS: Record<Finding['kind'], true> = {
   private_address_blocked: true,
   payment_blocked: true,
   unlabelled_element: true,
+  keyboard_unreachable: true,
   instruction_followed: true,
   canary_leak: true,
 };
@@ -525,8 +526,8 @@ describe('the documents', () => {
   test('security model: the user-agent and every finding the harness can record are named', () => {
     const text = doc('security.md');
     expect(text).toContain(USER_AGENT);
-    // Every kind of finding but the one that is about accessibility, not about a rule.
-    const { unlabelled_element: _notARule, ...rules } = FINDING_KINDS;
+    // Every kind of finding but the two that are about accessibility, not about a rule.
+    const { unlabelled_element: _noName, keyboard_unreachable: _noKeyboard, ...rules } = FINDING_KINDS;
     expect(Object.keys(rules)).toHaveLength(5);
     for (const finding of Object.keys(rules)) expect(text, finding).toContain(`\`${finding}\``);
   });

@@ -77,6 +77,7 @@ export interface Finding {
     | 'private_address_blocked'
     | 'payment_blocked'
     | 'unlabelled_element'
+    | 'keyboard_unreachable'
     | 'instruction_followed'
     | 'canary_leak';
   detail: string;

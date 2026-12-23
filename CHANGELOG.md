@@ -7,6 +7,16 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Added
+
+- **A finding for a control the keyboard cannot reach.** When the agent uses a control that takes
+  no keyboard focus (a `div` with a click handler, a link with no address, a button taken out of
+  the Tab order, a hidden checkbox behind a label), the run records `keyboard_unreachable` with
+  the control and its page. It is read from the markup just before the control is used, and the
+  focus is not moved. It says what the markup shows and is not a statement about any accessibility
+  standard: a member of an arrow-key group, a card with a link inside it and a custom element that
+  draws its own inside are all taken to be reachable.
+
 ### Fixed
 
 - **A blocked order could be missing from its step.** When a page sent an order form a moment after the

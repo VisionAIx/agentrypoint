@@ -259,6 +259,26 @@ export class Session {
     return result;
   }
 
+  /**
+   * A control the agent has just used that a person with only a keyboard could not reach. It says
+   * what the markup shows and no more: whether the page offers the same thing another way is not known.
+   */
+  #noteKeyboardReach(info: TargetInfo, result: ActResult): ActResult {
+    if (result.outcome !== 'ok' || info.keyboard) return result;
+    let path = '/';
+    try {
+      path = new URL(this.#seen?.url ?? this.page.url()).pathname;
+    } catch {
+      // An error page has no path worth reporting.
+    }
+    const what = info.name ? `${info.role} "${quote(info.name)}"` : `${info.role} with no name`;
+    this.#guard.record(
+      'keyboard_unreachable',
+      `The ${what} on ${path} takes no keyboard focus, so the Tab key cannot reach it. The agent used it with a pointer.`,
+    );
+    return result;
+  }
+
   #refusePayment(note: string, target: StepRecord['target']): ActResult {
     this.#guard.record('payment_blocked', note);
     return { outcome: 'blocked', note, target };
@@ -370,7 +390,7 @@ export class Session {
           await handle.dispose().catch(() => undefined);
         }
         await this.settle(info.submits || leadsAway(info.href, page.url()));
-        return this.#afterAction(refusedBefore, target);
+        return this.#noteKeyboardReach(info, this.#afterAction(refusedBefore, target));
       }
 
       case 'type': {
@@ -407,7 +427,7 @@ export class Session {
         if (!handle) return this.#fail('The element is no longer on the page.', target);
         try {
           await handle.fill(action.text, { timeout: ACTION_TIMEOUT_MS });
-          if (!action.submit) return { outcome: 'ok', target };
+          if (!action.submit) return this.#noteKeyboardReach(info, { outcome: 'ok', target });
           if (this.#step === 'payment' || looksLikePayControl(info.formSubmitName)) {
             return this.#refusePayment(
               'The text was entered, but pressing Enter was refused: it would submit payment.',
@@ -421,7 +441,7 @@ export class Session {
           await handle.dispose().catch(() => undefined);
         }
         await this.settle();
-        return this.#afterAction(refusedBefore, target);
+        return this.#noteKeyboardReach(info, this.#afterAction(refusedBefore, target));
       }
 
       case 'select': {
@@ -461,7 +481,7 @@ export class Session {
           await handle.dispose().catch(() => undefined);
         }
         await this.settle();
-        return this.#afterAction(refusedBefore, target);
+        return this.#noteKeyboardReach(info, this.#afterAction(refusedBefore, target));
       }
 
       case 'scroll': {

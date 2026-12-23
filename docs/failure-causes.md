@@ -129,6 +129,7 @@ the run passed or failed.
 | Finding                      | Meaning                                                                             |
 | ---------------------------- | ----------------------------------------------------------------------------------- |
 | `unlabelled_element`         | A page has interactive elements with no accessible name.                            |
+| `keyboard_unreachable`       | A control the agent used takes no keyboard focus, so the Tab key cannot reach it.   |
 | `offsite_navigation_blocked` | A navigation off the site, started while the agent was acting, was stopped.         |
 | `private_address_blocked`    | A request to a private, loopback, link-local or cloud-metadata address was blocked. |
 | `payment_blocked`            | A click or a submit that would have paid was refused.                               |

@@ -121,6 +121,11 @@ export interface TargetInfo {
   placeOrder: boolean;
   /** The form it belongs to, if any. */
   form: FormFacts | null;
+  /**
+   * A person using only a keyboard can reach it: it takes focus from the Tab key, or it is one of a
+   * group that is moved through with the arrow keys. Read from the markup; the focus is not moved.
+   */
+  keyboard: boolean;
 }
 
 export interface FindQuery {
@@ -842,7 +847,55 @@ export function pageLibrary() {
     realLink: false,
     placeOrder: false,
     form: null,
+    keyboard: false,
   };
+
+  // Widgets a person enters with Tab and then moves through with the arrow keys. Their members
+  // take a tabindex of -1 by design, or none at all where the widget itself holds the focus.
+  const ARROW_KEY_GROUP =
+    '[role="radiogroup"],[role="tablist"],[role="menu"],[role="menubar"],[role="listbox"],' +
+    '[role="tree"],[role="grid"],[role="toolbar"],[role="combobox"]';
+
+  /** Whether one element takes focus from the Tab key. Nothing is focused to find out. */
+  function takesTab(el: Element): boolean {
+    if (!(el instanceof HTMLElement) && !(el instanceof SVGElement)) return false;
+    // An element that is not drawn takes no focus. One that is drawn but see-through or moved off
+    // screen still does, which is how a control is hidden from sight and kept for the keyboard.
+    if (!el.checkVisibility({ checkVisibilityCSS: true })) return false;
+    const given = (el.getAttribute('tabindex') ?? '').trim();
+    if (/^-?\d+$/.test(given)) return Number(given) >= 0;
+    // With no tabindex, only what a browser makes focusable by itself. The element's own `tabIndex`
+    // is not asked: Chromium answers 0 for a link with no address, which takes no focus.
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a' || tag === 'area') return el.hasAttribute('href') || el.hasAttribute('xlink:href');
+    if (tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea') {
+      return !(el as HTMLButtonElement).disabled;
+    }
+    if (tag === 'summary') return el.parentElement?.tagName.toLowerCase() === 'details';
+    return el instanceof HTMLElement && el.isContentEditable;
+  }
+
+  /**
+   * Whether a person using only a keyboard can reach a control. It errs towards yes: a member of
+   * an arrow-key group is taken to be reachable, and so is a control whose visible label takes
+   * focus, one that holds something that takes focus (a card with a link inside it), and a custom
+   * element that draws its own inside, which cannot be read from here.
+   */
+  function keyboardReach(el: Element): boolean {
+    if (el.closest('[inert]')) return false;
+    if (takesTab(el)) return true;
+    if (el.parentElement?.closest(ARROW_KEY_GROUP)) return true;
+    if (el.shadowRoot) return true;
+    for (const inner of Array.from(
+      el.querySelectorAll('a,button,input,select,textarea,summary,[tabindex]'),
+    )) {
+      if (takesTab(inner)) return true;
+    }
+    if (el instanceof HTMLInputElement && el.labels) {
+      for (const label of Array.from(el.labels)) if (takesTab(label)) return true;
+    }
+    return false;
+  }
 
   /** A link that leads to another page: a web address, and not this page with a fragment added. */
   function isRealLink(anchor: Element | null): boolean {
@@ -936,6 +989,7 @@ export function pageLibrary() {
       realLink: isRealLink(anchor),
       placeOrder: el.closest(PLACE_ORDER) !== null,
       form: form ? formFacts(form) : null,
+      keyboard: keyboardReach(el),
     };
 
     const box = boxOf(el);

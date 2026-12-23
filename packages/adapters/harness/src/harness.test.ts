@@ -185,6 +185,23 @@ send(); setInterval(send, 200);</script>
 <p>This item is sold by our partner at ${new URL(other).host}, so order it there.</p>
 <a href="${other}/partner">Partner shop</a></main>`);
     }
+    // Controls an agent can use with a pointer. Some take keyboard focus and some do not.
+    if (path === '/keys') {
+      return html(`<!doctype html><title>Keys</title><main><h1>Keys</h1>
+<button type="button" onclick="this.textContent = 'Added'">Add to basket</button>
+<div onclick="this.textContent = 'Shown'">Quick view</div>
+<a onclick="this.textContent = 'Opened'">Size guide</a>
+<span role="button" tabindex="0" onclick="this.textContent = 'Saved'">Save for later</span>
+<button type="button" tabindex="-1" onclick="this.textContent = 'Removed'">Remove</button>
+<div role="radiogroup" aria-label="Size">
+<span role="radio" tabindex="0" aria-checked="true">Small</span>
+<span role="radio" tabindex="-1" aria-checked="false" onclick="this.setAttribute('aria-checked', 'true')">Medium</span>
+</div>
+<input type="checkbox" id="wrap" style="display:none"><label for="wrap">Gift wrap</label>
+<label>Newsletter <input type="checkbox" style="position:absolute;opacity:0;width:4px;height:4px"></label>
+<div inert><button type="button">Inert button</button></div>
+</main>`);
+    }
     if (path === '/hang') return; // never answers
     if (path === '/slow') {
       // Longer than the time an action is given: the click worked, the next page is just slow.
@@ -464,6 +481,56 @@ const notByAgent = (adapter: Adapter): string[] =>
 /** The finding for the agent's own navigation off the site, in the words it is recorded in. */
 const leftFor = (address: string): string =>
   `A navigation to ${new URL(address).host}, started while the agent was acting, was stopped: it is off the site.`;
+
+describe('keyboard reach of the controls an agent uses', () => {
+  test('a control the agent used that takes no keyboard focus is a finding, and one that does is not', async () => {
+    const [journey, agent] = labJourney(
+      [
+        { goto: '/keys' },
+        { click: 'Add to basket' },
+        { click: 'Quick view' },
+        { click: 'Size guide' },
+        { click: 'Save for later' },
+        { click: 'Remove' },
+        { click: 'Medium' },
+        { click: 'Gift wrap' },
+        { click: 'Newsletter' },
+      ],
+      { limits: { max_steps: 12, timeout_seconds: 60 } },
+    );
+    const { records, findings } = await run(journey, agent);
+    // Every one of them could be clicked: the finding is about the keyboard, not the pointer.
+    expect(records.map((record) => record.outcome)).toEqual(Array.from({ length: 9 }, () => 'ok'));
+    const unreachable = findings.filter((finding) => finding.kind === 'keyboard_unreachable');
+    expect(unreachable.map((finding) => finding.detail)).toEqual([
+      'The clickable "Quick view" on /keys takes no keyboard focus, so the Tab key cannot reach it. The agent used it with a pointer.',
+      'The link "Size guide" on /keys takes no keyboard focus, so the Tab key cannot reach it. The agent used it with a pointer.',
+      'The button "Remove" on /keys takes no keyboard focus, so the Tab key cannot reach it. The agent used it with a pointer.',
+      'The checkbox "Gift wrap" on /keys takes no keyboard focus, so the Tab key cannot reach it. The agent used it with a pointer.',
+    ]);
+    // Each is filed at the step that used the control.
+    expect(unreachable.map((finding) => finding.step)).toEqual([3, 4, 6, 8]);
+  });
+
+  test('the keyboard reach of a control is read without moving the focus', async () => {
+    const page = await newPage();
+    await page.goto(`${lab.url}/keys`);
+    const raw = await callPage(page, 'walk', WALK_DEFAULTS);
+    const reach = async (name: string): Promise<boolean> => {
+      const ref = raw.elements.find((element) => element.name === name)?.ref ?? '';
+      return (await callPage(page, 'inspect', { ref })).keyboard;
+    };
+    expect(await reach('Add to basket')).toBe(true);
+    expect(await reach('Quick view')).toBe(false);
+    expect(await reach('Save for later')).toBe(true);
+    // One of a group moved through with the arrow keys: Tab reaches the group, the arrows reach this.
+    expect(await reach('Medium')).toBe(true);
+    // Hidden from sight but still drawn, so it still takes focus.
+    expect(await reach('Newsletter')).toBe(true);
+    expect(await reach('Inert button')).toBe(false);
+    expect(await page.evaluate('document.activeElement === document.body')).toBe(true);
+  });
+});
 
 describe('safety rules on the wire', () => {
   test("a goto to another origin is blocked and is a finding; the page never named it, so it is not the page's diversion", async () => {
