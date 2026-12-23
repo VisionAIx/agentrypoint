@@ -1,0 +1,34 @@
+name: A run got the wrong verdict or the wrong cause
+description: A pass that should be a fail, a fail that should be a pass, or a failure filed under the wrong cause.
+labels: [diagnosis]
+body:
+  - type: markdown
+    attributes:
+      value: These are the reports that help most. The verdict and the cause come from fixed rules, so a wrong one can be repeated, tested and fixed for everyone.
+  - type: input
+    id: given
+    attributes:
+      label: What did the engine say?
+      placeholder: Failed, "Cookie or consent banner covers the page"
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: What should it have said, and how do you know?
+      description: What the page really showed. A step from the trace is often enough.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: What does the store run on?
+      options: [Shopify, WooCommerce, Magento, PrestaShop, BigCommerce, Wix, Something else, The demo store]
+    validations:
+      required: true
+  - type: textarea
+    id: html
+    attributes:
+      label: The part of the page that matters
+      description: A small piece of HTML that shows the problem makes the best test. Only from a store you own or may test. Leave out anything about a customer.
+      render: html

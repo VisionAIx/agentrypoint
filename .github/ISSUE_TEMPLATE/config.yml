@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question, or show what you built
+    url: https://github.com/VisionAIx/agentrypoint/discussions
+    about: Discussions are the place for anything that is not a problem to fix.
+  - name: Report a security problem
+    url: https://github.com/VisionAIx/agentrypoint/security/advisories/new
+    about: Privately, never in a public issue. See SECURITY.md.
+  - name: Test a store without installing anything
+    url: https://agentrypoint.com/instant-test/
+    about: The free test on agentrypoint.com runs this same engine.
