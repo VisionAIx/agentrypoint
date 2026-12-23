@@ -19,8 +19,14 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@types/node": "^24.0.0",
+    "playwright": "1.65.2",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VisionAIx/agentrypoint.git"
+  },
+  "homepage": "https://agentrypoint.com/open-source/"
 }
