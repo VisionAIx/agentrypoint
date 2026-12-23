@@ -172,11 +172,13 @@ describe('journey templates', () => {
   test('every template in the journeys folder passes validate', async () => {
     const files = (await readdir(JOURNEYS)).filter((file) => file.endsWith('.yaml')).sort();
     expect(files).toEqual([
+      'demo-store-sandbox.yaml',
       'demo-store.yaml',
       'shopify-add-to-basket.yaml',
       'woocommerce-add-to-basket.yaml',
     ]);
-    for (const file of files) {
+    // The sandbox file is not one that `run` or `validate` reads. Its own tests are below.
+    for (const file of files.filter((name) => name !== 'demo-store-sandbox.yaml')) {
       const result = await cli(['validate', file], { cwd: JOURNEYS });
       expect(result.err, file).toBe('');
       expect(result.code, file).toBe(0);
@@ -204,6 +206,119 @@ describe('journey templates', () => {
     } finally {
       await store.close();
     }
+  });
+});
+
+describe('sandbox', () => {
+  let store: DemoStoreServer;
+  let sample: string;
+
+  beforeAll(async () => {
+    store = await serveDemoStore({ port: 0 });
+    const template = await readFile(join(JOURNEYS, 'demo-store-sandbox.yaml'), 'utf8');
+    expect(template).toContain('http://localhost:4150/sandbox/');
+    sample = template.replace('http://localhost:4150/', new URL('/', store.url).href);
+  });
+  afterAll(() => store.close());
+
+  test('places one test order with the sample file, says what came of it and exits 0', async () => {
+    const cwd = await folder('sandbox-sample', { 'order.yaml': sample });
+    const result = await cli(['sandbox', 'order.yaml', '--allow-localhost', '--out', 'evidence'], { cwd });
+    expect(result.err).toBe('');
+    expect(result.code).toBe(0);
+    expect(result.out).toMatch(/A test order was placed: TEST-[\w.-]+\. The store says it is: paid\./);
+    expect(result.out).toContain('matches      total: 20.15, as the file expects');
+    expect(result.out).toContain('Webhooks: order.created delivered, order.paid delivered');
+    expect(result.out).toContain(`Report: ${join(cwd, 'evidence', 'sandbox.json')}`);
+    const report = JSON.parse(await readFile(join(cwd, 'evidence', 'sandbox.json'), 'utf8'));
+    expect(report).toMatchObject({ version: 1, status: 'placed', passed: true, pressed: true });
+    expect(existsSync(join(cwd, 'evidence', report.run.run_id, 'result.json'))).toBe(true);
+  });
+
+  test('exits 1 when the order is not what the file expects, and prints only the report with --json', async () => {
+    const cwd = await folder('sandbox-differs', { 'order.yaml': sample.replace('tax: 3.36', 'tax: 4.00') });
+    const result = await cli(['sandbox', 'order.yaml', '--allow-localhost', '--json'], { cwd });
+    expect(result.code).toBe(1);
+    const report = JSON.parse(result.out);
+    expect(report).toMatchObject({ status: 'placed', passed: false });
+    expect(report.checks).toContainEqual({
+      field: 'tax',
+      against: 'file',
+      state: 'differs',
+      expected: 4,
+      actual: 3.36,
+    });
+    const [made] = await readdir(join(cwd, '.agentrypoint'));
+    expect(made).toMatch(/^demo-store-sandbox-\d{8}-\d{6}$/);
+  });
+
+  test('is refused at a shop that is not the test shop, and exits 1', async () => {
+    const cwd = await folder('sandbox-refused', {
+      'order.yaml': sample
+        .replace('/sandbox/', '/f/none/')
+        .replace('M (12 in stock)', 'M')
+        .replace('      - type: [Discount code, TEST10]\n      - click: Apply code\n', ''),
+    });
+    const result = await cli(['sandbox', 'order.yaml', '--allow-localhost'], { cwd });
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('Refused (not_in_test_shop).');
+    expect(result.out).toContain('No order was placed.');
+  });
+
+  test('is refused on this machine without --allow-localhost', async () => {
+    const cwd = await folder('sandbox-local', { 'order.yaml': sample });
+    const result = await cli(['sandbox', 'order.yaml'], { cwd });
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('Refused (');
+    expect(result.out).toContain('--allow-localhost');
+  });
+
+  test('says what is wrong with the file, and which agents it has', async () => {
+    const cwd = await folder('sandbox-files', {
+      'order.yaml': sample,
+      'bad.yaml': `${sample.replace('stop_before: payment', 'stop_before: checkout')}card: 4111\n`,
+    });
+    const missing = await cli(['sandbox', 'nowhere.yaml'], { cwd });
+    expect(missing).toMatchObject({ code: 1, err: 'nowhere.yaml: there is no such file.' });
+    const bad = await cli(['sandbox', 'bad.yaml'], { cwd });
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('bad.yaml is not a valid sandbox file:');
+    expect(bad.err).toMatch(/unrecognized key/i);
+    for (const agent of ['0', '2', 'one']) {
+      const result = await cli(['sandbox', 'order.yaml', '--agent', agent], { cwd });
+      expect(result, agent).toMatchObject({
+        code: 2,
+        err: '--agent must be the number of an agent in the file: 1.',
+      });
+    }
+    expect(await cli(['sandbox'], { cwd })).toMatchObject({ code: 2 });
+  });
+
+  test('is the only way in: "run" does not read its file and has none of its words', async () => {
+    const plain = sample.replace(/^expect:\n(?: .*\n)+/m, '');
+    expect(plain).not.toContain('expect:');
+    const cwd = await folder('sandbox-run', {
+      'order.yaml': sample,
+      'empty.yaml': `${plain}\nexpect:\n`,
+      'journey.yaml': plain,
+    });
+    for (const file of ['order.yaml', 'empty.yaml']) {
+      for (const command of ['run', 'validate']) {
+        const result = await cli([command, file, ...(command === 'run' ? ['--allow-localhost'] : [])], {
+          cwd,
+        });
+        expect(result.code).toBe(1);
+        expect(result.err).toMatch(/unrecognized key.*expect/i);
+      }
+    }
+    // And the other way round: a file for `run` places no order.
+    expect((await cli(['validate', 'journey.yaml'], { cwd })).code).toBe(0);
+    const refused = await cli(['sandbox', 'journey.yaml', '--allow-localhost'], { cwd });
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain('expect: is missing');
+    const help = await cli(['run', '--help'], { cwd });
+    expect(help.out).not.toMatch(/sandbox|test order|\bcard\b/i);
+    expect((await cli(['run', 'order.yaml', '--sandbox'], { cwd })).code).toBe(2);
   });
 });
 

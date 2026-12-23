@@ -7,7 +7,16 @@ import { brief, type CliIo } from './io.ts';
  * Read and check a journey file. On any problem the reasons are printed, one per line with the
  * path of the offending value first, and null is returned.
  */
-export async function loadJourney(io: CliIo, file: string): Promise<Journey | null> {
+export const loadJourney = (io: CliIo, file: string): Promise<Journey | null> =>
+  loadFile(io, file, parseJourney, 'journey');
+
+/** The same for a file of another kind, read by its own parser. */
+export async function loadFile<T>(
+  io: CliIo,
+  file: string,
+  parse: (text: string) => T,
+  kind: string,
+): Promise<T | null> {
   let text: string;
   try {
     text = await readFile(resolve(io.cwd, file), 'utf8');
@@ -17,10 +26,10 @@ export async function loadJourney(io: CliIo, file: string): Promise<Journey | nu
     return null;
   }
   try {
-    return parseJourney(text);
+    return parse(text);
   } catch (error) {
     if (!(error instanceof JourneyValidationError)) throw error;
-    io.err(`${file} is not a valid journey file:`);
+    io.err(`${file} is not a valid ${kind} file:`);
     for (const issue of error.issues) io.err(`  ${issue.path || '(document)'}: ${issue.message}`);
     return null;
   }

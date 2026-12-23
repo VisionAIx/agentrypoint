@@ -67,7 +67,16 @@ const CART_PATHS = [
   { source: 'woocommerce', path: '/wp-json/wc/store/v1/cart' },
 ] as const;
 
-function decodeEntities(value: string): string {
+/** The store's own cart data, as it answered. The checks and the snapshot are both read from it. */
+export interface CartData {
+  source: 'shopify' | 'woocommerce';
+  path: string;
+  /** The address of the page it was asked from, which its relative addresses belong to. */
+  page: string;
+  json: unknown;
+}
+
+export function decodeEntities(value: string): string {
   return (
     value
       .replaceAll('&times;', '×')
@@ -87,11 +96,11 @@ function strings(values: unknown[]): string[] {
     .map((v) => decodeEntities(v.trim()));
 }
 
-function asObject(value: unknown): Record<string, unknown> {
+export function asObject(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
-function qty(value: unknown): number {
+export function qty(value: unknown): number {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
@@ -140,16 +149,16 @@ export function parseWooCart(json: unknown): { total: number; lines: BasketLine[
   return { total, lines };
 }
 
+const parseCart = ({ source, json }: Pick<CartData, 'source' | 'json'>) =>
+  source === 'shopify' ? parseShopifyCart(json) : parseWooCart(json);
+
 /**
  * Ask the store for its own cart from inside the page (same-origin, so the cart cookie applies),
- * Shopify first, then WooCommerce. When neither answers with JSON, read the basket the page shows,
- * and only that: the page must be at a basket address, or show a heading or landmark whose whole text
- * names the basket, and only the rendered region that heading or landmark belongs to is read. A
- * drawer that is shut, not displayed or pushed off the side, shows nothing.
+ * Shopify first, then WooCommerce. Null when neither answers with a cart.
  */
-export async function readBasket(page: Page): Promise<BasketRead> {
+export async function readCartData(page: Page): Promise<CartData | null> {
   for (const { source, path } of CART_PATHS) {
-    const json = await page
+    const json: unknown = await page
       .evaluate(async (p: string) => {
         try {
           const res = await fetch(p, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -161,9 +170,22 @@ export async function readBasket(page: Page): Promise<BasketRead> {
       }, path)
       .catch(() => null);
     if (json === null || json === undefined) continue;
-    const parsed = source === 'shopify' ? parseShopifyCart(json) : parseWooCart(json);
-    if (parsed) return { source, path, ...parsed };
+    if (parseCart({ source, json })) return { source, path, page: page.url(), json };
   }
+  return null;
+}
+
+/**
+ * The basket as the store's own cart data gives it. When the store gives none, read the basket the
+ * page shows, and only that: the page must be at a basket address, or show a heading or landmark
+ * whose whole text names the basket, and only the rendered region that heading or landmark belongs
+ * to is read. A drawer that is shut, not displayed or pushed off the side, shows nothing.
+ */
+export async function readBasket(page: Page, onCart?: (cart: CartData | null) => void): Promise<BasketRead> {
+  const cart = await readCartData(page);
+  onCart?.(cart);
+  const parsed = cart && parseCart(cart);
+  if (parsed) return { source: cart.source, path: cart.path, ...parsed };
   const view = await page
     .evaluate(
       ({ phrase, address, held }) => {

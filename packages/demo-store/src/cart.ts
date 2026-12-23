@@ -1,4 +1,4 @@
-import { findProduct, type Product, STORE_NAME, variantId } from './catalogue.ts';
+import { findProduct, type Product, STORE_NAME, variantId, variantSku } from './catalogue.ts';
 
 export interface CartLine {
   handle: string;
@@ -105,7 +105,7 @@ export function shopifyCart(lines: CartLine[], prefix: string) {
       original_line_price: product.price * line.quantity,
       total_discount: 0,
       discounts: [],
-      sku: `${product.sku}-${line.size.replace(/\s+/g, '').toUpperCase()}`,
+      sku: variantSku(product, line.size),
       grams: 0,
       vendor: STORE_NAME,
       taxable: true,
@@ -135,7 +135,7 @@ export function shopifyCart(lines: CartLine[], prefix: string) {
   };
 }
 
-const WOO_CURRENCY = {
+export const WOO_CURRENCY = {
   currency_code: 'GBP',
   currency_symbol: '£',
   currency_minor_unit: 2,
@@ -180,7 +180,7 @@ export function wooCart(lines: CartLine[], prefix: string) {
         name: product.title,
         short_description: '',
         description: product.description,
-        sku: `${product.sku}-${line.size.replace(/\s+/g, '').toUpperCase()}`,
+        sku: variantSku(product, line.size),
         low_stock_remaining: null,
         backorders_allowed: false,
         show_backorder_badge: false,

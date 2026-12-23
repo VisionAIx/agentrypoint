@@ -15,7 +15,7 @@ import {
   type RunEvent,
   type RunResult,
 } from '@agentrypoint/spec';
-import { brief, type CliIo, EXIT, loadEnvironment } from '../io.ts';
+import { brief, type CliIo, EXIT, loadEnvironment, stamp } from '../io.ts';
 import { loadJourney } from '../journey-file.ts';
 
 export interface RunFlags {
@@ -45,15 +45,6 @@ function wholeNumber(
   const value = Number(text);
   if (value < min || value > max) return `--${name} must be a whole number from ${min} to ${max}.`;
   return value;
-}
-
-/** `20261206-142530`, in local time: sorts by time and is safe in a folder name. */
-function stamp(now: Date): string {
-  const two = (value: number): string => String(value).padStart(2, '0');
-  return (
-    `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
-    `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
-  );
 }
 
 /** Who ran: the agent, its model and whether it is the real product. Printed beside every pass rate. */

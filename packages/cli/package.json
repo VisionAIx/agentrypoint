@@ -55,6 +55,7 @@
     "@agentrypoint/models": "workspace:*",
     "@agentrypoint/report": "workspace:*",
     "@agentrypoint/runner": "workspace:*",
+    "@agentrypoint/sandbox": "workspace:*",
     "@agentrypoint/spec": "workspace:*",
     "@agentrypoint/traffic": "workspace:*",
     "@types/node": "^24.0.0",

@@ -1,0 +1,44 @@
+{
+  "name": "@agentrypoint/sandbox",
+  "version": "0.1.0",
+  "description": "Places one test order on a store that declares itself a test store, by a fixed script after the agent has stopped, and checks what came of it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@agentrypoint/harness": "workspace:*",
+    "@agentrypoint/runner": "workspace:*",
+    "@agentrypoint/spec": "workspace:*",
+    "playwright": "1.65.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@agentrypoint/demo-store": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

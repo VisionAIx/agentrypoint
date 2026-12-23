@@ -11,14 +11,8 @@ import { demoJourney, type FaultId } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { AgentRef, Journey, RunEvent, RunResult, ScriptedAction } from '@agentrypoint/spec';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import {
-  ENGINE_VERSION,
-  type RunOptions,
-  type RunTrace,
-  runCheck,
-  runOnce,
-  runOnceWithTuning,
-} from './index.ts';
+import { ENGINE_VERSION, type RunOptions, type RunTrace, runCheck, runOnce } from './index.ts';
+import { runOnceWithTuning } from './run.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 

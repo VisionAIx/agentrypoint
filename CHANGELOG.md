@@ -9,6 +9,41 @@ the journey file format or the command's options; this page will say so.
 
 ### Added
 
+- **`agentrypoint sandbox` places one test order on a store that declares itself a test store.** The
+  agent makes the journey under the same rules as in any run and stops at the payment page. After it
+  has stopped, a fixed script with no model types a published test card, places one test order, and
+  compares what the store's own data says of it with what the page showed and what the file expects:
+  discount, delivery, tax, total, stock and webhooks. An order that the store's data does not have, or
+  does not say is new and paid for, does not pass. It is refused unless the store serves
+  `/.well-known/agentrypoint-sandbox.json`, and refused when a key for live payments is found. `run`
+  is as it was: it refuses every action it recognises that would pay or place an order, and no option
+  or journey file turns that off. The demo store has a test shop at `/sandbox/` to try it on. See
+  [Sandbox purchase](docs/sandbox.md).
+- **A package that says which agent sent a request.** `@agentrypoint/agent-identity` checks an
+  agent's signature (Web Bot Auth: HTTP Message Signatures, RFC 9421) against the keys the agent
+  publishes, tells a proven agent from one that only gives a name, and holds a small policy of what
+  each may do. It runs on Node, on Cloudflare Workers and in a browser, opens no connection by
+  itself and has no dependencies. See [Agent identity](docs/agent-identity.md).
+- **A run's requests can be signed.** Code that uses the engine's packages can give a run a `signer`
+  (`createSigner` in the same package makes one). Only requests to the tested site are signed, and
+  what a run may do is the same. The `agentrypoint` command does not sign.
+- **A result keeps what the basket held.** `result.json` can now have a `basket`: each product, its
+  variant, quantity and price, for the first 20 lines, and the total, from the store's own cart data
+  when the run ended. On WooCommerce a line can also have `unit_tax`: the tax on one, and whether the
+  price has it in it. It is evidence and decides nothing. It is left out when the store gave no such
+  data and when the run could not be finished. A run with no `basket_has` check now reads the cart once
+  at the end (`/cart.js`, then WooCommerce's cart), for at most five seconds and inside the checks' own
+  time.
+- **The demo store describes its products to machines.** Its product pages carry structured data, and
+  it answers Shopify's `/products/<handle>.js`, WooCommerce's `/wp-json/wc/store/v1/products`, a UCP
+  profile at `/.well-known/ucp` and a UCP catalogue at `/api/ucp/mcp`, at the root of the site and under
+  each shop at `/f/`. The test shop at `/sandbox/` has none of these. A new shop,
+  `/f/interface-mismatch/`, disagrees with itself on purpose: its catalogue gives an old price and its
+  structured data says that one size is sold out. It breaks no journey.
+- **`traffic --json` says what the requests were for.** Each agent has `actions`: how many of its
+  requests were for discovery, the basket, an account, the checkout or something else, read from the
+  method and the address. `unnamed` gives the same for every request that names no agent. What the
+  command prints without `--json` is unchanged.
 - **A finding for a control the keyboard cannot reach.** When the agent uses a control that takes
   no keyboard focus (a `div` with a click handler, a link with no address, a button taken out of
   the Tab order, a hidden checkbox behind a label), the run records `keyboard_unreachable` with
@@ -38,6 +73,9 @@ the journey file format or the command's options; this page will say so.
 
 ### Changed
 
+- **The runner's main entry is smaller.** `runOnceWithTuning` and `runCheckWithTuning` are no longer
+  exported from `@agentrypoint/runner`. They were made for its own tests. Use `runOnce` and
+  `runCheck`.
 - **A basket nobody could read is no longer held against the agent.** When the agent says it has
   finished and the only check that did not pass is a basket the engine could not read, the run has no
   verdict. It used to be a failed run with a false success.
@@ -57,6 +95,9 @@ the journey file format or the command's options; this page will say so.
 - **A blocked order could be missing from its step.** When a page sent an order form a moment after the
   click, the request was refused and never reached the shop, but the step said `ok` where it should say
   `blocked`. After a link or a submit button, the engine now waits longer for the request to begin.
+- **More addresses that place an order are refused.** Magento's PayPal Express order address, and two
+  of PrestaShop Checkout, were not in the table of order addresses. Opening one can place an order, so
+  they are now refused on every journey, for a read too.
 - **A cart could stall the judge.** A product name with a very long run of spaces, or a model reply
   built the same way, took up to a minute to read. Both now take time in proportion to their length.
 - **`&amp;lt;` in a product name was read as `<`.** It is now read as `&lt;`, which is what it says.

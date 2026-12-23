@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { AgentRef, Journey, RunResult, ScriptedAction } from '@agentrypoint/spec';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { BASKET_NOT_READ, type RunOptions, type RunTuning, runOnceWithTuning } from './index.ts';
+import { BASKET_NOT_READ, type RunOptions, type RunTuning } from './index.ts';
+import { runOnceWithTuning } from './run.ts';
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 

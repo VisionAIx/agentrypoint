@@ -11,6 +11,7 @@ agentrypoint <command> [options]
 | [`run`](#run)           | Runs a journey, prints a pass rate for each agent and writes a report. |
 | [`report`](#report)     | Writes the report again from a folder that `run` wrote.                |
 | [`traffic`](#traffic)   | Counts the AI agents in a web server's access log.                     |
+| [`sandbox`](#sandbox)   | Places one test order on a store that declares itself a test store.    |
 | [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
 
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
@@ -164,7 +165,7 @@ same thing every time. With `--model`, five runs are made.
   report.html               the report: one file, no scripts
   summary.json              the pass rate for each agent, and every run's result
   <run id>/
-    result.json             the run's result
+    result.json             the run's result, and what the basket held where the store gave it
     trace.json              every step, the signals the diagnosis read, the findings,
                             and every request the browser made
     video.webm              a video of the run
@@ -275,19 +276,50 @@ For the agents that act for a person it also gives the visits as a rate over 30 
 over the time from the first request in the log to the last. A log that covers less than a day
 gets no rate.
 
+With `--json` each agent also has `actions`, which says what its requests were for: `discovery`,
+`basket`, `account`, `checkout` or `other`. `unnamed` holds the same counts for every other request
+that could be read: people, agents that give no name and other machines, all together. An action is
+read from the method and the words in the address, so it can be wrong about a store whose addresses
+use words of their own.
+
 What the figures cannot say:
 
 - An agent is recognised by its name in the user-agent field, and nowhere else in the line. Anyone
   can send that name, so these are requests that name an agent, not proof of who sent them. A tool
   that imitates an agent to test a store is counted under the agent it imitates.
-- Only the agents in the table are counted. An agent that browses as an ordinary browser, with no
-  name of its own, cannot be told from a person and is not counted.
+- Only the agents in the table are counted by name. An agent that browses as an ordinary browser,
+  with no name of its own, cannot be told from a person: in the JSON it is among the `unnamed`.
 - The client address is the one the log gives for the request. Behind a proxy or a CDN that can be
   the proxy's own, and then an agent's requests on one day count as one visit.
 - A visit is not an order. Whether an agent that came could have bought is what `run` tests.
 
 No part of a line is kept or printed: a client address is turned into a number to tell visits
 apart, and only the counts leave the command.
+
+## sandbox
+
+```
+agentrypoint sandbox <file> [options]
+```
+
+Places one test order on a store that declares itself a test store, and compares the order with what
+the file expects. The agent makes the journey as in `run` and stops at the payment page. Only then
+does a fixed script, with no model, type a published test card and place the order. Use it only on a
+test copy of your own store. [Sandbox purchase](sandbox.md) describes the declaration, the file and
+each reason for a refusal. This command is not in version 0.1.0: until the next release, run it from
+[a copy of the repository](../README.md#develop).
+
+| Option              | What it does                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `--agent <n>`       | Which of the file's agents makes the journey, counted from 1. The default is 1.          |
+| `--allow-localhost` | Allow a test store on this machine (`localhost` and `127.0.0.1`).                        |
+| `--out <dir>`       | The folder for evidence and the report. The default is `.agentrypoint/<journey>-<time>`. |
+| `--json`            | Print the report as JSON, and nothing else.                                              |
+
+It writes `sandbox.json` to the output folder, beside the folder of the agent's run. It exits with 0
+when the store's own data has the order, nothing about it differs from the payment page or the file,
+and all that the file expects could be checked. Otherwise it exits with 1. `run` and `validate` refuse
+every sandbox file, and `sandbox` refuses every file without the `expect` field.
 
 ## doctor
 

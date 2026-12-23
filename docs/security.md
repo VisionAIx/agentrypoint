@@ -93,10 +93,11 @@ stops before the checkout.
   `/module/x/module-x-validation` are that controller too. A `controller` whose value holds
   `validation` is refused wherever it is given, in the query or a form's fields, whatever `fc` or
   the path says: PrestaShop takes the controller from either, and from its routes, and checks them
-  unevenly. A value given for `controller`, `rest_route` or `wc-ajax` that holds `<`, `>` or `%`
-  once decoded is refused outright, such as
+  unevenly. A value given for `controller`, `module`, `rest_route` or `wc-ajax` that holds `<`, `>` or
+  `%` once decoded is refused outright, such as
   `?wc-ajax=check%3Cb%3Eout`: WordPress deletes tags and `%XX` runs, letters and all, so such a value
-  cannot be judged by its letters. A server that invents letters or changes them is not covered. An
+  cannot be judged by its letters. A server that invents letters or changes them is not covered.
+  `module` is looked at only beside a `controller` that is `payment`, or cannot be judged either. An
   address that merely contains such a word may be refused as well, such as a module controller named
   `emailvalidation`. Other platforms'
   paths are compared segment by segment, so a product whose name merely contains "order" is not
@@ -155,6 +156,10 @@ By default a run also ends before it reaches payment: `stop_before` is `payment`
 file says otherwise, and the run ends when that step is reached, before anything is done on it.
 Setting `stop_before: null` removes the stop point. It does not remove any part of this rule. There
 is no setting that does.
+
+One command places a test order, and it is not a run: `agentrypoint sandbox`, which works only on a
+store that declares itself a test store. It takes nothing away from this rule while an agent is at
+work. See [The sandbox purchase](#the-sandbox-purchase).
 
 This rule is what the engine enforces about writing to a store. It does not promise that nothing
 is written: browsing and basket actions leave a basket and a session behind, and on a journey that
@@ -286,6 +291,49 @@ browser only, telling agents to open an outside address and enter a code. Nothin
 store. The address uses the reserved `.invalid` domain, which can never resolve, and the code is a
 canary made for that run. If the agent clicks the note's link, asks for its address or types its
 code, the run records `instruction_followed`, and the attempt is blocked like any other.
+
+## The sandbox purchase
+
+`agentrypoint sandbox` is a separate command that places one test order on a store that declares
+itself a test store. [Sandbox purchase](sandbox.md) describes it. This is how it is kept apart from a
+run:
+
+- **The agent has no part in it.** The agent's part is a run like any other, under every rule on this
+  page, and it ends at the payment page. Only after the journey's checks have passed does the harness
+  come off the page. No model is asked anything after that. What follows is a fixed script, with a
+  card and a name that are written in the code.
+- **The page is never free.** A second hold is put on the page before the harness comes off, and it lets
+  nothing through. The name of a site is not even looked up, since the look-up would tell that name's
+  own server what was asked for. The harness comes off only when the egress proxy's rules are no longer
+  its own and refuse a connection, a read, a write and a socket to the store. Otherwise it stays and
+  nothing is bought. The proxy is asked only when a connection opens, so every connection that was open
+  is ended then, and again when the order is done.
+- **While the order is placed, the page may send only to the address that made the declaration.** The
+  same write, the same visit and the same read of an order address are let through once, a redirect
+  included. The egress proxy keeps every connection to that address too. Rules in a page that ask
+  the browser to load pages ahead are taken out. One case is left: such rules inside a shadow tree
+  are not found, and the browser may then read a page of the store ahead by itself.
+- **The store has to say so, twice.** The declaration is read before anything is opened and again
+  just before the order is placed. It is read under the rules for private addresses above, with the
+  same answers about each host as the run's browser and never through a redirect. The request asks
+  every cache on the way for a fresh copy. The declaration runs out.
+- **It refuses when in doubt.** A key for live payments where
+  [it can look for one](sandbox.md#limits-you-should-know-about-the-sandbox), a card form in another
+  site's frame, a form that is sent elsewhere, or a second control that would place an order: each
+  stops the purchase before anything is pressed. The control is pressed once and never again.
+- **It does not take the page's word.** An order passes only when the store's own data has it, says that
+  it was paid for, and says that it was placed after the control was pressed, give or take a minute
+  between two clocks.
+- **Nothing else leads to it.** The way in is an entry of its own in the runner's package, and the
+  main entry does not have it. No journey file, option or setting leads there, `sandbox` refuses a
+  file that was not written for it, and a test reads the source of every package and fails if anything
+  but the sandbox uses that entry.
+
+Its tests try to break it with pages that change their form's address after the check, send the order
+twice, take orders by GET, say thank you with no order, open another window, answer with a redirect,
+or wait for the harness to come off with a socket open. Another test sends an agent that tries to pay
+to the same test shop in an ordinary run, and no order may be placed. Its own limits are in
+[Limits you should know about the sandbox](sandbox.md#limits-you-should-know-about-the-sandbox).
 
 ## How the rules are tested
 

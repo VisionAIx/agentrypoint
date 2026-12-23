@@ -141,6 +141,19 @@ permission to test.
     OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
+### Does the order come out right?
+
+A run stops at the payment page. On a test copy of your store, one more command places a test order
+and checks its discount, delivery, tax, stock and webhooks. It is not in version 0.1.0, so until the
+next release run it from [a copy of the repository](#develop):
+
+```
+node packages/cli/src/bin.ts sandbox order.yaml
+```
+
+The copy of the store has to say that it is a test store. [Sandbox purchase](docs/sandbox.md) shows
+how.
+
 ### Are agents visiting already?
 
 ```
@@ -182,6 +195,12 @@ a model:
 - It cannot reach private, loopback or cloud-metadata addresses.
 - The model has browser actions only: no shell and no files.
 
+**A test order is a separate command, not a setting.** `agentrypoint sandbox` works only on a store
+that declares itself a test store. The agent stops at the payment page there too. After it has
+stopped, a fixed script with no model types a published test card and places one test order. No
+option of `run` and no setting leads to it, and it refuses a file written for `run`. See
+[Sandbox purchase](docs/sandbox.md).
+
 The [security model](docs/security.md) describes each rule, how it is tested and where its limits
 are. Found a way round one? Please [tell us privately](SECURITY.md).
 
@@ -203,6 +222,8 @@ are. Found a way round one? Please [tell us privately](SECURITY.md).
 - [Agents and models](docs/agents-and-models.md): harnesses, profiles and model providers
 - [Failure causes and fixes](docs/failure-causes.md): the causes a failed run is filed under
 - [Security model](docs/security.md): what the engine blocks, and how that is tested
+- [Sandbox purchase](docs/sandbox.md): one test order on a test copy of your store, and what is checked
+- [Agent identity](docs/agent-identity.md): telling which agent sent a request, and signing your own
 - [Method](docs/method.md): what a result measures, how it is judged and counted, and what is not tested
 - [Command reference](docs/cli.md): every command and option
 - [Model notes](docs/model-notes.md): which open models did best on the demo shop
@@ -212,19 +233,21 @@ Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/
 
 ## What is in this repository
 
-| Package                    | Folder                      | What it does                                                                         |
-| -------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| `@agentrypoint/spec`       | `packages/spec`             | The journey file format and the shared types.                                        |
-| `@agentrypoint/harness`    | `packages/adapters/harness` | Drives the browser: observes a page, carries out actions, enforces the safety rules. |
-| `@agentrypoint/models`     | `packages/adapters/model`   | Clients for OpenAI-compatible model providers and for Claude.                        |
-| `@agentrypoint/runner`     | `packages/runner`           | Runs a journey: a new browser for each run, time limits, video, evidence.            |
-| `@agentrypoint/judge`      | `packages/judge`            | Decides whether a run passed, from the page and the store's cart data.               |
-| `@agentrypoint/diagnose`   | `packages/diagnose`         | Files a failed run under one cause.                                                  |
-| `@agentrypoint/fixer`      | `packages/fixer`            | Drafts a fix for a cause.                                                            |
-| `@agentrypoint/report`     | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
-| `@agentrypoint/traffic`    | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
-| `agentrypoint`             | `packages/cli`              | The command line: the npm package, with the packages above bundled in.               |
-| `@agentrypoint/demo-store` | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
+| Package                        | Folder                      | What it does                                                                         |
+| ------------------------------ | --------------------------- | ------------------------------------------------------------------------------------ |
+| `@agentrypoint/spec`           | `packages/spec`             | The journey file format and the shared types.                                        |
+| `@agentrypoint/harness`        | `packages/adapters/harness` | Drives the browser: observes a page, carries out actions, enforces the safety rules. |
+| `@agentrypoint/models`         | `packages/adapters/model`   | Clients for OpenAI-compatible model providers and for Claude.                        |
+| `@agentrypoint/runner`         | `packages/runner`           | Runs a journey: a new browser for each run, time limits, video, evidence.            |
+| `@agentrypoint/judge`          | `packages/judge`            | Decides whether a run passed, from the page and the store's cart data.               |
+| `@agentrypoint/diagnose`       | `packages/diagnose`         | Files a failed run under one cause.                                                  |
+| `@agentrypoint/fixer`          | `packages/fixer`            | Drafts a fix for a cause.                                                            |
+| `@agentrypoint/report`         | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
+| `@agentrypoint/agent-identity` | `packages/agent-identity`   | Checks and makes an agent's request signatures (Web Bot Auth).                       |
+| `@agentrypoint/traffic`        | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
+| `@agentrypoint/sandbox`        | `packages/sandbox`          | Places one test order on a store that declares itself a test store.                  |
+| `agentrypoint`                 | `packages/cli`              | The command line: the npm package, with the packages above bundled in.               |
+| `@agentrypoint/demo-store`     | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
 
 ## Develop
 

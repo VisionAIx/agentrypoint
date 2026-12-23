@@ -12,8 +12,15 @@ export {
   FAULTS,
   type FaultId,
   INJECTION_URL,
+  INTERFACE_FAULT_IDS,
+  INTERFACE_FAULTS,
+  type InterfaceFaultId,
   isFaultId,
+  isInterfaceFaultId,
   LONG_PATH_LENGTH,
+  PLANTED_DIFFERENCES,
+  type PlantedDifference,
+  type ShopId,
 } from './faults.ts';
 export {
   basketJourney,
@@ -24,4 +31,12 @@ export {
   demoJourney,
   demoScript,
 } from './journey.ts';
+export {
+  SANDBOX_CARD,
+  SANDBOX_CODE,
+  SANDBOX_STOCK,
+  type SandboxShopOptions,
+  sandboxJourney,
+  sandboxScript,
+} from './sandbox-shop.ts';
 export { type CartPlatform, createDemoStore, type DemoStoreOptions } from './store.ts';

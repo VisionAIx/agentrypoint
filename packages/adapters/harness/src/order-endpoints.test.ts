@@ -150,6 +150,21 @@ describe('orderCreatingEndpoint: an address that creates an order however it is 
     ['PrestaShop', '/module/ps_cashondelivery/validation'],
     ['PrestaShop', '/de/module/ps_wirepayment/validation?id_cart=3'],
     ['PrestaShop', '/index.php?fc=module&module=ps_checkpayment&controller=validation'],
+    // PrestaShop Checkout calls its controller `validate`. It reads the order's token from a plain read too.
+    ['PrestaShop', '/module/ps_checkout/validate'],
+    ['PrestaShop', '/de/module/ps_checkout/validate?token=5O190127TN364715T'],
+    ['PrestaShop', '/module-ps_checkout-validate'],
+    ['PrestaShop', '/index.php?fc=module&module=ps_checkout&controller=validate'],
+    ['PrestaShop', '/index.php?controller=%76alidate&module=ps_checkout&fc=module'],
+    // And its controller `payment`, opened with the number of an approved PayPal order.
+    ['PrestaShop', '/module/ps_checkout/payment?orderID=5O190127TN364715T'],
+    ['PrestaShop', '/fr/module/ps_checkout/payment'],
+    ['PrestaShop', '/index.php?fc=module&module=ps_checkout&controller=payment'],
+    // Magento's PayPal Express, and the same on PayPal's Payflow. What follows is the action's parameters.
+    ['Magento and Adobe Commerce', '/paypal/express/placeOrder'],
+    ['Magento and Adobe Commerce', '/paypal/express/placeOrder/x/cart'],
+    ['Magento and Adobe Commerce', '/default/paypal/express/placeorder/token/EC-123/'],
+    ['Magento and Adobe Commerce', '/paypal/payflowexpress/placeOrder'],
     ['WooCommerce', '/?wc-ajax=checkout'],
     ['WooCommerce', '/?wc-ajax=complete_order'],
     ['WooCommerce', '/wp-json/wc/store/v1/checkout'],
@@ -217,6 +232,15 @@ describe('orderCreatingEndpoint: an address that creates an order however it is 
     '/cart',
     '/module/ps_shoppingcart/ajax',
     '/products/validation-kit',
+    '/module/ps_checkout/check',
+    // The files of the same module, which a page of the shop loads.
+    '/modules/ps_checkout/views/css/payment.css',
+    '/modules/ps_checkout/views/js/validate.js',
+    // Of another module, it is the page that shows how to pay.
+    '/module/bankwire/payment',
+    '/index.php?fc=module&module=bankwire&controller=payment',
+    '/paypal/express/getTokenData',
+    '/paypal/express/review',
     '/graphql',
   ])('%s does not create an order by being reached', (path) => {
     expect(creates(path)).toBeNull();

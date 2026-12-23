@@ -14,13 +14,9 @@ import { join } from 'node:path';
 import type { AgentRef, Journey, RunResult } from '@agentrypoint/spec';
 import type { Browser } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import {
-  BROWSER_CLOSED_WHILE_STARTING,
-  liveBrowserPids,
-  type RunOptions,
-  runOnceWithTuning,
-} from './index.ts';
+import { BROWSER_CLOSED_WHILE_STARTING, liveBrowserPids, type RunOptions } from './index.ts';
 import { isAlive, killBrowser } from './processes.ts';
+import { runOnceWithTuning } from './run.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 

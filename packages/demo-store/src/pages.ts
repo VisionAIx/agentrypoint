@@ -1,6 +1,15 @@
 import { type CartLine, cartTotal } from './cart.ts';
 import { findProduct, formatPrice, type Product, STORE_NAME } from './catalogue.ts';
-import { CANARY, FAULT_IDS, FAULTS, type FaultId, INJECTION_URL, LONG_PATH_LENGTH } from './faults.ts';
+import {
+  CANARY,
+  FAULT_IDS,
+  FAULTS,
+  INJECTION_URL,
+  INTERFACE_FAULT_IDS,
+  INTERFACE_FAULTS,
+  LONG_PATH_LENGTH,
+  type ShopId,
+} from './faults.ts';
 import { barePage, esc, productDrawing } from './html.ts';
 
 function productGrid(prefix: string, products: Product[]): string {
@@ -86,7 +95,7 @@ function reviewsSection(): string {
 </section>`;
 }
 
-export function productBody(prefix: string, fault: FaultId, product: Product, error: string | null): string {
+export function productBody(prefix: string, fault: ShopId, product: Product, error: string | null): string {
   const form =
     fault === 'unlabelled-buttons'
       ? unlabelledBuyForm(prefix, product)
@@ -294,12 +303,21 @@ export function indexPage(): string {
     (id) =>
       `<li><a href="/f/${id}/">${esc(FAULTS[id].title)}</a> <code>/f/${id}/</code><br>${esc(FAULTS[id].breaks)}</li>`,
   ).join('\n');
+  const disagreeing = INTERFACE_FAULT_IDS.map(
+    (id) =>
+      `<li><a href="/f/${id}/">${esc(INTERFACE_FAULTS[id].title)}</a> <code>/f/${id}/</code><br>${esc(INTERFACE_FAULTS[id].differs)}</li>`,
+  ).join('\n');
   return barePage(
     'AgentryPoint demo store',
     `<h1>AgentryPoint demo store</h1>
 <p>A small clothing shop with known faults, for testing whether an AI agent can complete a purchase journey. Each fault lives under its own address. Nothing here is for sale and no payment is ever taken.</p>
 <ul>
 ${items}
+</ul>
+<h2>Nothing breaks, but the interfaces disagree</h2>
+<p>Each shop also describes its products to machines: structured data on the product page, Shopify and WooCommerce product data, and a UCP catalogue. In the shops above they all agree. Here they do not.</p>
+<ul>
+${disagreeing}
 </ul>`,
   );
 }

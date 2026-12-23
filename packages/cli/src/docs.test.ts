@@ -39,6 +39,13 @@ import {
   tuningFromEnv,
 } from '@agentrypoint/runner';
 import {
+  MAX_DECLARATION_DAYS,
+  parseSandboxFile,
+  REASONS,
+  REFUSALS,
+  readDeclaration,
+} from '@agentrypoint/sandbox';
+import {
   type EndedBy,
   FAILURE_CAUSES,
   type Finding,
@@ -91,6 +98,8 @@ const NAMES = [
   'security.md',
   'cli.md',
   'method.md',
+  'sandbox.md',
+  'agent-identity.md',
 ];
 /** The two front pages, as paths from `docs/`: the repository's, and the npm package's. */
 const READMES = ['../README.md', '../packages/cli/README.md'];
@@ -208,7 +217,7 @@ describe('the documents', () => {
 
   test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    const commands = ['init', 'validate', 'run', 'report', 'traffic', 'doctor'];
+    const commands = ['init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor'];
     for (const command of commands) {
       const part = section(text, `## ${command}`, '## ');
       expect(part, command).not.toBe('');
@@ -824,6 +833,55 @@ describe('the documents', () => {
         /never pays|never places an order|refuses to place an order|does not pay/,
       );
     }
+  });
+
+  test('sandbox: the declaration, the file, the refusals and the shopper are the ones in the code', async () => {
+    const page = raw('sandbox.md');
+    const blocks = (language: string): string[] =>
+      [...page.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``, 'g'))].map(
+        (match) => match[1] ?? '',
+      );
+    const [declaration = '', order = ''] = blocks('json');
+    const on = new Date('2026-12-23T12:00:00Z');
+    const read = await readDeclaration('https://shop.example.com', async () => new Response(declaration), {
+      now: on,
+    });
+    expect(read).toEqual({
+      ok: true,
+      declaration: { expires: '2027-02-01', order_url: '/.well-known/agentrypoint-sandbox/orders/{order}' },
+    });
+    expect(Object.keys(JSON.parse(order))).toEqual([
+      'order',
+      'status',
+      'placed_at',
+      'currency',
+      'discount_code',
+      'lines',
+      'subtotal',
+      'discount',
+      'shipping',
+      'tax',
+      'total',
+      'stock',
+      'webhooks',
+    ]);
+    const file = parseSandboxFile(blocks('yaml')[0] ?? '');
+    expect(file.expect).toMatchObject({ total: 20.15, stock_change: -1 });
+    expect(MAX_DECLARATION_DAYS).toBe(90);
+
+    const refused = section(page, '## When it is refused', '## ');
+    const codes = [...refused.matchAll(/^\| `([a-z_]+)`/gm)].map((match) => match[1]);
+    expect(codes).toEqual(Object.keys(REFUSALS));
+    const failed = section(page, 'When the status is `failed`', '## ');
+    const reasons = [...failed.matchAll(/^\| `([a-z_]+)`/gm)].map((match) => match[1] ?? '');
+    // Two more reasons go with `not_reached`, and one refusal can also be a failure.
+    const known = Object.keys(REASONS).filter(
+      (code) => !Object.hasOwn(REFUSALS, code) && !/^(?:stopped_before_payment|checks_failed)$/.test(code),
+    );
+    expect(reasons.toSorted()).toEqual([...known, 'sent_elsewhere'].toSorted());
+    expect(page.replace(/\s+/g, ' ')).toContain(
+      'Test Shopper, `shopper@example.com`, 1 Test Street, Testford, TE5 7ER',
+    );
   });
 
   test('method: each sentence a result can be held against is what the code does', () => {

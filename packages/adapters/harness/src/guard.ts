@@ -30,6 +30,7 @@ import { classifyHostname, normaliseHost } from './net.ts';
 import { orderCreatingEndpoint, orderEndpoint, unreadableForm, unreadableType } from './order-endpoints.ts';
 import { isOnSite, namesHost, type SitePolicy, sitePolicy } from './site.ts';
 import { stepFromUrl, stopsBeforeCheckout } from './steps.ts';
+import type { RequestSigner } from './types.ts';
 
 export { CANARY_PATTERN, carriesCanary } from './canary.ts';
 
@@ -86,6 +87,8 @@ export interface GuardRequest {
    * loading. Holds the request to the rule for addresses that create an order.
    */
   agent?: boolean;
+  /** The page was the payment step when it was sent: for a request that has waited since. */
+  paying?: boolean;
 }
 
 export type Verdict =
@@ -103,6 +106,8 @@ export interface GuardOptions {
   egress: EgressProxy | null;
   /** The index of the step in progress, for findings. Zero before the first step. */
   currentStep: () => number;
+  /** Signs what is sent to the tested site itself. It has no part in what is allowed. */
+  signer?: RequestSigner;
 }
 
 /** The most requests a run keeps in its trace. A page that makes more is cut off there. */
@@ -112,6 +117,10 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 /** How long the page end of a refused WebSocket stays open, to see what the page tries to send. */
 const REFUSED_SOCKET_MS = 1500;
+/** The headers of a signed request, and all that is taken from what a signer gives. */
+const SIGNATURE_HEADERS = ['signature-agent', 'signature-input', 'signature'];
+/** How long a request waits for its signature. After that it is sent without one. */
+const SIGNING_MS = 250;
 
 /**
  * Names taken out of every window the page has, its frames included, before the page's own script
@@ -151,10 +160,21 @@ export function shortAddress(address: string | URL): string {
 
 interface PausedRequest {
   requestId: string;
-  request: { url: string; method: string; postData?: string; headers?: Record<string, string> };
+  request: {
+    url: string;
+    method: string;
+    postData?: string;
+    /** The body in pieces, in base64. One the browser does not show has no bytes. */
+    postDataEntries?: { bytes?: string }[];
+    headers?: Record<string, string>;
+  };
   frameId: string;
   resourceType: string;
   responseStatusCode?: number;
+  /** Set instead of a status when the request failed. With neither, the request has not been sent yet. */
+  responseErrorReason?: string;
+  /** Set on a hop of a redirect: the request it came from. */
+  redirectedRequestId?: string;
   responseHeaders?: { name: string; value: string }[];
 }
 
@@ -231,6 +251,31 @@ function contentType(headers: Record<string, string> | undefined): string | null
   return null;
 }
 
+/** A header's value whatever the case of its name. Undefined when it is not there, or is not one. */
+function headerIn(headers: unknown, wanted: string): string | undefined {
+  const found = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === wanted)?.[1];
+  return typeof found === 'string' && /^[ -~]+$/.test(found) ? found : undefined;
+}
+
+/**
+ * What held when a request was sent, for one that waited for its signature, because a wait must not
+ * get a request past a rule. It can only make the rules stricter: it is added to what holds when the
+ * request is decided, and never put in its place. A request is known again by its method and address
+ * alone, so what is found can be another's, such as one that was cancelled on its way.
+ */
+interface SentAt {
+  method: string;
+  url: string;
+  byAction: boolean;
+  paying: boolean;
+  /** Which of the agent's actions was the last to begin. */
+  action: number;
+  /** When its wait was over. */
+  released: number;
+}
+/** How long that is kept. A request takes a few milliseconds to get from there to its decision. */
+const RELEASED_MS = 5000;
+
 export class Guard {
   readonly #findingLog = new FindingLog();
   /** Each kind has its own limit, so a page cannot crowd one kind out with another. */
@@ -259,13 +304,20 @@ export class Guard {
   readonly #hosts: HostChecker;
   readonly #egress: EgressProxy | null;
   readonly #currentStep: () => number;
+  readonly #signer: RequestSigner | null;
   readonly #inflight = new Set<Request>();
+  /** How many requests wait for their signature now. */
+  #waiting = 0;
+  /** Those whose wait is over and that `#onRoute` has not seen yet, in that order. */
+  #released: SentAt[] = [];
   #cdp: CDPSession | null = null;
   #mainFrameId = '';
   #installed = false;
   #lastActivity = Date.now();
   /** The agent's action is in progress. */
   #acting = false;
+  /** How many of the agent's actions have begun. */
+  #actions = 0;
   /** A new page has started loading since the action began: what it sends is the shop's, not the agent's. */
   #navigated = false;
   /** The page's current navigation, and so any redirect of it, was started by the agent's action. */
@@ -283,6 +335,7 @@ export class Guard {
     this.#hosts = options.hosts;
     this.#egress = options.egress;
     this.#currentStep = options.currentStep;
+    this.#signer = options.signer ?? null;
   }
 
   /** The page is the payment step: by what was last seen on it, or by its address. */
@@ -296,7 +349,7 @@ export class Guard {
 
   /** Requests still in flight, and how long ago the last one started or ended. */
   get activity(): { inflight: number; idleMs: number } {
-    return { inflight: this.#inflight.size, idleMs: Date.now() - this.#lastActivity };
+    return { inflight: this.#inflight.size + this.#waiting, idleMs: Date.now() - this.#lastActivity };
   }
 
   record(kind: Finding['kind'], detail: string): void {
@@ -309,6 +362,7 @@ export class Guard {
    */
   beginAction(): void {
     this.#acting = true;
+    this.#actions += 1;
     this.#navigated = false;
   }
 
@@ -491,7 +545,7 @@ export class Guard {
     }
     // On the payment step nothing is sent at all, whether a form sends it or a script does: a pay
     // button need not be a button, and what it does need not be a form.
-    if (this.paying) {
+    if (this.paying || request.paying) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -661,7 +715,13 @@ export class Guard {
     // explicitly, so that the rule does not rest on that.
     await cdp.send('Page.setPrerenderingAllowed', { isAllowed: false }).catch(() => undefined);
     cdp.on('Fetch.requestPaused', this.#onPaused);
-    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] });
+    await cdp.send('Fetch.enable', {
+      patterns: [
+        { urlPattern: '*', requestStage: 'Response' },
+        // Asked for only by a run that signs: see `#sendSigned`.
+        ...(this.#signer ? [{ urlPattern: '*', requestStage: 'Request' as const }] : []),
+      ],
+    });
   }
 
   async dispose(): Promise<void> {
@@ -706,7 +766,8 @@ export class Guard {
     const source = this.#source(request);
     const top = source !== 'inside';
     // Taken now, before anything is awaited: the agent's action caused this request.
-    const byAction = this.#agentActing;
+    const waited = source === 'other-window' ? [] : this.#takeReleased(request);
+    const byAction = this.#agentActing || waited.some((sent) => sent.byAction);
     // The browser shows no body for a form with no fields, nor for one it streams: such a request
     // is judged by its address, and sent on with an empty body if it is allowed.
     const bodyShown = request.postDataBuffer() !== null;
@@ -720,6 +781,7 @@ export class Guard {
         type: request.headers()['content-type'] ?? null,
         bodyUnseen: !bodyShown && !READ_METHODS.has(request.method().toUpperCase()),
         agent: !top && byAction,
+        paying: waited.some((sent) => sent.paying),
       });
     } catch {
       verdict = {
@@ -755,7 +817,9 @@ export class Guard {
     if (verdict.allowed) {
       if (source === 'top') {
         this.#navigationByAgent = byAction;
-        this.#navigated = true;
+        // One that waited while the agent began to act anew is not that action's: what the page sends
+        // from here on is still the agent's doing.
+        if (waited.every((sent) => sent.action === this.#actions)) this.#navigated = true;
       }
       // The entry is in the log already, and says how the request was sent once it has been.
       const sent = await sendOn(route, request.method(), bodyShown);
@@ -766,10 +830,116 @@ export class Guard {
     await route.abort('aborted').catch(() => undefined);
   };
 
+  /**
+   * What held when a request was sent, if it waited for its signature: its own, and that of every
+   * other one like it that is not decided yet, since they cannot be told apart. One is used up, and
+   * one that makes a rule stricter last, so that it is still there for the request it belongs to.
+   */
+  #takeReleased(request: Request): SentAt[] {
+    const alike = this.#released.filter(
+      (sent) => sent.url === request.url() && sent.method === request.method(),
+    );
+    const used = alike.find((sent) => !sent.byAction && !sent.paying) ?? alike[0];
+    this.#released = this.#released.filter((sent) => sent !== used);
+    return alike;
+  }
+
+  /** Whether a request may be signed: to the tested site's own hosts, and with no signature the page put on it. */
+  #signable(event: PausedRequest): boolean {
+    // A hop of a redirect is not signed. A preflight is the browser's own question.
+    if (event.redirectedRequestId || event.request.method === 'OPTIONS') return false;
+    const names = Object.keys(event.request.headers ?? {}).map((name) => name.toLowerCase());
+    if (SIGNATURE_HEADERS.some((name) => names.includes(name))) return false;
+    // A domain in `allow_domains` is one the run may go to. It is not the tested site.
+    const { url } = event.request;
+    return URL.canParse(url) && isOnSite({ ...this.#policy, allow: [] }, new URL(url));
+  }
+
+  /** What the signer gives for an address, or null if it throws, is slow, or gives what is no signature. */
+  async #signature(url: string): Promise<{ name: string; value: string }[] | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), SIGNING_MS);
+    });
+    const asked = (async () => this.#signer?.headersFor(url))().catch(() => null);
+    const given = await Promise.race([asked, late]);
+    clearTimeout(timer);
+    const signature: { name: string; value: string }[] = [];
+    for (const name of SIGNATURE_HEADERS) {
+      const value = headerIn(given, name);
+      if (value === undefined) return null;
+      signature.push({ name, value });
+    }
+    return signature;
+  }
+
+  /**
+   * A request on its way out, in a run that signs. It is paused here before `#onRoute` sees it, and
+   * goes on to it with the signature added or as it was.
+   *
+   * This is not done where the request is sent on (`sendOn`), although that is the obvious place:
+   * Playwright repeats headers given there on every hop of a redirect, to any host, and a signature
+   * made for the shop would reach whoever the shop redirects to. Headers given here are for this one
+   * request. A hop is a request of its own, marked as one, and is not signed.
+   *
+   * The rules are asked here so that nothing they refuse is ever signed. What becomes of the request
+   * is still decided in `#onRoute`, which is told what held when it was sent (`SentAt`).
+   */
+  async #sendSigned(cdp: CDPSession, event: PausedRequest): Promise<void> {
+    const { requestId } = event;
+    const { url, method, headers = {}, postDataEntries } = event.request;
+    const go = (changed: { headers?: { name: string; value: string }[] } = {}): Promise<boolean> =>
+      cdp.send('Fetch.continueRequest', { requestId, ...changed }).then(
+        () => true,
+        () => false,
+      );
+    if (!this.#signable(event)) {
+      await go();
+      return;
+    }
+
+    this.#waiting += 1;
+    this.#lastActivity = Date.now();
+    const top = event.resourceType === 'Document' && event.frameId === this.#mainFrameId;
+    const byAction = this.#agentActing;
+    const action = this.#actions;
+    // The body as `#onRoute` will be shown it.
+    const bytes = (postDataEntries ?? []).flatMap((entry) => (entry.bytes ? [entry.bytes] : []));
+    const body = bytes.length > 0 ? Buffer.concat(bytes.map((part) => Buffer.from(part, 'base64'))) : null;
+    const { allowed } = await this.decide({
+      url,
+      method,
+      top,
+      body: body?.toString('utf8') ?? null,
+      type: contentType(headers),
+      bodyUnseen: body === null && !READ_METHODS.has(method.toUpperCase()),
+      agent: !top && byAction,
+    }).catch(() => ({ allowed: false }));
+    const paying = this.paying;
+    const signature = allowed ? await this.#signature(url) : null;
+
+    const sent: SentAt = { method, url, byAction, paying, action, released: Date.now() };
+    this.#released = this.#released.filter((one) => sent.released - one.released < RELEASED_MS);
+    this.#released.push(sent);
+    this.#waiting -= 1;
+    this.#lastActivity = Date.now();
+    // These take the place of every header the request had, so its own are passed on with them. The
+    // cookies are left out: the browser adds them itself, as they are when the request is sent.
+    const own = Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'cookie');
+    const signed = signature && [...own.map(([name, value]) => ({ name, value })), ...signature];
+    if ((signed && (await go({ headers: signed }))) || (await go())) return;
+    // Cancelled while it waited.
+    this.#released = this.#released.filter((one) => one !== sent);
+  }
+
   /** A paused answer. If it is a redirect, the address it points at is checked before the browser follows it. */
   readonly #onPaused = async (event: PausedRequest): Promise<void> => {
     const cdp = this.#cdp;
     if (!cdp) return;
+    if (this.#signer && event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
+      await this.#sendSigned(cdp, event);
+      return;
+    }
     const headers = event.responseHeaders ?? [];
     const kept = headers.filter((header) => !REPORT_HEADERS.has(header.name.toLowerCase()));
     const proceed = (): Promise<unknown> => {

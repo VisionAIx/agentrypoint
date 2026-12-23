@@ -85,3 +85,67 @@ export const LONG_PATH_LENGTH = 250;
 export function isFaultId(value: string): value is FaultId {
   return (FAULT_IDS as readonly string[]).includes(value);
 }
+
+/**
+ * Shops of another kind: nothing in them stops an agent, so none has a cause to be diagnosed as.
+ * What is wrong is that the shop's interfaces do not agree on a product, on purpose.
+ */
+export const INTERFACE_FAULT_IDS = ['interface-mismatch'] as const;
+export type InterfaceFaultId = (typeof INTERFACE_FAULT_IDS)[number];
+
+/** Every shop there is: the ones with a fault that breaks a journey, and the ones that disagree. */
+export type ShopId = FaultId | InterfaceFaultId;
+
+/** What each is and where its interfaces disagree. Shown on the store's index page. */
+export const INTERFACE_FAULTS: Record<InterfaceFaultId, { title: string; differs: string }> = {
+  'interface-mismatch': {
+    title: 'Interfaces that disagree',
+    differs:
+      'The purchase works. For the blue cotton t-shirt, the UCP catalogue still gives an old price, and the structured data on the product page says size M is out of stock. The page itself, the basket and the store API are right.',
+  },
+};
+
+/**
+ * One thing an interface gets wrong on purpose. `interface` is `ucp` for the UCP catalogue and
+ * `product_page` for the structured data on the product's page. Prices are in pence.
+ */
+export type PlantedDifference = {
+  fault: InterfaceFaultId;
+  interface: 'ucp' | 'product_page';
+  /** The product's handle. */
+  product: string;
+  /** The sizes it is wrong about. */
+  sizes: readonly string[];
+} & (
+  | { code: 'price_differs'; says: number; right: number }
+  | { code: 'availability_differs'; says: boolean; right: boolean }
+);
+
+/**
+ * Everything that is planted, and nothing else is wrong: the store answers from this list, so a
+ * comparison of its interfaces can be held to it. Size M is the one the demo journey buys.
+ */
+export const PLANTED_DIFFERENCES: readonly PlantedDifference[] = [
+  {
+    fault: 'interface-mismatch',
+    code: 'price_differs',
+    interface: 'ucp',
+    product: 'blue-cotton-t-shirt',
+    sizes: ['S', 'M', 'L'],
+    says: 1500,
+    right: 1800,
+  },
+  {
+    fault: 'interface-mismatch',
+    code: 'availability_differs',
+    interface: 'product_page',
+    product: 'blue-cotton-t-shirt',
+    sizes: ['M'],
+    says: false,
+    right: true,
+  },
+];
+
+export function isInterfaceFaultId(value: string): value is InterfaceFaultId {
+  return (INTERFACE_FAULT_IDS as readonly string[]).includes(value);
+}

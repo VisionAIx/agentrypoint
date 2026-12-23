@@ -138,7 +138,8 @@ describe('with no fault', () => {
       expect(response.status, path).toBe(200);
       expect(unnamedControls(html), path).toEqual([]);
       for (const link of links(html)) expect(link, `${path} links to ${link}`).toMatch(/^(\/f\/none\/|#)/);
-      expect(html, path).not.toContain('<script');
+      // Structured data is the one block of its kind: it is data, and nothing on these pages runs.
+      expect(html.replaceAll('<script type="application/ld+json">', ''), path).not.toContain('<script');
     }
   });
 

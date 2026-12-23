@@ -12,6 +12,15 @@ import type {
 } from '@agentrypoint/spec';
 import type { Page } from 'playwright';
 
+/**
+ * Signs the run's own requests, so that a store can tell them from anyone else's by a key and not by
+ * a name (Web Bot Auth). `createSigner` of `@agentrypoint/agent-identity` gives one.
+ */
+export interface RequestSigner {
+  /** The `Signature-Agent`, `Signature-Input` and `Signature` headers for one request to `url`. */
+  headersFor(url: string): Promise<Record<string, string>>;
+}
+
 export interface AdapterContext {
   page: Page;
   journey: Journey;
@@ -21,6 +30,8 @@ export interface AdapterContext {
   runDir: string;
   /** True only for the self-test, where the demo store runs on this machine. */
   allowLocalhost: boolean;
+  /** Signs each request to the tested site. Requests go unsigned without one. */
+  signer?: RequestSigner;
   onStep?: (step: StepRecord) => void;
 }
 

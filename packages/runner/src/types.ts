@@ -24,6 +24,14 @@ export interface RunOptions {
    * any other, and by then its own browser process no longer exists.
    */
   signal?: AbortSignal;
+  /**
+   * Signs the run's requests to the tested site itself, so that the site can tell them from anyone
+   * else's (`createSigner` of `@agentrypoint/agent-identity` gives one; see docs/agent-identity.md).
+   * No other host is sent a signature, a domain in `allow_domains` included. A run that signs may do no
+   * more than one that does not. A signer that throws, or takes more than 250 ms, leaves that request
+   * unsigned.
+   */
+  signer?: { headersFor(url: string): Promise<Record<string, string>> };
 }
 
 /** One connection the browser asked the egress proxy for, as written to the trace. */

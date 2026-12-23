@@ -210,6 +210,15 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     confirmed: true,
   },
   {
+    platform: 'Magento and Adobe Commerce',
+    what: 'PayPal Express placing the order, on a read as well; what follows is only its parameters',
+    segments: { at: 'anywhere', ways: [['paypal', 'express|payflowexpress', 'placeorder']] },
+    createsOrder: true,
+    source:
+      'Magento 2 core: Magento\\Paypal\\Controller\\Express\\AbstractExpress\\PlaceOrder, execute(), used by Express and Payflowexpress',
+    confirmed: true,
+  },
+  {
     platform: 'Magento 1',
     what: 'The one-page checkout saving the order itself',
     segments: { at: 'anywhere', ways: [['checkout', 'onepage', 'saveorder']] },
@@ -275,6 +284,47 @@ export const ORDER_ENDPOINTS: OrderEndpoint[] = [
     createsOrder: true,
     source:
       'devdocs.prestashop-project.org: payment modules, the validation front controller (index.php?fc=module)',
+    confirmed: true,
+  },
+  {
+    platform: 'PrestaShop',
+    what: "PrestaShop Checkout's controller, which is named validate and creates the order, on a read as well",
+    // By its segments: the module's own files are below `/modules/ps_checkout/`, and a page loads them.
+    segments: {
+      at: 'anywhere',
+      ways: [['module', 'pscheckout', 'validate'], ['modulepscheckoutvalidate']],
+    },
+    createsOrder: true,
+    source: 'PrestaShopCorp/ps_checkout: controllers/front/validate.php, which runs CreateOrderProcessor',
+    confirmed: true,
+  },
+  {
+    platform: 'PrestaShop',
+    what: "PrestaShop Checkout's validate controller, asked for by a parameter, which creates the order",
+    // Whatever `module` says, for the reason that `validation` is refused whatever `fc` says.
+    query: { controller: ['validate'] },
+    createsOrder: true,
+    source: 'PrestaShopCorp/ps_checkout: controllers/front/validate.php, which runs CreateOrderProcessor',
+    confirmed: true,
+  },
+  {
+    platform: 'PrestaShop',
+    what: "PrestaShop Checkout's payment controller, which takes an approved payment and creates the order, on a read as well",
+    segments: {
+      at: 'anywhere',
+      ways: [['module', 'pscheckout', 'payment'], ['modulepscheckoutpayment']],
+    },
+    createsOrder: true,
+    source: 'PrestaShopCorp/ps_checkout: controllers/front/payment.php, postProcess() and createOrder()',
+    confirmed: true,
+  },
+  {
+    platform: 'PrestaShop',
+    what: "PrestaShop Checkout's payment controller, asked for by parameters, which creates the order",
+    // With its module's name: of another module, `payment` is the page that shows how to pay.
+    query: { module: ['pscheckout'], controller: ['payment'] },
+    createsOrder: true,
+    source: 'PrestaShopCorp/ps_checkout: controllers/front/payment.php, postProcess() and createOrder()',
     confirmed: true,
   },
   {

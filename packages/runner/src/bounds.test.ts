@@ -38,12 +38,12 @@ import {
   type RunTuning,
   runCheck,
   runOnce,
-  runOnceWithTuning,
   runTimeBoundSeconds,
   tuningFromEnv,
 } from './index.ts';
 import { modelWasTooSlow } from './limits.ts';
 import { browserPid, isAlive, killBrowser } from './processes.ts';
+import { runOnceWithTuning } from './run.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 

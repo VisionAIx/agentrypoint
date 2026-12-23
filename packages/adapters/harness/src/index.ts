@@ -42,4 +42,5 @@ export {
   AdapterNotAvailableError,
   type AdapterStep,
   type AgentProfile,
+  type RequestSigner,
 } from './types.ts';

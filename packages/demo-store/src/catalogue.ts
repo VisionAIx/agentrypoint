@@ -99,6 +99,11 @@ export function variantId(product: Product, size: string): number {
   return product.id + 1 + Math.max(0, product.sizes.indexOf(size));
 }
 
+/** The stock code of one size, such as `BCT-M`. */
+export function variantSku(product: Product, size: string): string {
+  return `${product.sku}-${size.replace(/\s+/g, '').toUpperCase()}`;
+}
+
 /** Case-insensitive search over title, type and description. An empty query returns everything. */
 export function searchProducts(query: string): Product[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

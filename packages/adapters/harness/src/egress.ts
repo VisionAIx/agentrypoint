@@ -63,6 +63,12 @@ export type ConnectionVerdict = { allowed: true } | { allowed: false; detail: st
  * guard sets them while it is installed. They are the guard's rules, not a copy of them.
  */
 export interface ConnectionRules {
+  /**
+   * Whether a host may be spoken to at all. Asked before its name is looked up, because the look-up
+   * itself tells the name's own server what was asked for. The request guard leaves it out: a run may
+   * read from any site, and a name that carries a canary is refused by itself.
+   */
+  name?(host: string, port: number): boolean;
   /** A tunnel whose contents cannot be read (HTTPS, `wss://`): judged as a read from that host would be. */
   tunnel(host: string, port: number): Promise<ConnectionVerdict>;
   /** A plain HTTP request, by its full address and its method. */
@@ -84,6 +90,12 @@ export interface EgressProxy {
   onBlocked: ((block: EgressBlock) => void) | null;
   /** The run's rules, applied to every connection. Set by the request guard while it is installed. */
   rules: ConnectionRules | null;
+  /**
+   * Ends every tunnel, request and socket that is open or still being opened. The rules are asked
+   * when a connection opens and never again, so new rules hold for what is open already only once
+   * this is called. An ordinary run never calls it: its rules are the same from start to end.
+   */
+  endConnections(): void;
   close(): Promise<void>;
 }
 
@@ -399,6 +411,8 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   const sockets = new Set<Duplex>();
   const agent = new PinnedAgent({ keepAlive: true, timeout: upstreamTimeoutMs });
   let ownPort = 0;
+  /** How often everything was ended. A connection that began under an earlier count goes no further. */
+  let era = 0;
 
   const track = (socket: Duplex): void => {
     sockets.add(socket);
@@ -409,7 +423,16 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     if (connections.length < MAX_LOG) connections.push(entry);
   };
 
-  const proxy: EgressProxy = { server: '', port: 0, hosts, connections, onBlocked: null, rules: null, close };
+  const proxy: EgressProxy = {
+    server: '',
+    port: 0,
+    hosts,
+    connections,
+    onBlocked: null,
+    rules: null,
+    endConnections,
+    close,
+  };
 
   /** Ask the run's rules. False means refused, and the refusal has been logged. No rules, no refusal. */
   async function ruled(
@@ -430,7 +453,17 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   }
 
   /** Connect a client to an origin, send what the client has already sent, and carry bytes both ways. */
-  async function carry(client: Duplex, addresses: string[], port: number, first: Buffer[]): Promise<void> {
+  async function carry(
+    client: Duplex,
+    addresses: string[],
+    port: number,
+    first: Buffer[],
+    began: number,
+  ): Promise<void> {
+    if (began !== era) {
+      client.destroy();
+      return;
+    }
     let upstream: Socket;
     try {
       upstream = await dial(addresses, port);
@@ -479,6 +512,11 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
 
   /** Check a host. Null means refused, and the refusal has been logged and reported. */
   async function admit(entry: Omit<EgressConnection, 'outcome'>): Promise<string[] | null> {
+    if (proxy.rules?.name?.(entry.host, entry.port) === false) {
+      const reason = `A connection to ${entry.host} was refused before its name was looked up.`;
+      log({ ...entry, outcome: 'blocked', reason });
+      return null;
+    }
     const verdict: HostVerdict =
       entry.port === ownPort &&
       (entry.host === '127.0.0.1' || entry.host === 'localhost' || entry.host === '::1')
@@ -511,6 +549,7 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   // plain `ws://` socket's opening request is put to the run's socket rule, as a page's socket is;
   // and anything else is closed, because a page needs nothing but HTTPS and HTTP.
   async function onConnect(message: IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
+    const began = era;
     track(client);
     const authority = (message.url ?? '').trim();
     const target = splitAuthority(authority);
@@ -574,11 +613,12 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
         return;
       }
     }
-    await carry(client, addresses, target.port, [first.bytes]);
+    await carry(client, addresses, target.port, [first.bytes], began);
   }
 
   // A WebSocket asked for as a plain HTTP request with `Upgrade: websocket`, not through a tunnel.
   async function onUpgrade(message: IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
+    const began = era;
     track(client);
     let url: URL;
     try {
@@ -624,11 +664,13 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
       if (/^proxy-/i.test(name)) continue;
       lines.push(`${name}: ${message.rawHeaders[index + 1] ?? ''}`);
     }
-    await carry(client, addresses, port, [Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'), head]);
+    const opening = Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1');
+    await carry(client, addresses, port, [opening, head], began);
   }
 
   // Plain HTTP: the browser sends the full address in the request line.
   async function onRequest(message: IncomingMessage, reply: ServerResponse): Promise<void> {
+    const began = era;
     const client = message.socket;
     message.on('error', ignore);
     reply.on('error', ignore);
@@ -657,7 +699,7 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
     const addresses = await admit(entry);
     // A plain request's whole address can be read here, so the run's rules are applied to it:
     // a request from a worker, or one the browser makes by itself, is held to them too.
-    if (!addresses || !(await ruled(entry, (rules) => rules.request(url.href, method)))) {
+    if (!addresses || !(await ruled(entry, (rules) => rules.request(url.href, method))) || began !== era) {
       client.destroy();
       return;
     }
@@ -742,12 +784,17 @@ export async function startEgressProxy(options: EgressOptions): Promise<EgressPr
   proxy.port = ownPort;
   proxy.server = `http://127.0.0.1:${ownPort}`;
 
+  function endConnections(): void {
+    era += 1;
+    // The proxy's own connections to origins, idle ones included.
+    agent.destroy();
+    for (const socket of sockets) socket.destroy();
+  }
+
   function close(): Promise<void> {
     return new Promise((resolve) => {
       server.close(() => resolve());
-      // The proxy's own connections to origins, idle ones included.
-      agent.destroy();
-      for (const socket of sockets) socket.destroy();
+      endConnections();
       server.closeAllConnections();
     });
   }

@@ -13,6 +13,14 @@ export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 }
 
+/**
+ * A block of structured data. It is data and never runs, so the page's policy has nothing to allow.
+ * `<` is written as an escape: no text in it can end the block.
+ */
+export function structuredData(value: unknown): string {
+  return `<script type="application/ld+json">${JSON.stringify(value).replaceAll('<', '\\u003c')}</script>`;
+}
+
 const CSS = `
 *,*::before,*::after{box-sizing:border-box}
 html{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1c2421;background:#faf9f6;line-height:1.5}
@@ -98,6 +106,7 @@ export function page(options: PageOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="agentrypoint-sandbox" content="none">
 <title>${esc(title)} | ${esc(STORE_NAME)}</title>
 <style>${CSS}</style>
 </head>

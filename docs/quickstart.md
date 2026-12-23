@@ -162,4 +162,5 @@ rule and its limits.
 - [Agents and models](agents-and-models.md): harnesses, profiles and providers
 - [Failure causes](failure-causes.md): the causes a failed run is filed under, and the fix for each
 - [Security model](security.md): what the engine blocks, and how that is tested
+- [Sandbox purchase](sandbox.md): one test order on a test copy of your store, and what is checked
 - [Command reference](cli.md): every command and option

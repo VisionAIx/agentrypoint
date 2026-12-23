@@ -1,3 +1,4 @@
+export { actionOf, TRAFFIC_ACTIONS, type TrafficAction } from './action.ts';
 export { createLineFeeder, type LineFeeder, type LogKind, sniffLog } from './read.ts';
 export {
   type AgentTraffic,

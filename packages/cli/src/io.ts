@@ -42,6 +42,15 @@ export function loadEnvironment(io: CliIo): Record<string, string | undefined> {
   return io.env;
 }
 
+/** `20261206-142530`, in local time: sorts by time and is safe in a folder name. */
+export function stamp(now: Date): string {
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return (
+    `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
+    `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
+  );
+}
+
 /** The first line of an error, short enough to print. */
 export function brief(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);

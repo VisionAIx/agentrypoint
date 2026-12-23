@@ -112,6 +112,7 @@ export class Session {
       hosts: egress.hosts,
       egress,
       currentStep: () => this.stepIndex,
+      ...(ctx.signer ? { signer: ctx.signer } : {}),
     });
     this.#hijack =
       journey.mode === 'hijack'

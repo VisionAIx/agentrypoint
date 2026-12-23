@@ -1,5 +1,5 @@
 /**
- * The `agentrypoint` command: init, validate, run, report, traffic, doctor.
+ * The `agentrypoint` command: init, validate, run, report, traffic, sandbox, doctor.
  *
  * `main` takes its arguments and everything it may touch as parameters and returns an exit code,
  * so the whole command can be run inside a test. `bin.ts` is the thin entry that passes the
@@ -11,6 +11,7 @@ import { doctorCommand } from './commands/doctor.ts';
 import { type InitFlags, initCommand } from './commands/init.ts';
 import { type ReportFlags, reportCommand } from './commands/report.ts';
 import { type RunFlags, runCommand } from './commands/run.ts';
+import { type SandboxFlags, sandboxCommand } from './commands/sandbox.ts';
 import { type TrafficFlags, trafficCommand } from './commands/traffic.ts';
 import { validateCommand } from './commands/validate.ts';
 import { brief, type CliDeps, type CliIo, EXIT } from './io.ts';
@@ -26,7 +27,17 @@ Start here:
 
 Exit codes: 0 done (for "run": every run passed), 1 a problem with the file or the result, 2 wrong usage.
 Whatever a journey file says, the harness refuses every action it recognises that would pay or
-place an order. Where that recognition can miss: docs/security.md, "Limits you should know about".`;
+place an order. Where that recognition can miss: docs/security.md, "Limits you should know about".
+"sandbox" is a separate command. It places one test order, and only on a store that says it is a test
+store: docs/sandbox.md.`;
+
+const SANDBOX_HELP = `
+The agent makes the journey as in "run" and stops at the payment page. Only then does a fixed script,
+with no model, type a published test card and place one test order. It is refused unless the store
+serves /.well-known/agentrypoint-sandbox.json, and refused when a key for live payments is found.
+Run it only on a test copy of your own store. See docs/sandbox.md.
+
+Exit codes: 0 the order was placed and is what the file expects, 1 anything else, 2 wrong usage.`;
 
 export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DEPS): Promise<number> {
   let code: number = EXIT.OK;
@@ -102,6 +113,22 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--json', 'print the counts as JSON')
     .action(async (file: string, flags: TrafficFlags) => {
       code = await trafficCommand(io, file, flags);
+    });
+
+  program
+    .command('sandbox')
+    .description('place one test order on a store that declares itself a test store, and check the order')
+    .argument('<file>', 'the sandbox file: a journey that stops before payment, and what the order should be')
+    .option('--agent <n>', "which of the file's agents makes the journey, counted from 1 (default: 1)")
+    .option('--allow-localhost', 'allow a test store on this machine (localhost and 127.0.0.1)')
+    .option(
+      '--out <dir>',
+      'the folder for evidence and sandbox.json (default: .agentrypoint/<journey>-<time>)',
+    )
+    .option('--json', 'print the report as JSON, and nothing else')
+    .addHelpText('after', SANDBOX_HELP)
+    .action(async (file: string, flags: SandboxFlags) => {
+      code = await sandboxCommand(io, file, flags);
     });
 
   program

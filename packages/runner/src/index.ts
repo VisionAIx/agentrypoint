@@ -37,8 +37,6 @@ export {
    */
   BROWSER_CLOSED_WHILE_STARTING,
   RUN_OVERRUN_LIMIT_SECONDS,
-  runCheckWithTuning,
-  runOnceWithTuning,
   runTimeBoundSeconds,
 } from './run.ts';
 export type { RunOptions, RunTrace, TraceConnection } from './types.ts';

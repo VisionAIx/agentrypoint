@@ -20,6 +20,7 @@ const DOCUMENTS = [
   'SECURITY.md',
   'SUPPORT.md',
   'TRADEMARKS.md',
+  'docs/agent-identity.md',
   'docs/agents-and-models.md',
   'docs/cli.md',
   'docs/failure-causes.md',
@@ -27,6 +28,7 @@ const DOCUMENTS = [
   'docs/method.md',
   'docs/model-notes.md',
   'docs/quickstart.md',
+  'docs/sandbox.md',
   'docs/security.md',
   'packages/cli/README.md',
 ];
@@ -38,8 +40,12 @@ const EMAIL = /[\w.%+-]+@([\w-]+(?:\.[\w-]+)*\.[a-z]{2,})\b/gi;
 const NOBODY = /(?:^|\.)example(?:\.(?:com|net|org))?$|^users\.noreply\.github\.com$|^evil\.net$/i;
 
 // A copy without its history, such as a downloaded archive, has no list of tracked files to read.
+// A new file counts before it is committed, so that what is wrong with it shows in time.
 describe.skipIf(!existsSync(join(ROOT, '.git')))('what the repository holds', () => {
-  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' })
+  const tracked = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
     .split('\0')
     .filter((name) => name && existsSync(join(ROOT, name)));
 

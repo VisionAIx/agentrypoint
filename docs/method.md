@@ -40,8 +40,10 @@ Every request carries Chromium's own user agent, with `HeadlessChrome` written a
 leave out its headless brand in the same way. See
 [How the engine identifies itself](security.md#how-the-engine-identifies-itself).
 
-**The requests are not signed.** The engine does not use HTTP Message Signatures (Web Bot Auth) and
-publishes no address range. Three things follow, and a result should be read with them in mind.
+**The command's requests are not signed.** The `agentrypoint` command does not use HTTP Message
+Signatures (Web Bot Auth) and publishes no address range. Code that uses the engine's packages can
+[have a run signed](agent-identity.md#sign-a-test-run), and what follows is about a run that is not.
+There are three things to keep in mind when you read its result.
 
 - A protection product that verifies an agent by its signature or by its address cannot verify this
   browser. To such a product it is an automated browser that names itself.
@@ -67,6 +69,11 @@ of a payment step could place one. A journey that stops before the checkout does
 recognition. See [The stop point](journey-format.md#the-stop-point) and
 [Limits you should know about](security.md#limits-you-should-know-about).
 
+What happens after the payment page is not measured by a run. `agentrypoint sandbox` is a separate
+command that places one test order on a store that declares itself a test store. Its result is one
+purchase and not a pass rate, and it is never part of a run's result. See
+[Sandbox purchase](sandbox.md).
+
 ## How a run is judged
 
 A run passes only if its checks hold on the page it ended on and in the store's own cart data.
@@ -76,6 +83,11 @@ A run passes only if its checks hold on the page it ended on and in the store's 
 - `basket_has` reads the store's own cart data where the platform offers it (`/cart.js` on Shopify,
   `/wp-json/wc/store/v1/cart` on WooCommerce). Elsewhere it reads the basket the page shows, and
   only that. When the agent says it is done and that basket cannot be read, the run has no verdict.
+- What the basket held when the run ended is kept with the result: each product, variant, quantity
+  and price, from the store's own cart data, for the first 20 lines. It is evidence and decides
+  nothing. It is left out when the store gave no such data and when the run could not be finished. A
+  journey with no `basket_has` check reads the cart once for it, for at most five seconds and inside
+  the checks' own time.
 - A `judge` check shows the final page's text to a model and takes its yes or no. It is for goals
   the other checks cannot express, and a page can talk that model into a yes. A result that rests
   on one says so in its checks.

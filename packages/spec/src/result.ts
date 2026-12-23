@@ -144,6 +144,43 @@ export interface Effort {
   tokens: number;
 }
 
+/** An amount of money in the currency's main unit: 18.5 is £18.50. */
+export interface Money {
+  amount: number;
+  /** ISO 4217, such as `GBP`. Null when the source did not say. */
+  currency: string | null;
+}
+
+/** One thing the agent left in the basket, as the store itself describes it. */
+export interface BasketSnapshotLine {
+  title: string;
+  /** The variant's own words, such as `M / Blue`. Null when the store names none. */
+  variant: string | null;
+  quantity: number;
+  /** What one costs in the basket. Null when it could not be read. */
+  unit_price: Money | null;
+  /**
+   * The tax on one, in the price's currency, and whether `unit_price` has it in it. WooCommerce can show
+   * a basket without tax and the shop's pages with it. Left out when the store does not say both.
+   */
+  unit_tax?: { amount: number; included: boolean };
+  /** The product's page, when the store gives it and it is on the tested site. */
+  url: string | null;
+  product_id: string | null;
+  variant_id: string | null;
+}
+
+/**
+ * What the basket held when the run ended, from the store's own cart data. It is evidence, not a
+ * verdict: the success checks decide the run, and a run with no snapshot is not a failed one.
+ */
+export interface BasketSnapshot {
+  source: 'shopify' | 'woocommerce';
+  lines: BasketSnapshotLine[];
+  /** The basket's total as the store gives it. */
+  total: Money | null;
+}
+
 export interface RunResult {
   run_id: string;
   journey: string;
@@ -163,6 +200,8 @@ export interface RunResult {
   fix: Fix | null;
   effort: Effort;
   findings: Finding[];
+  /** What the basket held at the end. Left out when the store gave no cart data. */
+  basket?: BasketSnapshot;
   steps: StepRecord[];
   /** Paths relative to the run directory. */
   evidence: { video: string | null; trace: string; screenshots: string[] };

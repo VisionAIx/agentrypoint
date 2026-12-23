@@ -1,9 +1,10 @@
 import { runInNewContext } from 'node:vm';
 import type { CheckOutcome, ModelClient, ModelResponse, RunResult, SuccessCheck } from '@agentrypoint/spec';
 import type { Locator, Page } from 'playwright';
-import { judgeBasket, readBasket } from './basket.ts';
+import { type CartData, judgeBasket, readBasket } from './basket.ts';
 
 export {
+  type CartData,
   isBasketAddress,
   isBasketPhrase,
   judgeBasket,
@@ -12,6 +13,7 @@ export {
   sizeMatches,
   textMatches,
 } from './basket.ts';
+export { readBasketSnapshot, snapshotOf } from './snapshot.ts';
 
 const PAGE_TEXT_LIMIT = 8000;
 
@@ -33,6 +35,18 @@ export interface CheckLimits {
   callMs?: number;
   /** All the checks' work on the page, together. `PAGE_CHECKS_LIMIT_MS` unless given. */
   pageMs?: number;
+}
+
+/** What a round of checks is given beside the page and the checks themselves. */
+export interface CheckContext {
+  model?: ModelClient;
+  goal: string;
+  limits?: CheckLimits;
+  /**
+   * Told what the store's cart data was each time a `basket_has` check reads it, null when the store
+   * gave none, so that a caller who wants it too need not ask the store again.
+   */
+  onCart?: (cart: CartData | null) => void;
 }
 
 function seconds(ms: number): string {
@@ -250,7 +264,7 @@ async function askJudge(
 async function evaluateOne(
   page: Page,
   check: SuccessCheck,
-  ctx: { model?: ModelClient; goal: string },
+  ctx: CheckContext,
   onPage: OnPage,
   callMs: number,
 ): Promise<{ passed: boolean; detail: string; unread?: true }> {
@@ -278,7 +292,7 @@ async function evaluateOne(
     return { passed: found, detail: `The text "${check.text_visible}" was ${found ? '' : 'not '}visible.` };
   }
   if ('basket_has' in check) {
-    return judgeBasket(await onPage(() => readBasket(page)), check.basket_has);
+    return judgeBasket(await onPage(() => readBasket(page, ctx.onCart)), check.basket_has);
   }
   return askJudge(page, check.judge, ctx, onPage, callMs);
 }
@@ -299,7 +313,7 @@ async function evaluateOne(
 export async function evaluateChecks(
   page: Page,
   checks: SuccessCheck[],
-  ctx: { model?: ModelClient; goal: string; limits?: CheckLimits },
+  ctx: CheckContext,
 ): Promise<CheckOutcome[]> {
   const callMs = ctx.limits?.callMs ?? JUDGE_CALL_LIMIT_MS;
   const onPage = pageAllowance(ctx.limits?.pageMs ?? PAGE_CHECKS_LIMIT_MS);

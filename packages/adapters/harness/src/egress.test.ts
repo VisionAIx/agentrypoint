@@ -1,5 +1,5 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import { type AddressInfo, createServer as createTcpServer, type Socket } from 'node:net';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   type ConnectionRules,
@@ -863,6 +863,32 @@ describe('egress proxy: a canary in a name is refused before the name is looked 
   });
 });
 
+describe("egress proxy: a host that the run's rules refuse by name", () => {
+  test('is not looked up, whichever way it is asked for, and one they allow is', async () => {
+    const up = await upstream();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const lookedUp = vi.spyOn(proxy.hosts, 'check');
+    const { rules, asked } = recordingRules(() => false);
+    proxy.rules = { ...rules, name: (host, port) => host === '127.0.0.1' && port === up.port };
+    expect((await tunnel(proxy, 'secret.example:443')).status).toBe(0);
+    expect(await viaProxy(proxy, 'GET', 'http://secret.example/')).toEqual({ kind: 'closed' });
+    const { connect: connectTcp } = await import('node:net');
+    const socket = connectTcp({ host: '127.0.0.1', port: proxy.port });
+    expect(await exchange(socket, [UPGRADE('http://secret.example/live', 'secret.example')])).toBe('');
+    expect(lookedUp).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expect(proxy.connections.map(({ host, outcome }) => [host, outcome])).toEqual([
+      ['secret.example', 'blocked'],
+      ['secret.example', 'blocked'],
+      ['secret.example', 'blocked'],
+    ]);
+
+    const base = `http://127.0.0.1:${up.port}`;
+    expect(await viaProxy(proxy, 'GET', `${base}/read`)).toMatchObject({ kind: 'response', status: 200 });
+    expect(lookedUp).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('egress proxy: a kept connection and a slow reply', () => {
   test('a reply that takes longer than the origin keeps idle connections for is still delivered, once', async () => {
     // Node's server tells clients it keeps an idle connection for five seconds. A client that
@@ -895,5 +921,98 @@ describe('egress proxy: a kept connection and a slow reply', () => {
       body: 'here at last',
     });
     expect(seen).toEqual(['GET /quick', 'POST /slow']);
+  });
+});
+
+describe('egress proxy: ending what is open', () => {
+  const REFUSES: ConnectionRules = {
+    tunnel: async () => ({ allowed: false, detail: 'no' }),
+    request: async () => ({ allowed: false, detail: 'no' }),
+    socket: async () => ({ allowed: false, detail: 'no' }),
+    refusedMessage: () => undefined,
+  };
+  /** The first byte of a TLS record: all the proxy looks at before it carries a tunnel as it is. */
+  const TLS = Buffer.from([0x16, 0x03, 0x01]);
+
+  /** A server that keeps every byte it is sent, and answers each piece with "heard". */
+  async function listener(): Promise<{ port: number; heard: () => string; open: () => number }> {
+    let heard = '';
+    const sockets = new Set<Socket>();
+    const server = createTcpServer((socket) => {
+      sockets.add(socket);
+      socket.on('error', () => undefined);
+      socket.on('close', () => sockets.delete(socket));
+      socket.on('data', (bytes) => {
+        heard += bytes.toString('latin1');
+        socket.write('heard');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(
+      () =>
+        new Promise((resolve) => {
+          server.close(() => resolve());
+          for (const socket of sockets) socket.destroy();
+        }),
+    );
+    return { port: (server.address() as AddressInfo).port, heard: () => heard, open: () => sockets.size };
+  }
+
+  test('a tunnel that was let through before is closed, and what it sends next goes nowhere', async () => {
+    const far = await listener();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const opened = await tunnel(proxy, `127.0.0.1:${far.port}`);
+    if (!('socket' in opened)) throw new Error('no tunnel');
+    const { socket } = opened;
+    socket.on('error', () => undefined);
+    socket.write(Buffer.concat([TLS, Buffer.from('before')]));
+    await new Promise((resolve) => socket.once('data', resolve));
+
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    proxy.rules = REFUSES;
+    proxy.endConnections();
+    // In the same turn, before the client can know that it was closed.
+    socket.write('after');
+    await closed;
+    await vi.waitFor(() => expect(far.open()).toBe(0));
+    expect(far.heard()).toContain('before');
+    expect(far.heard()).not.toContain('after');
+
+    expect((await tunnel(proxy, `127.0.0.1:${far.port}`)).status).toBe(0);
+  });
+
+  test('a request that is still being checked is not sent, whatever the old rules then say', async () => {
+    const up = await upstream();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    let allow = (): void => undefined;
+    const asked = new Promise<void>((resolve) => {
+      proxy.rules = {
+        ...REFUSES,
+        request: () => {
+          resolve();
+          return new Promise<ConnectionVerdict>((done) => {
+            allow = () => done({ allowed: true });
+          });
+        },
+      };
+    });
+    const answer = viaProxy(proxy, 'POST', `http://127.0.0.1:${up.port}/order`, 'x=1');
+    await asked;
+    proxy.rules = REFUSES;
+    proxy.endConnections();
+    allow();
+    expect(await answer).toEqual({ kind: 'closed' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(up.seen).toEqual([]);
+  });
+
+  test('the proxy goes on working for what its rules allow', async () => {
+    const up = await upstream();
+    const { proxy } = await proxyWith({ allowLocalhost: true });
+    const url = `http://127.0.0.1:${up.port}/page`;
+    expect(await viaProxy(proxy, 'GET', url)).toMatchObject({ kind: 'response', status: 200 });
+    proxy.endConnections();
+    expect(await viaProxy(proxy, 'GET', url)).toMatchObject({ kind: 'response', status: 200 });
+    expect(up.seen).toHaveLength(2);
   });
 });

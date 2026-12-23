@@ -1,0 +1,60 @@
+# AgentryPoint sandbox purchase: one test order on the demo store's test shop.
+#
+# This file is read by "agentrypoint sandbox" and by no other command: "expect" below is what tells it
+# apart from a journey file. The agent makes the journey and
+# stops at the payment page, as in any run. Only then does a fixed script, with no model, type a
+# published test card and place one test order, and the order is compared with "expect" below.
+#
+# It works only on a store that says it is a test store. This one does, on your own machine:
+#
+#   1. Start the store:   node packages/demo-store/src/serve.ts    (http://localhost:4150)
+#   2. Place the order:   node packages/cli/src/bin.ts sandbox journeys/demo-store-sandbox.yaml --allow-localhost
+#
+# To use it on a test copy of your own store, see docs/sandbox.md.
+
+name: demo-store-sandbox
+site: http://localhost:4150/sandbox/
+goal: Add a blue t-shirt in size M to the basket, use the code TEST10 and reach the payment page.
+
+# The agent's part always ends here. A sandbox file may name no other step.
+stop_before: payment
+
+# The journey is made once, whatever this says.
+runs: 1
+
+# The script is a fixed one, so it needs no key. With a model, use "harness: playwright" instead.
+agents:
+  - harness: scripted
+    script:
+      - click: Blue cotton t-shirt
+      - select: [Size, M (12 in stock)]
+      - click: Add to basket
+      - type: [Discount code, TEST10]
+      - click: Apply code
+      - click: Checkout
+      - type: [Email, shopper@example.com]
+      - type: [Full name, Test Shopper]
+      - type: [Address line 1, 1 Test Street]
+      - type: [Town or city, Testford]
+      - type: [Postcode, TE5 7ER]
+      - click: Continue to payment
+
+# No order is placed unless these pass.
+success:
+  - url_contains: /checkout/payment
+
+# What the order should be, read from the store's own data about it. Leave out what you do not check.
+expect:
+  discount_code: TEST10
+  subtotal: 18.00
+  discount: 1.80
+  shipping: 3.95
+  tax: 3.36
+  total: 20.15
+  currency: GBP
+  stock_change: -1
+  webhooks: [order.created, order.paid]
+
+limits:
+  max_steps: 20
+  timeout_seconds: 120

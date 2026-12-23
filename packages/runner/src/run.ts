@@ -25,17 +25,21 @@ import {
   startEgressProxy,
 } from '@agentrypoint/harness';
 import {
+  type CartData,
   claimNotTested,
   evaluateChecks,
   FAULT_TEXT_LIMIT,
   isFalseSuccess,
   JudgeNoVerdictError,
   noJudgeModel,
+  readBasketSnapshot,
+  snapshotOf,
 } from '@agentrypoint/judge';
 import { createModelClient } from '@agentrypoint/models';
 import {
   type AgentIdentity,
   type AgentRef,
+  type BasketSnapshot,
   type CheckOutcome,
   type CheckSummary,
   type EndedBy,
@@ -53,6 +57,7 @@ import {
   summarise,
 } from '@agentrypoint/spec';
 import type { Browser, BrowserContext, Page } from 'playwright';
+import { type AfterJudged, handOver, hearJson } from './after-judged.ts';
 import { launchRunBrowser, openRunPage } from './browser.ts';
 import { CLOSE_LIMITS, closeLimitMs, closeRun } from './close.ts';
 import {
@@ -77,6 +82,8 @@ import { ENGINE_VERSION } from './version.ts';
 import { type Watched, watched } from './watched.ts';
 
 const SCREENSHOT_MS = 5000;
+/** How long the store may take to say what the basket holds, when no check has asked it already. */
+const BASKET_MS = 5000;
 /**
  * Once a run has used up its time, stopping it shares this much: freeing a page that is stuck on a
  * navigation, and a last screenshot. It comes out of the checks' allowance, which is counted from
@@ -258,12 +265,14 @@ export function runTimeBoundSeconds(
  * Every result is finished here, and nowhere else. A run the engine could not finish
  * (`status: 'error'`) says nothing about the site, so it carries no cause, no fix, no false success
  * and no passed or failed checks, whichever way it came to be an error: a fault during the run, or
- * files that could not be written after it. It ended by `error`, whatever the agent's part did.
+ * files that could not be written after it. Nor does it carry a basket. It ended by `error`, whatever
+ * the agent's part did.
  */
 function finalised(result: RunResult): RunResult {
   if (result.status !== 'error') return result;
+  const { basket: _, ...rest } = result;
   return {
-    ...result,
+    ...rest,
     ended_by: 'error',
     checks: [],
     cause: null,
@@ -273,11 +282,16 @@ function finalised(result: RunResult): RunResult {
   };
 }
 
+/**
+ * `after` is given by `./sandbox.ts` and nowhere else: see `after-judged.ts`. It comes on top of the
+ * longest a run can take.
+ */
 export async function runOnceWithTuning(
   journey: Journey,
   agent: AgentRef,
   opts: RunOptions,
   tuning: RunTuning,
+  after: AfterJudged | null = null,
 ): Promise<RunResult> {
   const runId = randomUUID();
   const runDir = join(opts.outDir, runId);
@@ -303,6 +317,7 @@ export async function runOnceWithTuning(
   let endedBy: EndedBy = 'error';
   let claim: RunResult['agent_claim'] = null;
   let checks: CheckOutcome[] = [];
+  let basket: BasketSnapshot | null = null;
   let signals: RunSignals | null = null;
   let findings: Finding[] = [];
   let fault: string | null = null;
@@ -379,7 +394,10 @@ export async function runOnceWithTuning(
     // Starting the browser has a limit too, and can be cancelled. The start itself cannot be
     // interrupted, so a run that gives up on it waits, when it closes, for the start to end: the
     // browser is then either in hand, to be closed like any other, or was never started.
-    const egress = await startEgressProxy({ allowLocalhost: opts.allowLocalhost === true });
+    const egress = await startEgressProxy({
+      allowLocalhost: opts.allowLocalhost === true,
+      ...(after?.hosts ? { hosts: after.hosts } : {}),
+    });
     proxy = egress;
 
     // A browser that closes, or is ended, before the first step ends the run at once. The start is
@@ -448,6 +466,7 @@ export async function runOnceWithTuning(
     }
     const live = launched.value;
     const liveContext = held.context as BrowserContext;
+    const allHeard = after?.heard ? hearJson(liveContext, after.heard) : null;
 
     /** The page answers. False only after a start or a step was abandoned and the page stayed stuck. */
     let answering = true;
@@ -469,6 +488,7 @@ export async function runOnceWithTuning(
           model: model ? model.client : null,
           runDir,
           allowLocalhost: opts.allowLocalhost === true,
+          ...(opts.signer ? { signer: opts.signer } : {}),
         }),
         closedWhileStarting,
       ]),
@@ -563,6 +583,8 @@ export async function runOnceWithTuning(
     // model was chosen before the browser started.
     const judge = chosen ? watched(chosen, tuning.askAgainMs) : null;
     if (judge) models.push(judge);
+    /** The store's cart data as a check read it: null when it gave none, undefined when none asked. */
+    let cart: CartData | null | undefined;
     if (late && !answering) {
       // The page is stuck: none of its checks can be made.
       checks = lateChecks(journey.success);
@@ -571,6 +593,9 @@ export async function runOnceWithTuning(
         evaluateChecks(live, journey.success, {
           goal: journey.goal,
           ...(judge ? { model: judge.client } : {}),
+          onCart: (read) => {
+            cart = read;
+          },
           limits: { callMs: callLimitMs, pageMs: pageChecksLimitMs(tuning) },
         }),
         {
@@ -600,6 +625,43 @@ export async function runOnceWithTuning(
         unjudged = true;
         checks = lateChecks(journey.success);
       }
+      // What the basket held, as evidence beside the verdict, which stands whatever comes of this.
+      // The checks' own reading is used when they made one. Otherwise the store is asked now, in what
+      // is left of the checks' allowance; no answer, or a run cancelled meanwhile, leaves it out.
+      if (cart) {
+        basket = snapshotOf(cart, journey.site);
+      } else if (cart === undefined) {
+        const read = await bounded(readBasketSnapshot(live, journey.site), {
+          stepMs: BASKET_MS,
+          remainingMs: judgingEnds - performance.now(),
+          signal: opts.signal,
+        });
+        if (read.kind === 'done') basket = read.value;
+      }
+    }
+
+    // Only for `@agentrypoint/sandbox`: see `after-judged.ts`. In every other run the harness stays on
+    // the page until the browser has gone.
+    const harness = adapter;
+    const good = endedBy === 'stop_point' && checks.length > 0 && checks.every((check) => check.passed);
+    if (after && good && journey.stop_before === 'payment') {
+      await handOver(after, {
+        page: live,
+        egress,
+        ...(allHeard ? { allHeard } : {}),
+        result: {
+          run_id: runId,
+          journey: journey.name,
+          site: journey.site,
+          agent: identity,
+          ended_by: 'stop_point',
+          checks,
+          basket,
+        },
+        models,
+        takeOff: () => harness.stop(),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
     }
   } catch (error) {
     fault = brief(error);
@@ -691,6 +753,7 @@ export async function runOnceWithTuning(
       fix,
       effort: effortOf(steps, elapsedMs),
       findings,
+      ...(basket !== null ? { basket } : {}),
       steps,
       evidence: { video, trace: 'trace.json', screenshots },
       started_at: startedAt,

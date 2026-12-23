@@ -223,6 +223,71 @@ describe('counting a log of JSON lines', () => {
   });
 });
 
+describe('what the requests were for', () => {
+  const none = { discovery: 0, basket: 0, account: 0, checkout: 0, other: 0 };
+
+  test('is counted for each agent, and for every request that names none', () => {
+    const post = (path: string, agent: string) =>
+      line('203.0.113.7', '19/Dec/2026', path, 200, agent).replace('"GET ', '"POST ');
+    const report = count([
+      line('203.0.113.7', '19/Dec/2026', '/', 200, CHATGPT),
+      line('203.0.113.7', '19/Dec/2026', '/en-gb/products/tea?ref=a', 200, CHATGPT),
+      post('/cart/add.js', CHATGPT),
+      line('203.0.113.7', '19/Dec/2026', '/checkout', 403, CHATGPT),
+      line('198.51.100.2', '19/Dec/2026', '/robots.txt', 200, GPTBOT),
+      line('192.0.2.44', '19/Dec/2026', '/warenkorb', 200, PERSON),
+      line('192.0.2.44', '19/Dec/2026', '/account/login', 200, PERSON),
+      // A line with no user-agent names no agent either.
+      '192.0.2.44 - - [19/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 5120',
+      'not a request at all',
+    ]);
+    expect(report.agents.map((agent) => [agent.id, agent.actions])).toEqual([
+      ['chatgpt-user', { ...none, discovery: 2, basket: 1, checkout: 1 }],
+      ['gptbot', { ...none, discovery: 1 }],
+    ]);
+    expect(report.unnamed).toEqual({
+      requests: 3,
+      actions: { ...none, discovery: 1, basket: 1, account: 1 },
+    });
+    // Every line that was read is in exactly one place, under exactly one action.
+    expect(report.agent_requests + report.unnamed.requests).toBe(report.lines - report.unread);
+    for (const { requests, actions } of [...report.agents, report.unnamed]) {
+      expect(Object.values(actions).reduce((sum, n) => sum + n, 0)).toBe(requests);
+    }
+  });
+
+  test('a log of nothing has every count at nought', () => {
+    expect(count([]).unnamed).toEqual({ requests: 0, actions: none });
+  });
+
+  test('is read from JSON lines too: the method and the address apart, or the request whole', () => {
+    const report = count([
+      `{"status":200,"http_user_agent":"${CHATGPT}","request_method":"POST","request_uri":"/cart/add"}`,
+      `{"status":200,"http_user_agent":"${CHATGPT}","request":"GET /checkout HTTP/1.1"}`,
+      JSON.stringify({
+        status: 200,
+        request: { method: 'GET', uri: '/products/tea', headers: { 'User-Agent': [CHATGPT] } },
+      }),
+      `{"EdgeResponseStatus":200,"ClientRequestUserAgent":"${CHATGPT}","ClientRequestMethod":"GET","ClientRequestURI":"/account"}`,
+      // An address with no method, and neither: what the request did is not known.
+      `{"status":200,"http_user_agent":"${CHATGPT}","url":"/products/tea"}`,
+      `{"status":200,"http_user_agent":"${CHATGPT}"}`,
+    ]);
+    expect(report.agents[0]?.actions).toEqual({
+      discovery: 1,
+      basket: 1,
+      account: 1,
+      checkout: 1,
+      other: 2,
+    });
+  });
+
+  test('a request that is not a method and an address is counted as something else', () => {
+    const broken = `203.0.113.7 - - [19/Dec/2026:10:00:00 +0000] "\\x16\\x03" 400 0 "-" "${CHATGPT}"`;
+    expect(count([broken]).agents[0]?.actions).toEqual({ ...none, other: 1 });
+  });
+});
+
 describe('what is not read', () => {
   test('a line in another layout is counted as not read, and is searched for no agent', () => {
     const report = count([

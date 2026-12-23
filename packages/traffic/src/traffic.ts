@@ -4,7 +4,7 @@
  * A store's owner cannot see, from inside a shop's admin, how often AI agents come and how the
  * store answers them. The web server's access log has it: every request with the user-agent the
  * visitor gave. This reads such a log one line at a time and counts, for each agent it knows,
- * the requests, the days it came on, its visits, and how the store answered.
+ * the requests, what they were for, the days it came on, its visits, and how the store answered.
  *
  * Two layouts are read, and a line in neither is counted as not read and left out of every figure:
  *
@@ -28,6 +28,7 @@
  * Nothing here opens a file or a connection: a line goes in, counts come out. No part of a line
  * is kept: an address is turned into a number to tell visits apart, and the number alone is held.
  */
+import { actionOf, TRAFFIC_ACTIONS, type TrafficAction } from './action.ts';
 
 /**
  * What an agent is for:
@@ -67,6 +68,9 @@ export const TRAFFIC_AGENTS: readonly TrafficAgent[] = [
   { id: 'agentrypointbot', token: 'AgentryPointBot', maker: 'AgentryPoint', role: 'test' },
 ];
 
+/** How many requests were for each thing (`actionOf`). Together they are all the requests counted. */
+export type ActionCounts = Record<TrafficAction, number>;
+
 export interface AgentTraffic {
   id: string;
   token: string;
@@ -89,6 +93,8 @@ export interface AgentTraffic {
   failed: number;
   /** Requests with any other status (404 and the like), or a status that could not be read. */
   other: number;
+  /** What its requests were for. */
+  actions: ActionCounts;
 }
 
 export interface TrafficReport {
@@ -109,6 +115,11 @@ export interface TrafficReport {
   agent_requests: number;
   /** The agents that were seen, in the order of `TRAFFIC_AGENTS`. */
   agents: AgentTraffic[];
+  /**
+   * Every other line that was read: people, agents with no name of their own and other machines,
+   * which cannot be told apart, and the lines that carry no user-agent.
+   */
+  unnamed: { requests: number; actions: ActionCounts };
 }
 
 export interface TrafficCounter {
@@ -136,6 +147,8 @@ interface Parsed {
   day: number | null;
   /** The client address, used once to tell visits apart. */
   client: string;
+  /** What the request was for. */
+  action: TrafficAction;
 }
 
 /** A date as a day number and the milliseconds at its start, or null when there is no such day since 2000. */
@@ -158,6 +171,12 @@ function clfTime(text: string): { time: number; day: number } | null {
   const clock = (Number(match[4]) * 60 + Number(match[5])) * 60 + Number(match[6]);
   const offset = (match[7] === '-' ? -1 : 1) * (Number(match[8]) * 60 + Number(match[9])) * 60;
   return { time: found.start + (clock - offset) * 1000, day: found.day };
+}
+
+/** What a request was for, from its first line: `GET /cart HTTP/1.1`. */
+function requested(request: string): TrafficAction {
+  const [method = '', path = ''] = request.split(' ', 2);
+  return actionOf(method, path);
 }
 
 /** The quoted field that opens at `start`, with `\"` inside it read as part of it. */
@@ -200,6 +219,7 @@ function fromText(line: string): Parsed | null {
     time: when?.time ?? null,
     day: when?.day ?? null,
     client,
+    action: requested(request.value),
   };
 }
 
@@ -222,6 +242,8 @@ const TIME_NAMES = [
   'edgestarttimestamp',
 ];
 const CLIENT_NAMES = ['clientip', 'remoteip', 'remoteaddr', 'clientrequestip', 'ip'];
+const METHOD_NAMES = ['method', 'requestmethod', 'httpmethod', 'clientrequestmethod', 'csmethod'];
+const PATH_NAMES = ['uri', 'requesturi', 'clientrequesturi', 'requesturl', 'url', 'requestpath', 'path'];
 
 /** A time as JSON logs write it: a number of seconds (or a finer unit) since 1970, or text. */
 function jsonTime(value: unknown): { time: number; day: number } | null {
@@ -275,12 +297,19 @@ function fromJson(line: string): Parsed | null {
   if (typeof agent !== 'string' && status === null) return null;
   const when = jsonTime(pick(TIME_NAMES));
   const client = pick(CLIENT_NAMES);
+  const method = pick(METHOD_NAMES);
+  const path = pick(PATH_NAMES);
   return {
     agent: typeof agent === 'string' ? agent.toLowerCase() : null,
     status,
     time: when?.time ?? null,
     day: when?.day ?? null,
     client: typeof client === 'string' ? client : '',
+    // The method and the address in fields of their own, or the request's first line in one.
+    action:
+      typeof path !== 'string' && typeof value.request === 'string'
+        ? requested(value.request)
+        : actionOf(typeof method === 'string' ? method : '', typeof path === 'string' ? path : ''),
   };
 }
 
@@ -303,12 +332,17 @@ const dayText = (day: number): string =>
 const dayStart = (day: number): number =>
   Date.UTC(Math.floor(day / 10000), (Math.floor(day / 100) % 100) - 1, day % 100);
 
+const noActions = (): ActionCounts =>
+  Object.fromEntries(TRAFFIC_ACTIONS.map((action) => [action, 0])) as ActionCounts;
+
 /** Start a count. Feed it the log's lines in any order, then ask for the report. */
 export function createTrafficCounter(): TrafficCounter {
   const tokens = TRAFFIC_AGENTS.map((agent) => agent.token.toLowerCase());
   const counts = TRAFFIC_AGENTS.map(() => ({ requests: 0, answered: 0, refused: 0, failed: 0, other: 0 }));
   const visits = TRAFFIC_AGENTS.map(() => new Set<number>());
   const days = TRAFFIC_AGENTS.map(() => new Set<number>());
+  const actions = TRAFFIC_AGENTS.map(noActions);
+  const unnamed = { requests: 0, actions: noActions() };
   let lines = 0;
   let unread = 0;
   let noUserAgent = 0;
@@ -337,15 +371,18 @@ export function createTrafficCounter(): TrafficCounter {
         if (firstTime === null || time < firstTime) firstTime = time;
         if (lastTime === null || time > lastTime) lastTime = time;
       }
-      if (parsed.agent === null) {
-        noUserAgent += 1;
+      const agent = parsed.agent;
+      if (agent === null) noUserAgent += 1;
+      const index = agent === null ? -1 : tokens.findIndex((token) => agent.includes(token));
+      const count = counts[index];
+      const done = actions[index];
+      if (!count || !done) {
+        unnamed.requests += 1;
+        unnamed.actions[parsed.action] += 1;
         return;
       }
-      const agent = parsed.agent;
-      const index = tokens.findIndex((token) => agent.includes(token));
-      const count = counts[index];
-      if (!count) return;
       count.requests += 1;
+      done[parsed.action] += 1;
       visits[index]?.add(visitKey(parsed.client, day));
       if (day !== null) days[index]?.add(day);
       const status = parsed.status;
@@ -369,6 +406,7 @@ export function createTrafficCounter(): TrafficCounter {
           ...count,
           visits: visits[index]?.size ?? 0,
           days: days[index]?.size ?? 0,
+          actions: { ...noActions(), ...actions[index] },
         });
       }
       return {
@@ -385,6 +423,7 @@ export function createTrafficCounter(): TrafficCounter {
           firstTime === null || lastTime === null ? 0 : Math.round((lastTime - firstTime) / 360_000) / 10,
         agent_requests: agents.reduce((sum, agent) => sum + agent.requests, 0),
         agents,
+        unnamed: { requests: unnamed.requests, actions: { ...unnamed.actions } },
       };
     },
   };
