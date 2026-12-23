@@ -50,13 +50,14 @@ and the store's own cart data, never from the agent's word.
 You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
+npm init -y
 npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
 npx agentrypoint doctor
 npx agentrypoint run --demo
 ```
 
 > [!NOTE]
-> Version 0.1.0 is not on npm yet, so the first line installs the package from its
+> Version 0.1.0 is not on npm yet, so `npm install` takes the package from its
 > [release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, every
 > `npx agentrypoint` on this page runs that copy.
 
