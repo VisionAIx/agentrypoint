@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   lint:
     name: Lint and types
@@ -32,13 +36,19 @@ jobs:
       - run: pnpm typecheck
 
   test:
-    name: Tests (${{ matrix.os }})
+    name: Tests (${{ matrix.os }}, ${{ matrix.part.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
+        # The parts do not depend on each other, so they run side by side.
+        part:
+          - { name: harness, run: "--filter @agentrypoint/harness test" }
+          - { name: runner 1 of 2, run: "--filter @agentrypoint/runner exec vitest run --shard=1/2" }
+          - { name: runner 2 of 2, run: "--filter @agentrypoint/runner exec vitest run --shard=2/2" }
+          - { name: the rest, run: "-r --filter !agentrypoint-workspace --filter !@agentrypoint/harness --filter !@agentrypoint/runner test" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +60,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install chromium
-      - run: pnpm test
+      - run: pnpm ${{ matrix.part.run }}
 
   # What a person gets from npm: the packed file, installed in an empty folder, running the demo.
   package:
