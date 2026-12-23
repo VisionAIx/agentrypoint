@@ -55,6 +55,11 @@ function quote(text: string): string {
 /** The one challenge marker that is read from a page's words alone (page-library.ts). */
 const WORDS_ONLY_CHALLENGE = 'human-check';
 
+/** Whether a link goes to another page, and not to a place on this one or to a script. */
+function leadsAway(href: string, from: string): boolean {
+  return /^https?:/i.test(href) && href.split('#')[0] !== from.split('#')[0];
+}
+
 export class Session {
   readonly page: Page;
   readonly journey: Journey;
@@ -64,6 +69,8 @@ export class Session {
   endedBy: EndedBy | null = null;
   /** The model declined the task. */
   refused = false;
+  /** When the action being carried out began. */
+  #actedAt = 0;
   /** The agent could not find an element it needed. */
   missingTarget = false;
 
@@ -222,16 +229,26 @@ export class Session {
     return callPage(this.page, 'find', query);
   }
 
-  /** Wait for the page to come to rest after an action: a navigation, or scripts fetching and redrawing. */
-  async settle(): Promise<void> {
+  /**
+   * Wait for the page to come to rest after an action: a navigation, or scripts fetching and redrawing.
+   *
+   * Quiet is counted from the action, not from the page's last request: a page that has been still for
+   * a minute has not yet shown what the action does. `leads` says the action used a link or a submit
+   * button, which is there to ask for something, so the request is given longer to begin. On a busy
+   * machine it can take a while, and a refusal that comes later would be missing from the step.
+   */
+  async settle(leads = false): Promise<void> {
+    const began = Date.now();
     await this.page.waitForTimeout(120);
     await this.page.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => undefined);
     const deadline = Date.now() + 2500;
     while (Date.now() < deadline) {
       const { inflight, idleMs } = this.#guard.activity;
-      if (inflight === 0 && idleMs >= 250) return;
+      const quietMs = Math.min(idleMs, Date.now() - began);
+      const asked = Date.now() - idleMs >= this.#actedAt;
+      if (inflight === 0 && quietMs >= (leads && !asked ? 1000 : 250)) return;
       // A request that never ends (a stream, a poll) is not worth waiting for.
-      if (idleMs >= 1200) return;
+      if (quietMs >= 1200) return;
       await this.page.waitForTimeout(60);
     }
   }
@@ -302,6 +319,7 @@ export class Session {
   async act(action: AgentAction): Promise<ActResult> {
     // What the page sends while the agent acts is the agent's doing, until a new page loads.
     this.#guard.beginAction();
+    this.#actedAt = Date.now();
     try {
       return await this.#act(action);
     } catch (error) {
@@ -351,7 +369,7 @@ export class Session {
         } finally {
           await handle.dispose().catch(() => undefined);
         }
-        await this.settle();
+        await this.settle(info.submits || leadsAway(info.href, page.url()));
         return this.#afterAction(refusedBefore, target);
       }
 

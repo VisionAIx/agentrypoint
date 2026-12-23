@@ -102,6 +102,16 @@ function startShop(): Promise<typeof shop> {
           ),
         );
       }
+      // A form whose page checks it for a moment before sending it, as a shop's own script often does.
+      if (path === '/presta-spaeter') {
+        return reply.end(
+          page(
+            'Später',
+            `<h1>Später</h1>
+<form method="post" action="/index.php/spaet?fc=module&amp;module=ps_cashondelivery&amp;controller=validation"><button onclick="event.preventDefault(); setTimeout(() => this.form.submit(), 400)">Prüfen und senden</button></form>`,
+          ),
+        );
+      }
       // A page whose own script reads from that address as it loads, with nobody acting on it.
       if (path === '/presta-seite') {
         return reply.end(
@@ -691,6 +701,18 @@ describe('an address that creates an order is never reached, whatever the journe
       }
     },
   );
+
+  test('a form the page sends a moment after the click is refused, and the step says so', async () => {
+    const { records, findings } = await run(null, [
+      { goto: '/presta-spaeter' },
+      { click: 'Prüfen und senden' },
+    ]);
+    expect(sent).toEqual([]);
+    expect(refused(findings)).toEqual([
+      'A request that would create an order was blocked: POST SHOP/index.php/spaet.',
+    ]);
+    expect(outcomes(records)).toEqual(['goto:ok', 'click:blocked']);
+  });
 
   test("the shop's own page reading from it as it loads is not the agent's doing, and goes through", async () => {
     const { records, findings } = await run(null, [{ click: 'Übersicht' }]);
