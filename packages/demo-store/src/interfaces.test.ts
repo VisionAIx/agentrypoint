@@ -459,6 +459,13 @@ describe('a shop whose interfaces disagree on purpose', () => {
     expect(html).toContain(INTERFACE_FAULTS['interface-mismatch'].differs);
   });
 
+  test('its text says where its own UCP profile is, because the one at the root is not its own', async () => {
+    const own = `${SHOP}/.well-known/ucp`;
+    expect(INTERFACE_FAULTS['interface-mismatch'].differs).toContain(` ${own}.`);
+    expect(JSON.stringify(await read(own))).toContain(`${SHOP}/api/ucp/mcp`);
+    expect(JSON.stringify(await read('/.well-known/ucp'))).not.toContain(SHOP);
+  });
+
   /** What every interface of a shop says of every size of every product, in one form. */
   async function everything(shop: string) {
     const said: Record<string, { price: number; available: boolean }> = {};

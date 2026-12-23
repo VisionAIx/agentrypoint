@@ -101,7 +101,7 @@ export const INTERFACE_FAULTS: Record<InterfaceFaultId, { title: string; differs
   'interface-mismatch': {
     title: 'Interfaces that disagree',
     differs:
-      'The purchase works. For the blue cotton t-shirt, the UCP catalogue still gives an old price, and the structured data on the product page says size M is out of stock. The page itself, the basket and the store API are right.',
+      'The purchase works. For the blue cotton t-shirt, the UCP catalogue still gives an old price, and the structured data on the product page says size M is out of stock. The page itself, the basket and the store API are right. Its own UCP profile is at /f/interface-mismatch/.well-known/ucp.',
   },
 };
 
