@@ -5,11 +5,11 @@ export interface RunOptions {
   /** Each run writes to `<outDir>/<run_id>/`: result.json, trace.json, video.webm, step-001.jpg ... */
   outDir: string;
   env: Record<string, string | undefined>;
-  /** Where the run comes from, for example `local` or `datacentre:railway`. Defaults to `local`. */
+  /** Where the run comes from, for example `local` or `datacentre:london`. Defaults to `local`. */
   origin?: string;
   headed?: boolean;
   allowLocalhost?: boolean;
-  /** Point every model call at another address with another key. The cloud uses this for its model proxy. */
+  /** Point every model call at another address with another key, such as a model proxy. */
   modelOverride?: { baseUrl: string; apiKey: string };
   onEvent?: (event: RunEvent) => void;
   /**

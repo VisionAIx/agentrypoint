@@ -54,7 +54,7 @@ const MINI_PAGE = `<!doctype html><title>Socks</title><body><main><h1>Socks</h1>
 <h2>You may also like</h2><ul><li>Socks<br>Size L</li></ul>
 <div class="drawer"><h2>Your cart (2)</h2><ul><li>Medium T-shirt<br>Size M</li><li>Men's Jacket<br>Size L</li></ul></div></main>`;
 /**
- * Basket pages built of blocks, each with a Canvas Tote in size M. The first five are a reviewer's:
+ * Basket pages built of blocks, each with a Canvas Tote in size M. The first five are
  * a breadcrumb list above the basket, option rows of one class, the size on its own line, the size
  * on the same line, and a table row. Then a price and the size split over lines, and a list item
  * with a description between the name and the size.

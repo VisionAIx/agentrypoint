@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { JourneyValidationError, journeyJsonSchema, parseJourney, validateJourney } from './journey.ts';
 
-/** The example from the owner's source plan, word for word. */
-const PLAN_EXAMPLE = `
+/** A whole journey file, as somebody might write it. */
+const WHOLE_JOURNEY = `
 name: buy-a-blue-tshirt
 site: https://example-store.com
 goal: Add a blue t-shirt in size M to the basket and reach the payment page.
@@ -34,8 +34,8 @@ function issuePaths(input: unknown): string[] {
 }
 
 describe('parseJourney', () => {
-  test("parses the source plan's example", () => {
-    const journey = parseJourney(PLAN_EXAMPLE);
+  test('parses a whole journey', () => {
+    const journey = parseJourney(WHOLE_JOURNEY);
     expect(journey.name).toBe('buy-a-blue-tshirt');
     expect(journey.runs).toBe(5);
     expect(journey.stop_before).toBe('payment');
@@ -51,7 +51,7 @@ describe('parseJourney', () => {
   });
 
   test('throws one error listing every problem with its path', () => {
-    const bad = PLAN_EXAMPLE.replace('runs: 5', 'runs: 0').replace(
+    const bad = WHOLE_JOURNEY.replace('runs: 5', 'runs: 0').replace(
       'harness: playwright',
       'harness: telepathy',
     );

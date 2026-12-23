@@ -224,8 +224,8 @@ function startShop(): Promise<typeof shop> {
       if (path === '/checkout/') {
         return reply.end(page('Versand', '<h1>Versandadresse</h1><a href="/">Start</a>'));
       }
-      // Magento 2's basket buttons where only the exclusions tell them from its place-order button
-      // (the round-2 reviewer's probe): each has that button's classes, the first two sit in a
+      // Magento 2's basket buttons where only the exclusions tell them from its place-order button:
+      // each has that button's classes, the first two sit in a
       // payment method's box, and the third is bound to `placeOrder`.
       if (path === '/m2/probe') {
         return reply.end(

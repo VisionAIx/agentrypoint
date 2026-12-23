@@ -468,8 +468,8 @@ describe("the caller is told which process is a run's browser", () => {
 
   /**
    * A browser that is ended while its run is still starting: the run ends at once, as an engine
-   * fault that says so, and does not wait for the journey's time limit. The cloud worker sorts this
-   * fault as the browser failing by the words "browser closed", so they are pinned here.
+   * fault that says so, and does not wait for the journey's time limit. A caller can tell this fault by
+   * the words "browser closed", so they are pinned here.
    */
   const ENDED_WHILE_STARTING = { ...NO_VERDICT, error: 'The browser closed while the run was starting.' };
 
@@ -1299,7 +1299,7 @@ describe('a step that throws is an error result, never an unhandled rejection', 
     }
   });
 
-  // What a refused model call leaves in a run's result: the cloud matches its faults on this text.
+  // What a refused model call leaves in a run's result: a caller can match its faults on this text.
   test.each<[number, string]>([
     [401, 'The model call failed: The openai provider rejected the key.'],
     [

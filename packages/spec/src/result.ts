@@ -146,7 +146,7 @@ export interface RunResult {
   journey: string;
   site: string;
   agent: AgentIdentity;
-  /** Where the run came from, e.g. `local` or `datacentre:railway`. */
+  /** Where the run came from, e.g. `local` or `datacentre:london`. */
   origin: string;
   status: 'passed' | 'failed' | 'error';
   ended_by: EndedBy;

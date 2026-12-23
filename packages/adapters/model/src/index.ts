@@ -54,7 +54,7 @@ export function createModelClientWithTuning(
   return createOpenAiClient(ref, provider, model, endpoint, tuning);
 }
 
-/** `ref` is `provider/model`. `override` is how the cloud points every call at its model proxy. */
+/** `ref` is `provider/model`. `override` sends every call to another address, such as a model proxy. */
 export function createModelClient(
   ref: string,
   env: Record<string, string | undefined>,
