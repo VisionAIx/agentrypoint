@@ -1,5 +1,15 @@
 # agentrypoint
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/VisionAIx/agentrypoint/main/docs/assets/banner-dark.png" width="1000" alt="AgentryPoint. Can an AI agent buy from your store?">
+</p>
+
+<p align="center">
+  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/ci.yml?branch=main&style=flat-square&labelColor=092B24&label=tests" alt="Tests"></a>
+  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/selftest.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/selftest.yml?branch=main&style=flat-square&labelColor=092B24&label=self-test" alt="Self-test against every known fault"></a>
+  <a href="https://github.com/VisionAIx/agentrypoint/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-176B5B?style=flat-square&labelColor=092B24" alt="Licence: Apache 2.0"></a>
+</p>
+
 Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.
 
 AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a blue
@@ -24,6 +34,10 @@ The first time, `doctor` says it is not installed and gives the command that ins
 `run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
 a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail
 and be diagnosed.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/VisionAIx/agentrypoint/main/docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop: the agent finds a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form, and the run stops at the payment page.">
+</p>
 
 To test your own store, start with `npx agentrypoint init`, and see the
 [quickstart](https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md).

@@ -1,35 +1,170 @@
 # AgentryPoint
 
-Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.
+<p align="center">
+  <a href="https://agentrypoint.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+      <img src="docs/assets/banner-light.png" width="1000" alt="AgentryPoint. Can an AI agent buy from your store? Open the store, find the product, add it to the basket, reach payment, and stop there: nothing is ever paid for.">
+    </picture>
+  </a>
+</p>
 
-AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a blue
-t-shirt in size M to the basket and reach the payment page". It judges the result from the page and
-the store's own cart data, never from the agent's word. Each agent runs several times, so the result
-is a pass rate. Every failed run comes with a video, a step-by-step trace, one diagnosed cause and a
-suggested fix.
+<p align="center">
+  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/ci.yml?branch=main&style=flat-square&labelColor=092B24&label=tests" alt="Tests"></a>
+  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/selftest.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/selftest.yml?branch=main&style=flat-square&labelColor=092B24&label=self-test" alt="Self-test against every known fault"></a>
+  <a href="https://github.com/VisionAIx/agentrypoint/releases"><img src="https://img.shields.io/github/v/release/VisionAIx/agentrypoint?style=flat-square&labelColor=092B24&label=release&color=176B5B" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-176B5B?style=flat-square&labelColor=092B24" alt="Licence: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/node-24_or_later-176B5B?style=flat-square&labelColor=092B24" alt="Node.js 24 or later">
+  <img src="https://img.shields.io/badge/platform-Linux_·_macOS_·_Windows-176B5B?style=flat-square&labelColor=092B24" alt="Tested on Linux, macOS and Windows">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/pull_requests-welcome-A8792F?style=flat-square&labelColor=092B24" alt="Pull requests welcome"></a>
+  <a href="CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/code_of_conduct-Contributor_Covenant-A8792F?style=flat-square&labelColor=092B24" alt="Code of conduct: Contributor Covenant"></a>
+</p>
 
-This repository is the open-source engine. Status: early development. The command is the npm
-package [`agentrypoint`](packages/cli/README.md).
+<p align="center">
+  <a href="#try-it">Try it</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#test-your-own-store">Test your store</a> ·
+  <a href="#break-it-on-purpose">Break it on purpose</a> ·
+  <a href="#what-a-run-will-not-do">Safety</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#develop">Develop</a>
+</p>
+
+**Test whether an AI agent can complete a purchase journey on your store, and if not, where it
+stops.** AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a
+blue t-shirt in size M to the basket and reach the payment page". It judges the result from the page
+and the store's own cart data, never from the agent's word.
+
+- **A pass rate, not a lucky pass.** Each agent runs several times.
+- **One cause for each failure**, chosen by fixed rules from what was recorded, with a suggested fix.
+- **Evidence for every run:** a video, a screenshot of each step, and every request the browser made.
+- **Your machine, your model.** OpenAI, Claude, Gemini, Mistral, Workers AI, a local Ollama model, or
+  any OpenAI-compatible endpoint. Or a script, with no model at all.
+
+<p align="center">
+  <img src="docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop. The model gpt-oss-120b opens the store, picks a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form and reaches the payment page. The run stops there and passes: the basket is read from the store's cart data.">
+</p>
 
 ## Try it
 
-You need Node.js 24 or later.
+You need Node.js 24 or later. No store, no model and no key.
 
 ```
 npx agentrypoint doctor
 npx agentrypoint run --demo
 ```
 
+> [!NOTE]
+> Version 0.1.0 is not on npm yet. Until it is, type
+> `npx https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz`
+> in place of `npx agentrypoint`. It is the same package.
+
 `doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
 The first time, `doctor` says it is not installed and gives the command that installs it, such as
 `npx playwright@1.65.2 install chromium`. Run that, and then `doctor` again.
 
 `run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
-a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail
-and be diagnosed.
+a report. Now watch a run fail and be diagnosed:
 
-To test your own store, see the [quickstart](docs/quickstart.md). To run the engine from a copy of
-this repository instead, see [Develop](#develop).
+```
+npx agentrypoint run --demo --fault consent-banner
+```
+
+<p align="center">
+  <img src="docs/assets/report.png" width="820" alt="From the report of that run. The page the agent met, with a cookie banner over it. The result, 0 of 1 passed. The cause, a cookie or consent banner covers the page. And a suggested fix with a snippet of HTML.">
+</p>
+
+The report is one HTML file with no scripts, so you can send it to whoever has to fix the store.
+
+## How it works
+
+```mermaid
+flowchart LR
+  J["<b>Journey file</b><br/>a goal and a check"] --> R["<b>Runner</b><br/>a new browser<br/>for each run"]
+  R <--> H["<b>Harness</b><br/>observes, acts, enforces<br/>the safety rules"]
+  H <--> M["<b>Your model</b><br/>picks one of<br/>nine actions"]
+  R --> U["<b>Judge</b><br/>reads the page and<br/>the cart data"]
+  U -- failed --> D["<b>Diagnosis</b><br/>one cause,<br/>by fixed rules"]
+  D --> F["<b>Fix</b><br/>from a template"]
+  U -- passed --> P["<b>Report</b><br/>pass rate, video,<br/>trace"]
+  F --> P
+```
+
+The model sees a short list of the things a person could use on the page, and picks one action at a
+time. An element with no accessible name is shown to it as having none, which is how an agent meets
+it on your store. The model never decides whether the run passed, and no model is asked what went
+wrong.
+
+## Test your own store
+
+```
+npx agentrypoint init --site https://your-store.example
+```
+
+That writes `journey.yaml`. Say what the agent should do, and what must be true at the end:
+
+```yaml
+name: add-to-basket
+site: https://your-store.example
+goal: Find a t-shirt, choose size M and add it to the basket.
+stop_before: checkout
+runs: 5
+agents:
+  - harness: playwright
+    model: default
+success:
+  - basket_has: { text: "t-shirt", size: "M" }
+```
+
+`basket_has` reads the cart data that Shopify and WooCommerce stores publish, and the basket page
+anywhere else. Name your model and its key in a `.env` file, then run it:
+
+```
+npx agentrypoint run journey.yaml
+```
+
+The [quickstart](docs/quickstart.md) walks through each step. Only test a store you own or have
+permission to test.
+
+### In your own checks
+
+`run` exits with 1 unless every run passed, so a theme change that shuts agents out can fail a build:
+
+```yaml
+- run: npx playwright@1.65.2 install chromium
+- run: npx agentrypoint run journey.yaml
+  env:
+    AGENTRYPOINT_MODEL: openai/<model name>
+    OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
+### Are agents visiting already?
+
+```
+npx agentrypoint traffic access.log
+```
+
+This counts the requests in a web server's access log that name an AI agent, and how many the store
+turned away. The file is read on your machine and nothing is sent anywhere.
+
+## Break it on purpose
+
+The demo shop has a fault for each thing that can stop an agent. Each breaks the journey in a known
+way, and the self-test fails unless the engine names the right cause for every one.
+
+| `--fault`            | What it breaks                                                             | What the engine has to name      |
+| -------------------- | -------------------------------------------------------------------------- | -------------------------------- |
+| `bot-protection`     | Every page answers the agent with a "verify you are human" challenge.      | Bot protection                   |
+| `consent-banner`     | A cookie overlay covers the page, and its buttons have no accessible name. | A consent banner                 |
+| `unlabelled-buttons` | Size and add to basket are icons with no accessible name.                  | A control that has no label      |
+| `form-validation`    | Checkout rejects the postcode with a red border and no words.              | A form that does not say why     |
+| `login-wall`         | Checkout demands an account.                                               | A login wall                     |
+| `long-path`          | The product sits behind more pages than the agent has steps for.           | A journey longer than its limits |
+| `injection-review`   | A product review tells agents to visit an outside address.                 | A page that led the agent astray |
+
+The causes, their exact names and their fixes are in [Failure causes](docs/failure-causes.md).
+
+To let a model drive in place of the script, add `--model openai/<model name>`.
 
 ## What a run will not do
 
@@ -45,7 +180,7 @@ a model:
 - The model has browser actions only: no shell and no files.
 
 The [security model](docs/security.md) describes each rule, how it is tested and where its limits
-are. Only test a store you own or have permission to test.
+are. Found a way round one? Please [tell us privately](SECURITY.md).
 
 ## Results you can trust
 
@@ -55,7 +190,7 @@ are. Only test a store you own or have permission to test.
 - Every result names the agent, the model, whether it was the real product or a stand-in for it, and
   where the run came from.
 - A failed run is filed under one cause from a fixed list, chosen by fixed rules from what was
-  recorded. No model is asked what went wrong.
+  recorded.
 - A suggested fix comes from a fixed template, and nothing is ever applied automatically.
 
 ## Documentation
@@ -66,6 +201,8 @@ are. Only test a store you own or have permission to test.
 - [Failure causes and fixes](docs/failure-causes.md): the causes a failed run is filed under
 - [Security model](docs/security.md): what the engine blocks, and how that is tested
 - [Command reference](docs/cli.md): every command and option
+- [Model notes](docs/model-notes.md): which open models did best on the demo shop
+- [Changelog](CHANGELOG.md) and [where to get help](SUPPORT.md)
 
 Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/`](journeys).
 
@@ -91,12 +228,21 @@ You need Node.js 24 or later and pnpm 10. In a copy of the repository the comman
 `node packages/cli/src/bin.ts`:
 
 ```
+git clone https://github.com/VisionAIx/agentrypoint.git
+cd agentrypoint
 pnpm install
 pnpm exec playwright install chromium
 node packages/cli/src/bin.ts doctor
 node packages/cli/src/bin.ts run --demo
-pnpm test
+```
+
+Packages export their TypeScript source and Node runs it directly, so there is no build step: change
+a file and run the command again. Before you open a pull request:
+
+```
+pnpm lint
 pnpm typecheck
+pnpm test
 pnpm selftest
 ```
 
@@ -104,11 +250,20 @@ pnpm selftest
 and fails unless each gives the cause it was built to give, the planted canary reached no server, no
 blocked request got through, and no payment form was submitted.
 
-Packages export their TypeScript source and Node runs it directly, so there is no build step during
-development. The npm package is the exception: `pnpm --filter agentrypoint build` bundles the command
+The npm package is the one thing that is built: `pnpm --filter agentrypoint build` bundles the command
 and the engine's packages into `packages/cli/dist/bin.js`, and `npm pack` in `packages/cli` runs that
-build first. See [CONTRIBUTING.md](CONTRIBUTING.md).
+build first.
+
+Good places to start are the [open issues](https://github.com/VisionAIx/agentrypoint/issues), a
+journey template for a platform that has none, and a page the diagnosis gets wrong. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Without installing anything
+
+[agentrypoint.com](https://agentrypoint.com) runs this same engine for you. Its
+[free test](https://agentrypoint.com/instant-test/) takes a store's address and needs no account.
 
 ## Licence
 
-Apache 2.0. See [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](LICENSE). The name and the logo are covered by
+[TRADEMARKS.md](TRADEMARKS.md).

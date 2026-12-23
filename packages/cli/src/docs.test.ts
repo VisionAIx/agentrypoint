@@ -874,13 +874,25 @@ describe('the documents', () => {
     for (const name of ['quickstart.md', ...READMES]) expect(raw(name), name).toContain(command);
   });
 
-  test('prose is wrapped: no line outside a table or a code block runs past 110 characters', () => {
+  test('the command that installs Chromium in a copy of the repository installs the build a run starts', () => {
+    // `pnpm exec playwright` at the root runs the root's own Playwright. Without one it falls through to
+    // whatever version the machine has, which downloads another browser build.
+    const at = (...path: string[]) => JSON.parse(read(join(ROOT, ...path, 'package.json')));
+    expect(at().devDependencies.playwright).toBe(at('packages', 'runner').dependencies.playwright);
+    for (const name of ['../README.md', '../CONTRIBUTING.md', 'quickstart.md']) {
+      expect(raw(name), name).toContain('pnpm exec playwright install chromium');
+    }
+  });
+
+  test('prose is wrapped: no line outside a table, a code block or a tag runs past 110 characters', () => {
     for (const name of [...NAMES, ...READMES]) {
       let code = false;
       for (const [index, line] of raw(name).split(/\r?\n/).entries()) {
         if (/^\s*```/.test(line)) code = !code;
         if (code || /^\s*\|/.test(line)) continue;
-        expect(line.length, `${name}:${index + 1}`).toBeLessThanOrEqual(110);
+        // An address inside a tag cannot be wrapped. The words between tags are held to the rule.
+        const prose = line.replace(/<[^>]*>/g, '');
+        expect(prose.length, `${name}:${index + 1}`).toBeLessThanOrEqual(110);
       }
     }
   });

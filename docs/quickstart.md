@@ -17,6 +17,10 @@ The command is the npm package `agentrypoint`. `npx agentrypoint` fetches it the
 used, so there is nothing to install first. To keep it with a project instead, run
 `npm install agentrypoint` there and use `npx agentrypoint` in that folder.
 
+> Version 0.1.0 is not on npm yet. Until it is, type
+> `npx https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz`
+> in place of `npx agentrypoint`. It is the same package.
+
 Runs are made in Chromium, which is a separate download, made once. The next step says whether it
 is there, and if not, gives the command that installs it.
 
