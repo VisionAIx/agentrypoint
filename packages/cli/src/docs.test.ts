@@ -87,6 +87,7 @@ const NAMES = [
   'failure-causes.md',
   'security.md',
   'cli.md',
+  'method.md',
 ];
 /** The two front pages, as paths from `docs/`: the repository's, and the npm package's. */
 const READMES = ['../README.md', '../packages/cli/README.md'];

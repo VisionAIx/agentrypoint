@@ -77,6 +77,16 @@ describe('suggestFix', () => {
     expect(woo).toContain('“Allow customers to place orders without an account”');
   });
 
+  // Wordfence's own interface (version 9.2.1, read on 2026-12-23) has one allow list for visitors,
+  // "Allowlisted IP addresses that bypass all rules", and uses a user agent only to block. An agent
+  // publishes a name, not an address range, so that list cannot let it in.
+  it('the WooCommerce bot fix does not send an owner to an allow list that takes only IP addresses', () => {
+    const text = suggestFix('bot_protection', signals('woocommerce')).summary;
+    expect(text).not.toContain('the allow-list in Wordfence');
+    expect(text).toContain('takes only IP addresses');
+    expect(text).toContain('Keep bot protection on');
+  });
+
   it("the Shopify bot fix does not speak for Shopify's own protection", () => {
     const text = suggestFix('bot_protection', signals('shopify')).summary;
     expect(text).not.toMatch(/cannot be (switched|turned) off|Shopify manages|Shopify Support/);

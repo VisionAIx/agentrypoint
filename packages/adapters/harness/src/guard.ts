@@ -239,6 +239,8 @@ export class Guard {
   readonly statuses: number[] = [];
   /** Bot-challenge signatures seen in answer headers. */
   readonly markers = new Set<string>();
+  /** Whether AWS WAF answered a page with its CAPTCHA action, which no later page takes back. */
+  #wafCaptcha = false;
   /** Why each refused top-level navigation or new window was refused, in order. The session reads it after an action. */
   readonly refusedNavigations: string[] = [];
   /** Set by the session after each look at the page: the page is the payment step. */
@@ -958,6 +960,14 @@ export class Guard {
     if (this.statuses.length < MAX_STATUSES) this.statuses.push(status);
     const headers = response.headers();
     if (headers['cf-mitigated'] === 'challenge') this.markers.add('cloudflare-challenge');
+    // AWS WAF names its own action on the answer. Its CAPTCHA action is a puzzle for a person, so an
+    // agent that met one was stopped by it. Its Challenge action is a script that a browser may pass
+    // unseen, so that mark is held only while the latest page still carries it: a challenge the
+    // browser passed is not the reason a later page failed.
+    const waf = headers['x-amzn-waf-action'];
+    if (waf === 'captcha') this.#wafCaptcha = true;
+    if (waf === 'captcha' || waf === 'challenge') this.markers.add('aws-waf-challenge');
+    else if (!this.#wafCaptcha) this.markers.delete('aws-waf-challenge');
     if (status === 403 || status === 429) {
       if (headers['x-datadome'] || headers['x-dd-b']) this.markers.add('datadome-challenge');
       if (/akamaighost/i.test(headers.server ?? '')) this.markers.add('akamai-block');

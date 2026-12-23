@@ -45,7 +45,7 @@ const TEMPLATES: Record<FailureCause, Record<Platform, Template>> = {
     woocommerce: {
       title: 'Allow identified agents in your security plugin or firewall',
       summary:
-        'Keep bot protection on, and add an allow rule for identified agents such as AgentryPointBot in your firewall, CDN or security plugin (for example the allow-list in Wordfence, or a Cloudflare rule), so that legitimate shoppers using an agent are not challenged.',
+        'Keep bot protection on, and add an allow rule for identified agents such as AgentryPointBot in the firewall or CDN in front of the store (a Cloudflare rule, for example), so that legitimate shoppers using an agent are not challenged. A security plugin whose allow list takes only IP addresses, as the one in Wordfence does, cannot let an agent in by its name.',
       snippet: { language: 'text', code: RULE_EXPRESSION },
     },
     generic: {

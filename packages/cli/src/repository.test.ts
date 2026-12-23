@@ -24,6 +24,7 @@ const DOCUMENTS = [
   'docs/cli.md',
   'docs/failure-causes.md',
   'docs/journey-format.md',
+  'docs/method.md',
   'docs/model-notes.md',
   'docs/quickstart.md',
   'docs/security.md',

@@ -203,6 +203,7 @@ are. Found a way round one? Please [tell us privately](SECURITY.md).
 - [Agents and models](docs/agents-and-models.md): harnesses, profiles and model providers
 - [Failure causes and fixes](docs/failure-causes.md): the causes a failed run is filed under
 - [Security model](docs/security.md): what the engine blocks, and how that is tested
+- [Method](docs/method.md): what a result measures, how it is judged and counted, and what is not tested
 - [Command reference](docs/cli.md): every command and option
 - [Model notes](docs/model-notes.md): which open models did best on the demo shop
 - [Changelog](CHANGELOG.md) and [where to get help](SUPPORT.md)

@@ -16,6 +16,22 @@ the journey file format or the command's options; this page will say so.
   focus is not moved. It says what the markup shows and is not a statement about any accessibility
   standard: a member of an arrow-key group, a card with a link inside it and a custom element that
   draws its own inside are all taken to be reachable.
+- **Four more protection products are recognised by their own marks.** A run's
+  `challenge_markers` can now hold `aws-waf-challenge` (the `x-amzn-waf-action` header AWS WAF
+  puts on its CAPTCHA and Challenge answers), `imperva-block` (the frame its block page loads
+  from its own resource path), `sucuri-block` (its block page's title, or its Block ID and Block
+  reason lines beside its name) and `wordfence-block` (the closing lines of its block pages, in
+  English). HUMAN's challenge is also recognised by its challenge script's address. Words alone
+  count only on a short page, so a help article about one of these products is not a block.
+
+### Changed
+
+- **A challenge the browser passed is not held against the pages after it.** AWS WAF's Challenge
+  action is a script that a browser can pass without anyone seeing it, so its mark stays only
+  while the latest page still carries it. Its CAPTCHA action stays for the whole run.
+- **The WooCommerce fix for bot protection no longer points at Wordfence's allow list.** That list
+  takes IP addresses, and an agent publishes a name, so the fix now says where a rule by name can
+  be made and that such a plugin cannot let an agent in by its name.
 
 ### Fixed
 
