@@ -24,9 +24,6 @@ runs/
 test-results/
 playwright-report/
 
-# tools
-.superpowers/
-supabase/.temp/
-supabase/.branches/
+# the system's own files
 .DS_Store
 Thumbs.db
