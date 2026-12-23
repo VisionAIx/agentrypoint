@@ -163,10 +163,10 @@ const BASKET_PATH = /\/wc\/store\/(?:v\/)?batch\//;
 /** The settings in which platforms put the page or the action itself, with `_` and `.` as `-`. */
 const SETTINGS = new Set([
   ...['wc-ajax', 'rest-route', 'controller', 'route', 'main-page', 'dispatch', 'target'],
-  ...['view', 'task', 'action', 'page'],
+  ...['view', 'task', 'action', 'page', 'pagename'],
 ]);
-/** Settings that say by their name alone that an order is being made. */
-const BUYING_SETTING = /^(?:checkout|payfororder)$|processcheckout|placeorder/;
+/** Settings that say by their name alone that an order is being made, or paid for. */
+const BUYING_SETTING = /^(?:checkout|payfororder|orderpay|orderreceived)$|processcheckout|placeorder/;
 
 const LOCALE = /^[a-z]{2}(?:-[a-z]{2})?$/;
 /** A file that a page loads. */
@@ -358,7 +358,8 @@ function purposeOfPath(raw: string, reads: boolean): { purpose: Purpose; isFile:
         let parts = list.map(partOf);
         // `/pa-go` has the form of a locale, and is a word for paying.
         if (LOCALE.test(parts[0]?.text ?? '') && !purposeOf(parts.slice(0, 1), reads)) parts = parts.slice(1);
-        const file = (list.at(-1) ?? '').split('\0', 1)[0]?.trim() ?? '';
+        // Up to a path parameter: `/checkout;x.css` is the checkout to a server that cuts there.
+        const file = (list.at(-1) ?? '').split(/[\0;]/, 1)[0]?.trim() ?? '';
         if (reads && ASSET.test(file) && !PROGRAM.test(path)) {
           // Shopify's data has the ending of a script: /cart.js, /cart/add.js, /products/<handle>.js.
           const isData = parts[0]?.name === 'cart' || list.at(-2) === 'products';

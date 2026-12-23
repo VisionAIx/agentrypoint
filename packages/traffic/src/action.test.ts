@@ -424,6 +424,31 @@ describe('a purchase is not taken for something milder', () => {
     ]);
   });
 
+  test('when a path parameter makes it look like a file', () => {
+    expectAll('checkout', [
+      'GET /checkout;x.css',
+      'GET /checkout/placeOrder;x.css',
+      'GET /checkout;a=1;b.js',
+      'GET /checkout%3Bx.css',
+    ]);
+    expectAll('account', ['GET /account;x.css']);
+    // And a file is still one with a parameter behind it.
+    expectAll('other', ['GET /theme.css;jsessionid=AB12', 'GET /checkout/theme.css;v=2']);
+  });
+
+  test('when a setting names the page, or an order that waits to be paid for', () => {
+    expectAll('checkout', [
+      'POST /?pagename=checkout',
+      'GET /index.php?pagename=checkout',
+      'POST /?page_id=7&order-pay=512',
+      'GET /?page_id=7&order-pay=512&pay_for_order=true',
+      'GET /?page_id=7&order-received=512',
+      'POST /?page_id=7&order%2Dpay=512',
+    ]);
+    expectAll('discovery', ['GET /?pagename=about', 'GET /?page_id=7']);
+    expectAll('basket', ['GET /?pagename=cart']);
+  });
+
   test('when a mark that a server takes out is in a word, or hides it as something else', () => {
     expectAll('checkout', [
       'POST /check%5C0out',

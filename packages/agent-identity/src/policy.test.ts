@@ -167,6 +167,9 @@ describe('the starting policy', () => {
       'GET /module/ps_cashondelivery/validation',
       'POST /?wc-ajax=add_to_cart&wc-ajax=checkout',
       'POST /checkout/..;/products/tea',
+      'GET /checkout/placeOrder;x.css',
+      'POST /?pagename=checkout',
+      'POST /?page_id=7&order-pay=512',
     ]) {
       expect(of('unverified', classifyAction(...parts(request))), request).toBe('deny');
     }
