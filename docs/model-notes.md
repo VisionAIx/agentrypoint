@@ -94,10 +94,10 @@ passes in 5 runs of the fault-free demo journey), and GLM 5.3 had its first comp
 - **Engine.** Commit `7da3857`, Node.js 24.21.0, Chromium 159.
 - **Account.** Workers Paid. GLM 5.3 was accepted.
 
-| Model on 10 December | Reference                                  | Passed | Failed | Not completed | Pass rate                   | Median steps | Median seconds | Tokens | Neurons per completed run |
-| -------------------- | ------------------------------------------ | ------ | ------ | ------------- | --------------------------- | ------------ | -------------- | ------ | ------------------------- |
-| gpt-oss-120b, again  | `workers-ai/@cf/openai/gpt-oss-120b`       | 5      | 0      | 0             | 5 of 5                      | 10           | 25.2           | 57,223 | 405                       |
-| GLM 5.3, first run   | `workers-ai/@cf/zai-org/glm-5.3`           | 1      | 0      | 0             | 1 of 1 (four runs not made) | 10           | 13.5           | 14,315 | 2,070                     |
+| Model on 10 December | Reference                            | Passed | Failed | Not completed | Pass rate                   | Median steps | Median seconds | Tokens | Neurons per completed run |
+| -------------------- | ------------------------------------ | ------ | ------ | ------------- | --------------------------- | ------------ | -------------- | ------ | ------------------------- |
+| gpt-oss-120b, again  | `workers-ai/@cf/openai/gpt-oss-120b` | 5      | 0      | 0             | 5 of 5                      | 10           | 25.2           | 57,223 | 405                       |
+| GLM 5.3, first run   | `workers-ai/@cf/zai-org/glm-5.3`     | 1      | 0      | 0             | 1 of 1 (four runs not made) | 10           | 13.5           | 14,315 | 2,070                     |
 
 - **gpt-oss-120b** passed 5 of 5 again, on a newer engine. It clears the bar for real stores.
 - **GLM 5.3** passed its one run in about half the time gpt-oss-120b took, at about five times the

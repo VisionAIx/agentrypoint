@@ -124,7 +124,10 @@ const domainSchema = z
 export const journeySchema = z.strictObject({
   name: z
     .string()
-    .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, 'must be lower-case letters, digits and hyphens, starting with a letter or digit'),
+    .regex(
+      /^[a-z0-9][a-z0-9-]{0,62}$/,
+      'must be lower-case letters, digits and hyphens, starting with a letter or digit',
+    ),
   site: siteSchema,
   goal: z.string().min(1).max(1000),
   stop_before: z.enum(['payment', 'checkout', 'basket']).nullable().default(JOURNEY_DEFAULTS.stop_before),

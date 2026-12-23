@@ -40,7 +40,10 @@ describe('parseJourney', () => {
     expect(journey.runs).toBe(5);
     expect(journey.stop_before).toBe('payment');
     expect(journey.agents).toEqual([{ harness: 'playwright', model: 'any-openai-compatible' }]);
-    expect(journey.success).toEqual([{ url_contains: '/checkout' }, { basket_has: { text: 'blue', size: 'M' } }]);
+    expect(journey.success).toEqual([
+      { url_contains: '/checkout' },
+      { basket_has: { text: 'blue', size: 'M' } },
+    ]);
     expect(journey.limits).toEqual({ max_steps: 40, timeout_seconds: 300 });
     // defaults the example does not state
     expect(journey.allow_domains).toEqual([]);
@@ -48,7 +51,10 @@ describe('parseJourney', () => {
   });
 
   test('throws one error listing every problem with its path', () => {
-    const bad = PLAN_EXAMPLE.replace('runs: 5', 'runs: 0').replace('harness: playwright', 'harness: telepathy');
+    const bad = PLAN_EXAMPLE.replace('runs: 5', 'runs: 0').replace(
+      'harness: playwright',
+      'harness: telepathy',
+    );
     let caught: unknown;
     try {
       parseJourney(bad);
@@ -105,7 +111,11 @@ describe('validateJourney', () => {
     ['an empty goal', { goal: '' }, 'goal'],
     ['a step limit of 0', { limits: { max_steps: 0 } }, 'limits.max_steps'],
     ['a timeout under ten seconds', { limits: { timeout_seconds: 5 } }, 'limits.timeout_seconds'],
-    ['an allow_domains entry with a scheme', { allow_domains: ['https://cdn.example.com'] }, 'allow_domains.0'],
+    [
+      'an allow_domains entry with a scheme',
+      { allow_domains: ['https://cdn.example.com'] },
+      'allow_domains.0',
+    ],
     ['an unknown mode', { mode: 'chaos' }, 'mode'],
   ])('rejects %s', (_label, override, expectedPath) => {
     expect(issuePaths({ ...MINIMAL, ...override })).toContain(expectedPath);
