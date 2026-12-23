@@ -689,8 +689,12 @@ form.addEventListener('submit', (e) => { e.preventDefault(); form.submit(); setT
         return true;
       },
     });
-    await buy(made);
-    expect(made.orders()).toBe(1);
+    const report = await buy(made);
+    // The second makes the browser drop the first. One that had not left by then never does, and what is
+    // counted as gone is not let through again: then there is no order, and the purchase has not passed.
+    expect(made.orders()).toBeLessThanOrEqual(1);
+    expect(report.passed && made.orders() === 0).toBe(false);
+    expect(report.held_back.map((held) => held.why)).toContain('sent_already');
   });
 
   test('a script that sends the order again each time it is not answered as it likes', async () => {

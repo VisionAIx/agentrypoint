@@ -252,6 +252,9 @@ that disappears or runs out in between is refused.
   one press with two different requests, or with messages over a WebSocket, can still place two test
   orders. So can one whose connection breaks while something else is on its way: the browser may then
   send a request again by itself.
+- **A page that sends its order form twice for one press can come out as `failed`.** The second makes the
+  browser drop the first. If that one had not left yet, the store gets no order, and the second is held
+  back as a repeat. The page should send its form once.
 - **A page that shows its order's number before the press, or loads the same address again to see
   whether the order is ready, comes out as `failed`.** The number must be new, and the second visit is
   not let through.
