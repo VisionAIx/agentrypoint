@@ -1,4 +1,10 @@
-import { FAILURE_CAUSES, type FailureCause, type Fix, type RunSignals } from '@agentrypoint/spec';
+import {
+  dropTrailing,
+  FAILURE_CAUSES,
+  type FailureCause,
+  type Fix,
+  type RunSignals,
+} from '@agentrypoint/spec';
 
 type Platform = Fix['platform'];
 type Snippet = Fix['snippet'];
@@ -196,7 +202,7 @@ const TEMPLATES: Record<FailureCause, Record<Platform, Template>> = {
 /** Every http(s) address and every script tag in the snippet, so a person reviews them before pasting. */
 export function snippetFlags(code: string): string[] {
   const flags = new Set<string>();
-  for (const match of code.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) flags.add(match[0].replace(/[.,;]+$/, ''));
+  for (const match of code.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) flags.add(dropTrailing(match[0], '.,;'));
   if (/<script/i.test(code)) flags.add('<script');
   return [...flags];
 }

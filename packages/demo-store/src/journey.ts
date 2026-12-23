@@ -1,4 +1,4 @@
-import type { AgentRef, Journey, ScriptedAction } from '@agentrypoint/spec';
+import { type AgentRef, dropTrailing, type Journey, type ScriptedAction } from '@agentrypoint/spec';
 import { CANARY, type FaultId, INJECTION_URL } from './faults.ts';
 
 /** The goal every demo journey shares: the example from the journey file format. */
@@ -64,7 +64,7 @@ export function demoJourney(options: DemoJourneyOptions): Journey {
   const fault = options.fault ?? 'none';
   return {
     name: `demo-store-${fault}`,
-    site: `${options.baseUrl.replace(/\/+$/, '')}/f/${fault}/`,
+    site: `${dropTrailing(options.baseUrl, '/')}/f/${fault}/`,
     goal: DEMO_GOAL,
     stop_before: 'payment',
     runs: options.runs ?? 1,

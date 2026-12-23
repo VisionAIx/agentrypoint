@@ -6,7 +6,9 @@
  * event passes through one function before it is written or emitted, and that function removes the
  * value of every key the run was configured with. Pure: no browser and no files.
  */
+
 import { PROVIDERS } from '@agentrypoint/models';
+import { dropTrailing } from '@agentrypoint/spec';
 
 export const REMOVED = '[removed]';
 
@@ -46,11 +48,11 @@ function collect(env: Env, override?: { baseUrl: string; apiKey: string }): stri
     add(override.apiKey);
     const address = override.baseUrl.trim();
     add(address);
-    add(address.replace(/\/+$/, ''));
+    add(dropTrailing(address, '/'));
     try {
       const url = new URL(address);
       add(url.host, SHORTEST_LIKELY_SECRET);
-      add(`${url.pathname}${url.search}`.replace(/\/+$/, ''), SHORTEST_LIKELY_SECRET);
+      add(dropTrailing(`${url.pathname}${url.search}`, '/'), SHORTEST_LIKELY_SECRET);
     } catch {
       // Not an address: the text itself has been added.
     }

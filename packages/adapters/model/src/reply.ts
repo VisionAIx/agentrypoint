@@ -60,8 +60,10 @@ export function toolCallFromText(text: string | null): ToolCall {
   if (!text) return null;
   const whole = tryParse(text.trim());
   if (whole) return whole;
-  for (const fence of text.matchAll(/```[a-zA-Z]*\s*([\s\S]*?)```/g)) {
-    const found = tryParse((fence[1] ?? '').trim());
+  // Every second part is inside a fence, and the last part is outside one or in one that never closes.
+  const parts = text.split('```');
+  for (let i = 1; i < parts.length - 1; i += 2) {
+    const found = tryParse((parts[i] ?? '').replace(/^[a-zA-Z]*/, '').trim());
     if (found) return found;
   }
   for (const span of objectSpans(text)) {

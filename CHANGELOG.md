@@ -5,6 +5,17 @@ What changed in each version of the engine and the `agentrypoint` command. The l
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0, a minor version can change
 the journey file format or the command's options; this page will say so.
 
+## Unreleased
+
+### Fixed
+
+- **A blocked order could be missing from its step.** When a page sent an order form a moment after the
+  click, the request was refused and never reached the shop, but the step said `ok` where it should say
+  `blocked`. After a link or a submit button, the engine now waits longer for the request to begin.
+- **A cart could stall the judge.** A product name with a very long run of spaces, or a model reply
+  built the same way, took up to a minute to read. Both now take time in proportion to their length.
+- **`&amp;lt;` in a product name was read as `<`.** It is now read as `&lt;`, which is what it says.
+
 ## 0.1.0 - 2026-12-23
 
 The first public release.

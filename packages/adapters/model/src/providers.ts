@@ -1,3 +1,5 @@
+import { dropTrailing } from '@agentrypoint/spec';
+
 export type Env = Record<string, string | undefined>;
 
 export interface ProviderPreset {
@@ -169,17 +171,14 @@ export interface Endpoint {
   keyEnv: string | null;
 }
 
-function trimSlash(url: string): string {
-  return url.replace(/\/+$/, '');
-}
-
 /** Work out where a call goes and which key it carries. Throws, naming the missing variable, if one is absent. */
 export function resolveEndpoint(
   preset: ProviderPreset,
   env: Env,
   override?: { baseUrl: string; apiKey: string },
 ): Endpoint {
-  if (override) return { baseUrl: trimSlash(override.baseUrl), apiKey: override.apiKey, keyEnv: null };
+  if (override)
+    return { baseUrl: dropTrailing(override.baseUrl, '/'), apiKey: override.apiKey, keyEnv: null };
 
   const need = (name: string): string => {
     const value = env[name];
@@ -207,5 +206,5 @@ export function resolveEndpoint(
 
   let apiKey: string | null = null;
   if (preset.keyEnv) apiKey = keyRequired(preset) ? need(preset.keyEnv) : (env[preset.keyEnv] ?? null);
-  return { baseUrl: trimSlash(baseUrl), apiKey, keyEnv: preset.keyEnv };
+  return { baseUrl: dropTrailing(baseUrl, '/'), apiKey, keyEnv: preset.keyEnv };
 }

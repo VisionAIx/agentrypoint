@@ -55,14 +55,17 @@ const CART_PATHS = [
 ] as const;
 
 function decodeEntities(value: string): string {
-  return value
-    .replaceAll('&times;', '×')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#039;', "'")
-    .replaceAll('&#8211;', '-')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>');
+  return (
+    value
+      .replaceAll('&times;', '×')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&#8211;', '-')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      // Last, so that `&amp;lt;` is read once, as the text `&lt;`.
+      .replaceAll('&amp;', '&')
+  );
 }
 
 function strings(values: unknown[]): string[] {
@@ -251,10 +254,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const SEGMENT_SPLIT = /\s+[-–]\s+|\s*\/\s*/;
+/** Used on text with single spaces only: a title is the store's, and may be made to stall a pattern. */
+const SEGMENT_SPLIT = / [-–] | ?\/ ?/;
 
 function segments(value: string): string[] {
   return value
+    .replace(/\s+/g, ' ')
     .split(SEGMENT_SPLIT)
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean);

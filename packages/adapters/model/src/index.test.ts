@@ -532,6 +532,15 @@ describe('reply helpers', () => {
       expect(looksLikeDecline(text, false), text).toBe(true);
     }
   });
+  it('reads the first fenced call that parses, and is not stalled by a fence that never closes', () => {
+    const call = '{"name":"a","arguments":{}}';
+    expect(
+      toolCallFromText(`First:\n\`\`\`\nnot json\n\`\`\`\nthen\n\`\`\`json\n${call}\n\`\`\``)?.name,
+    ).toBe('a');
+    const start = Date.now();
+    expect(toolCallFromText(`\`\`\`${' '.repeat(400_000)}`)).toBeNull();
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
   it('bounds the JSON scan on a huge reply', () => {
     const big = `${'{"a":'.repeat(20000)}`;
     const start = Date.now();

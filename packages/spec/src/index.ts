@@ -40,3 +40,4 @@ export { passRateText, summarise } from './summarise.ts';
 
 /** The user-agent every engine browser and probe announces. */
 export const USER_AGENT = 'AgentryPointBot/0.1 (+https://agentrypoint.com/bot)';
+export { dropTrailing } from './text.ts';
