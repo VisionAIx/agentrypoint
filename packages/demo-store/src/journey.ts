@@ -75,3 +75,25 @@ export function demoJourney(options: DemoJourneyOptions): Journey {
     mode: 'standard',
   };
 }
+
+/**
+ * The scripted agent for `basketJourney`: it adds the t-shirt, which opens the basket, and says it is
+ * done. With `holds` false it opens the basket with nothing in it and says so all the same.
+ */
+export function basketScript(holds = true): ScriptedAction[] {
+  const add: ScriptedAction[] = [...BASE_SCRIPT.slice(0, 3)];
+  const open: ScriptedAction[] = [{ click: 'Basket (0 items)' }];
+  return [...(holds ? add : open), { finish: { success: true, message: 'The product is in the basket.' } }];
+}
+
+/** A journey that ends at the basket and asks only that it holds something, whatever the product. */
+export function basketJourney(options: { baseUrl: string; agents?: AgentRef[] }): Journey {
+  return {
+    ...demoJourney({ baseUrl: options.baseUrl }),
+    name: 'demo-store-basket',
+    goal: 'Find any product that is in stock, add one to the basket, then open the basket.',
+    stop_before: 'checkout',
+    agents: options.agents ?? [{ harness: 'scripted', script: basketScript() }],
+    success: [{ basket_has: { quantity: 1 } }],
+  };
+}

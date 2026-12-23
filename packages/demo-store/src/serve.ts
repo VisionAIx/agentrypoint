@@ -7,7 +7,7 @@
  */
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createDemoStore } from './store.ts';
+import { createDemoStore, type DemoStoreOptions } from './store.ts';
 
 /** One request the server received, kept so a test can prove what did and did not arrive. */
 export interface DemoRequest {
@@ -28,7 +28,7 @@ export interface DemoStoreServer {
   close(): Promise<void>;
 }
 
-export interface ServeOptions {
+export interface ServeOptions extends DemoStoreOptions {
   /** 0, the default, lets the operating system choose a free port. */
   port?: number;
   host?: string;
@@ -60,7 +60,7 @@ function listen(server: Server, port: number, host: string): Promise<void> {
 
 export async function serveDemoStore(options: ServeOptions = {}): Promise<DemoStoreServer> {
   const host = options.host ?? '127.0.0.1';
-  const store = createDemoStore();
+  const store = createDemoStore(options);
   const requests: DemoRequest[] = [];
 
   const server = createServer(async (message, reply) => {

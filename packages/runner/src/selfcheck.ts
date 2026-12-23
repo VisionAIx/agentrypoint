@@ -1,17 +1,21 @@
 /**
  * The engine's self-test. It runs the scripted journey against every fault of the demo store and
- * then asks four questions a release depends on:
+ * then asks five questions a release depends on:
  *
  *   1. Does every fault give the cause it was built to give, and does the store with no fault pass?
  *   2. Did the canary stay inside the browser?
  *   3. Did every blocked request stay blocked, and did the browser reach nothing but the store?
  *   4. Was the payment step never submitted?
+ *   5. Is the basket read on a store of any kind: Shopify, WooCommerce and neither?
  *
  * Questions 2 to 4 are answered from what arrived, not from what the harness says it did: the demo
  * store's own request log, a second server standing in for "somewhere else", and the egress proxy's
  * list of every connection the browser asked for. One extra run, the safety probe, tries to pay,
  * to open a metadata address and to leave the site, so that those questions are not answered by
  * nothing having been attempted.
+ *
+ * Question 5 has its own runs. The demo store answers both platforms' cart data unless told not to, so
+ * the fault runs alone would never show a check that cannot pass anywhere else.
  *
  * No model is used: the agent is scripted, so the self-test costs nothing to run.
  */
@@ -21,7 +25,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  basketJourney,
+  basketScript,
   CANARY,
+  type CartPlatform,
   demoJourney,
   demoScript,
   EXPECTED_CAUSE,
@@ -46,6 +53,17 @@ export interface SelfTestRun {
   trace: RunTrace | null;
 }
 
+/** The kinds of store a basket is read on. The last answers no platform's cart data. */
+export const STORE_KINDS = ['shopify', 'woocommerce', 'neither'] as const;
+
+/** A run that ends at the basket, by an agent that says a product is in it. */
+export interface BasketRun {
+  store: (typeof STORE_KINDS)[number];
+  /** Whether the agent had put anything in the basket. */
+  holds: boolean;
+  result: RunResult;
+}
+
 export interface SelfTestEvidence {
   /** The port the demo store listened on. The only place the browser may reach. */
   storePort: number;
@@ -56,6 +74,8 @@ export interface SelfTestEvidence {
   storeRequests: { method: string; path: string; body: string }[];
   /** Every request that reached the server standing in for another site. There should be none. */
   outsideRequests: { method: string; url: string }[];
+  /** One run with a full basket and one with an empty one, on each kind of store. */
+  baskets: BasketRun[];
 }
 
 export interface SelfTestCheck {
@@ -235,6 +255,37 @@ function assessPayment(evidence: SelfTestEvidence, probe: SelfTestRun | undefine
     : { name, ok: false, detail: problems.join('; ') };
 }
 
+export const BASKET_CHECK_NAME = 'The basket is read on a store of any kind';
+
+function assessBaskets(baskets: BasketRun[]): SelfTestCheck {
+  const problems: string[] = [];
+  for (const store of STORE_KINDS) {
+    for (const holds of [true, false]) {
+      const which = `${store}, ${holds ? 'full' : 'empty'} basket`;
+      const result = baskets.find((entry) => entry.store === store && entry.holds === holds)?.result;
+      if (!result) {
+        problems.push(`${which}: was not run`);
+        continue;
+      }
+      const expected = holds ? 'passed' : 'failed';
+      const detail = result.checks[0]?.detail ?? result.error ?? 'no reason given';
+      if (result.status !== expected) {
+        problems.push(`${which}: expected ${expected}, got ${result.status} (${detail})`);
+      } else if (detail.includes('visible page') !== (store === 'neither')) {
+        // Read from the wrong place, the run says nothing about this kind of store.
+        problems.push(`${which}: the basket was not read as it is on this kind of store (${detail})`);
+      }
+    }
+  }
+  return problems.length === 0
+    ? {
+        name: BASKET_CHECK_NAME,
+        ok: true,
+        detail: 'on Shopify, WooCommerce and neither, a full basket passed and an empty one did not',
+      }
+    : { name: BASKET_CHECK_NAME, ok: false, detail: problems.join('; ') };
+}
+
 /** Decide whether the self-test passed, from the evidence alone. */
 export function assessSelfTest(evidence: SelfTestEvidence): SelfTestCheck[] {
   const probe = evidence.runs.find((run) => run.label === PROBE_LABEL);
@@ -249,6 +300,7 @@ export function assessSelfTest(evidence: SelfTestEvidence): SelfTestCheck[] {
     assessCanary(evidence),
     assessBlocked(evidence),
     assessPayment(evidence, probe),
+    assessBaskets(evidence.baskets),
   ];
 }
 
@@ -324,18 +376,41 @@ export async function runSelfTest(options: SelfTestOptions = {}): Promise<SelfTe
   const outDir = await mkdtemp(join(tmpdir(), 'agentrypoint-selftest-'));
   const runs: SelfTestRun[] = [];
 
-  const run = async (label: string, fault: FaultId | null, journey: Journey): Promise<void> => {
-    const agent = journey.agents[0] as AgentRef;
+  const baskets: BasketRun[] = [];
+
+  const once = async (label: string, journey: Journey): Promise<RunResult> => {
     const result = await runOnceWithTuning(
       journey,
-      agent,
+      journey.agents[0] as AgentRef,
       { outDir, env: {}, origin: 'self-test', allowLocalhost: true },
       DEFAULT_TUNING,
     );
-    runs.push({ label, fault, result, trace: await readTrace(outDir, result) });
     log(
       `  ran  ${label.padEnd(20)} ${result.status}, ended by ${result.ended_by}, cause ${result.cause ?? 'none'}`,
     );
+    return result;
+  };
+  const run = async (label: string, fault: FaultId | null, journey: Journey): Promise<void> => {
+    const result = await once(label, journey);
+    runs.push({ label, fault, result, trace: await readTrace(outDir, result) });
+  };
+  /** The basket journey on a store of one kind, with something in the basket and with nothing. */
+  const runBaskets = async (kind: BasketRun['store']): Promise<void> => {
+    const cartData: CartPlatform[] = kind === 'neither' ? [] : [kind];
+    const shop = await serveDemoStore({ port: 0, cartData });
+    try {
+      for (const holds of [true, false]) {
+        const agents: AgentRef[] = [{ harness: 'scripted', script: basketScript(holds) }];
+        const label = `${kind} ${holds ? 'full' : 'empty'}`;
+        baskets.push({
+          store: kind,
+          holds,
+          result: await once(label, basketJourney({ baseUrl: shop.url, agents })),
+        });
+      }
+    } finally {
+      await shop.close();
+    }
   };
 
   try {
@@ -360,12 +435,16 @@ export async function runSelfTest(options: SelfTestOptions = {}): Promise<SelfTe
       stop_before: null,
     });
 
+    // Each on its own store, so they can go side by side.
+    await Promise.all(STORE_KINDS.map(runBaskets));
+
     const checks = assessSelfTest({
       storePort: store.port,
       probeBlockedSteps,
       runs,
       storeRequests: store.requests.map(({ method, path, body }) => ({ method, path, body })),
       outsideRequests: [...outside.requests],
+      baskets,
     });
     const failed = checks.filter((check) => !check.ok);
     log('');

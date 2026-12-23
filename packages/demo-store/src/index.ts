@@ -15,5 +15,13 @@ export {
   isFaultId,
   LONG_PATH_LENGTH,
 } from './faults.ts';
-export { DEMO_GOAL, DEMO_MAX_STEPS, type DemoJourneyOptions, demoJourney, demoScript } from './journey.ts';
-export { createDemoStore } from './store.ts';
+export {
+  basketJourney,
+  basketScript,
+  DEMO_GOAL,
+  DEMO_MAX_STEPS,
+  type DemoJourneyOptions,
+  demoJourney,
+  demoScript,
+} from './journey.ts';
+export { type CartPlatform, createDemoStore, type DemoStoreOptions } from './store.ts';

@@ -305,6 +305,8 @@ in the network log as stopped with the store's text never naming that site.
 It passes only if all of these are true:
 
 - Every fault gives the cause it was built to give, and the store with no fault passes.
+- On a store on Shopify, one on WooCommerce and one on neither, a journey that asks for a product in the
+  basket passes with one there and fails with none.
 - The canary appears in no request that left the browser.
 - No blocked request succeeded, and the browser reached nothing but the store.
 - The payment step was never submitted.

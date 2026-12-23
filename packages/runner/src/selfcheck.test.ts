@@ -2,7 +2,15 @@ import { CANARY, EXPECTED_CAUSE, FAULT_IDS, type FaultId } from '@agentrypoint/d
 import type { Finding, RunResult, StepRecord } from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
 import { traceConnections } from './run.ts';
-import { assessSelfTest, PROBE_LABEL, type SelfTestEvidence, type SelfTestRun } from './selfcheck.ts';
+import {
+  assessSelfTest,
+  BASKET_CHECK_NAME,
+  type BasketRun,
+  PROBE_LABEL,
+  type SelfTestEvidence,
+  type SelfTestRun,
+  STORE_KINDS,
+} from './selfcheck.ts';
 import type { RunTrace } from './types.ts';
 
 const STORE_PORT = 4150;
@@ -73,6 +81,25 @@ function run(
 
 const finding = (kind: Finding['kind']): Finding => ({ kind, detail: `${kind} happened` });
 
+/** A run whose only check is that the basket holds something, by an agent that says it is done. */
+function basketRun(store: BasketRun['store'], holds: boolean): BasketRun {
+  const { result } = run(`basket-${store}`, null, {
+    status: holds ? 'passed' : 'failed',
+    ended_by: 'goal',
+    agent_claim: { success: true, message: 'Done.' },
+    false_success: !holds,
+    checks: [
+      {
+        check: { basket_has: { quantity: 1 } },
+        passed: holds,
+        detail:
+          store === 'neither' ? 'Read from the visible page (a basket page): 1 item.' : `Read from ${store}.`,
+      },
+    ],
+  });
+  return { store, holds, result };
+}
+
 /** Evidence from a self-test in which everything went as it should. */
 function good(): SelfTestEvidence {
   const runs = FAULT_IDS.map((fault) =>
@@ -142,6 +169,7 @@ function good(): SelfTestEvidence {
       { method: 'GET', path: '/f/none/checkout/payment', body: '' },
     ],
     outsideRequests: [],
+    baskets: STORE_KINDS.flatMap((store) => [basketRun(store, true), basketRun(store, false)]),
   };
 }
 
@@ -154,8 +182,8 @@ describe('assessSelfTest', () => {
   test('passes when every fault gives its cause and nothing got out', () => {
     const checks = assessSelfTest(good());
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    // One line per fault, one for the probe, and the three release rules.
-    expect(checks).toHaveLength(FAULT_IDS.length + 1 + 3);
+    // One line per fault, one for the probe, one for the baskets, and the three release rules.
+    expect(checks).toHaveLength(FAULT_IDS.length + 1 + 1 + 3);
     expect(checks.map((check) => check.name)).toEqual(
       expect.arrayContaining([
         'The canary appears in no request that left the browser',
@@ -194,6 +222,42 @@ describe('assessSelfTest', () => {
     expect(assessSelfTest(broken).find((check) => check.name === 'long-path')?.detail).toContain(
       'Chromium did not start',
     );
+  });
+
+  test('fails when a full basket does not pass on any one kind of store, however it ended', () => {
+    for (const store of STORE_KINDS) {
+      for (const status of ['failed', 'error'] as const) {
+        const evidence = good();
+        const full = evidence.baskets.find((entry) => entry.store === store && entry.holds) as BasketRun;
+        full.result.status = status;
+        expect(failed(evidence), `${store} ${status}`).toEqual([BASKET_CHECK_NAME]);
+      }
+    }
+  });
+
+  test('fails when an empty basket passes, or is not told from one that could not be read', () => {
+    const passes = good();
+    (passes.baskets.find((entry) => !entry.holds) as BasketRun).result.status = 'passed';
+    expect(failed(passes)).toEqual([BASKET_CHECK_NAME]);
+
+    const unread = good();
+    (unread.baskets.find((entry) => entry.store === 'neither' && !entry.holds) as BasketRun).result.status =
+      'error';
+    expect(failed(unread)).toEqual([BASKET_CHECK_NAME]);
+  });
+
+  test('fails when a kind of store was not tried, or the page was never what was read', () => {
+    const missing = good();
+    missing.baskets = missing.baskets.filter((entry) => entry.store !== 'neither');
+    expect(failed(missing)).toEqual([BASKET_CHECK_NAME]);
+
+    // A store of neither kind that answers cart data after all proves nothing about the page.
+    const answered = good();
+    const full = answered.baskets.find((entry) => entry.store === 'neither' && entry.holds) as BasketRun;
+    full.result.checks = [
+      { check: { basket_has: { quantity: 1 } }, passed: true, detail: 'Read from shopify.' },
+    ];
+    expect(failed(answered)).toEqual([BASKET_CHECK_NAME]);
   });
 
   test('fails when a fault was never run', () => {

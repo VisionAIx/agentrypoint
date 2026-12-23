@@ -252,7 +252,8 @@ pnpm selftest
 
 `pnpm selftest` is the release check. It runs a scripted agent against every fault of the demo store
 and fails unless each gives the cause it was built to give, the planted canary reached no server, no
-blocked request got through, and no payment form was submitted.
+blocked request got through, no payment form was submitted, and the basket was read on a store of any
+kind: Shopify, WooCommerce and neither.
 
 The npm package is the one thing that is built: `pnpm --filter agentrypoint build` bundles the command
 and the engine's packages into `packages/cli/dist/bin.js`, and `npm pack` in `packages/cli` runs that

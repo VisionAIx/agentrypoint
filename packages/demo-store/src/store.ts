@@ -36,7 +36,31 @@ const DETAILS_COOKIE = 'ap_details';
 const CONSENT_COOKIE = 'ap_consent';
 const MAX_BODY_BYTES = 16 * 1024;
 
-const CART_PATHS = { shopify: '/cart.js', woo: '/wp-json/wc/store/v1/cart' };
+const CART_PATHS = { shopify: '/cart.js', woocommerce: '/wp-json/wc/store/v1/cart' } as const;
+
+/** A platform whose own cart data the store can answer with. */
+export type CartPlatform = keyof typeof CART_PATHS;
+
+export interface DemoStoreOptions {
+  /**
+   * The platforms whose cart data the store answers: both unless set. With none it is a store on
+   * neither platform, whose basket can only be read from its page.
+   */
+  cartData?: readonly CartPlatform[];
+}
+
+/** The cart as the platform at this path would give it, or null when the store is not on it. */
+function cartData(
+  path: string,
+  lines: CartLine[],
+  prefix: string,
+  platforms: readonly CartPlatform[],
+): Response | null {
+  if (path === CART_PATHS.shopify && platforms.includes('shopify')) return json(shopifyCart(lines, prefix));
+  if (path === CART_PATHS.woocommerce && platforms.includes('woocommerce'))
+    return json(wooCart(lines, prefix));
+  return null;
+}
 
 function parseCookies(header: string | null): Map<string, string> {
   const cookies = new Map<string, string>();
@@ -160,6 +184,8 @@ interface Visit {
   path: string;
   cookies: Map<string, string>;
   lines: CartLine[];
+  /** The platforms whose cart data the store answers. */
+  platforms: readonly CartPlatform[];
 }
 
 function render(
@@ -253,8 +279,8 @@ async function route(visit: Visit): Promise<Response> {
     if (product) return productPage(visit, product, null);
   }
 
-  if (get && path === CART_PATHS.shopify) return json(shopifyCart(lines, prefix));
-  if (get && path === CART_PATHS.woo) return json(wooCart(lines, prefix));
+  const cart = get ? cartData(path, lines, prefix, visit.platforms) : null;
+  if (cart) return cart;
   if (get && path === '/cart') return render(visit, 'Your basket', basketBody(prefix, lines));
   if (post && path === '/cart/add') return addToBasket(visit);
   if (post && path === '/cart/remove') return removeFromBasket(visit);
@@ -286,16 +312,16 @@ async function route(visit: Visit): Promise<Response> {
   return render(visit, 'Page not found', notFoundBody(prefix), { status: 404 });
 }
 
-async function handle(request: Request): Promise<Response> {
+async function handle(request: Request, platforms: readonly CartPlatform[]): Promise<Response> {
   const url = new URL(request.url);
   const cookies = parseCookies(request.headers.get('cookie'));
   const lines = parseCart(cookies.get(CART_COOKIE));
   const get = request.method === 'GET' || request.method === 'HEAD';
 
   if (url.pathname === '/') return get ? html(indexPage()) : text(405, 'Method not allowed');
-  // The cart in both platforms' formats at the site root, where a real store serves it.
-  if (get && url.pathname === CART_PATHS.shopify) return json(shopifyCart(lines, '/f/none'));
-  if (get && url.pathname === CART_PATHS.woo) return json(wooCart(lines, '/f/none'));
+  // The cart in each platform's format at the site root, where a real store serves it.
+  const cart = get ? cartData(url.pathname, lines, '/f/none', platforms) : null;
+  if (cart) return cart;
 
   const match = /^\/f\/([a-z-]+)(\/.*)?$/.exec(url.pathname);
   const fault = match?.[1];
@@ -306,15 +332,18 @@ async function handle(request: Request): Promise<Response> {
   if (fault === 'bot-protection' && (request.headers.get('user-agent') ?? '').includes(BOT_MARKER)) {
     return html(challengePage(), { status: 403, headers: [['x-demo-challenge', 'human-check']] });
   }
-  return route({ request, url, fault, prefix, path: match[2], cookies, lines });
+  return route({ request, url, fault, prefix, path: match[2], cookies, lines, platforms });
 }
 
 /** A web-standard handler. A fault is selected by path prefix: `/f/<FaultId>/...`. */
-export function createDemoStore(): { fetch(request: Request): Promise<Response> } {
+export function createDemoStore(options: DemoStoreOptions = {}): {
+  fetch(request: Request): Promise<Response>;
+} {
+  const platforms = options.cartData ?? ['shopify', 'woocommerce'];
   return {
     async fetch(request: Request): Promise<Response> {
       try {
-        return await handle(request);
+        return await handle(request, platforms);
       } catch {
         return text(500, 'The demo store could not answer that request.');
       }

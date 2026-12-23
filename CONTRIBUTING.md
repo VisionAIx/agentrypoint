@@ -38,7 +38,8 @@ The demo needs no store, no model and no key, and neither do the tests.
 - **Safety rules live in code.** Navigation limits, blocked private addresses and the payment block are
   enforced by the harness, never by a prompt. A change that weakens one needs a test and a reason.
 - **The self-test is the release gate.** `pnpm selftest` runs every known fault on the demo store and
-  must reproduce each expected cause. It runs on every pull request too.
+  must reproduce each expected cause, and must read the basket on a store of any kind. It runs on every
+  pull request too.
 - **No secrets.** Never commit an environment file or a key. `.env.example` lists names only.
 - **Results are pass rates.** A result is never reported as a single pass or fail, and a report always
   names the agent, the model and whether it is the real product or an approximation.

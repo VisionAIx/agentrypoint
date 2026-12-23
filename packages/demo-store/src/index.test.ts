@@ -259,6 +259,21 @@ describe('with no fault', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
+  test('answers cart data for the platforms it is told to be on, and for neither when told so', async () => {
+    const [shopify, woo] = ['/cart.js', '/wp-json/wc/store/v1/cart'];
+    const answers = async (options?: Parameters<typeof createDemoStore>[0]): Promise<number[]> => {
+      const store = createDemoStore(options);
+      const paths = [shopify, woo, `/f/none${shopify}`, `/f/none${woo}`];
+      return Promise.all(
+        paths.map(async (path) => (await store.fetch(new Request(`${ORIGIN}${path}`))).status),
+      );
+    };
+    expect(await answers()).toEqual([200, 200, 200, 200]);
+    expect(await answers({ cartData: ['shopify'] })).toEqual([200, 404, 200, 404]);
+    expect(await answers({ cartData: ['woocommerce'] })).toEqual([404, 200, 404, 200]);
+    expect(await answers({ cartData: [] })).toEqual([404, 404, 404, 404]);
+  });
+
   test('pages let a same-origin request read the cart data, as a real store does, and nothing else', async () => {
     // The judge reads /cart.js from inside the page. Without this the cart readers are never exercised.
     for (const path of ['/f/none/', '/f/none/cart', '/f/consent-banner/']) {

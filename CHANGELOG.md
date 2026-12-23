@@ -32,6 +32,10 @@ the journey file format or the command's options; this page will say so.
   twice at most, and uses the first answer. It is off unless set, because a provider may charge for
   each call.
 
+- **The self-test reads a basket on a store on Shopify, on WooCommerce and on neither.** The demo store
+  answers both platforms' cart data unless told not to (`cartData`), so a check that could not pass
+  anywhere else went unseen.
+
 ### Changed
 
 - **A basket nobody could read is no longer held against the agent.** When the agent says it has
