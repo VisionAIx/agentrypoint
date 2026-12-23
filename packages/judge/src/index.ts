@@ -253,7 +253,7 @@ async function evaluateOne(
   ctx: { model?: ModelClient; goal: string },
   onPage: OnPage,
   callMs: number,
-): Promise<{ passed: boolean; detail: string }> {
+): Promise<{ passed: boolean; detail: string; unread?: true }> {
   // The address is known without asking the page, so these two are always made.
   if ('url_contains' in check) {
     const url = page.url();
@@ -306,8 +306,7 @@ export async function evaluateChecks(
   const outcomes: CheckOutcome[] = [];
   for (const check of checks) {
     try {
-      const { passed, detail } = await evaluateOne(page, check, ctx, onPage, callMs);
-      outcomes.push({ check, passed, detail });
+      outcomes.push({ check, ...(await evaluateOne(page, check, ctx, onPage, callMs)) });
     } catch (error) {
       if (error instanceof JudgeNoVerdictError) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -317,7 +316,25 @@ export async function evaluateChecks(
   return outcomes;
 }
 
-/** True only when the agent claimed success and at least one check failed. */
+/** True only when the agent claimed success and at least one check that could be made failed. */
 export function isFalseSuccess(claim: RunResult['agent_claim'], outcomes: CheckOutcome[]): boolean {
-  return claim?.success === true && outcomes.some((o) => !o.passed);
+  return claim?.success === true && outcomes.some((o) => !o.passed && !o.unread);
+}
+
+/**
+ * How a run's `error` opens, word for word, when the agent said it was done and the only thing
+ * against it is a basket nobody could read: the engine's shortcoming, not the site's. A caller that
+ * sorts faults can match on it, as on `JUDGE_NO_VERDICT`.
+ */
+export const BASKET_NOT_READ = 'The basket could not be read, so the run has no verdict.';
+
+/**
+ * The fault for a claim that could not be tested, or null when there is none. A run whose agent gave
+ * up, or was stopped, did not get there whatever the basket holds, so it keeps its result.
+ */
+export function claimNotTested(claim: RunResult['agent_claim'], outcomes: CheckOutcome[]): string | null {
+  const failed = outcomes.filter((o) => !o.passed);
+  const [first] = failed;
+  if (claim?.success !== true || !first || failed.some((o) => !o.unread)) return null;
+  return `${BASKET_NOT_READ} The agent said it had finished. This is not a result about the site. ${first.detail}`;
 }

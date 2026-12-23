@@ -96,18 +96,28 @@ without changing the page.
 
 - `text` matches text in a product's title or its options, whatever the case.
 - `size` matches a size option exactly, so `S` does not match "Men's shirt".
-- `quantity` is the least number of matching items. Left out, it is 1.
+- `quantity` is the least number of matching items. Left out, it is 1. Given on its own, it counts
+  everything in the basket, so `basket_has: { quantity: 1 }` asks whether the basket holds anything.
 
 Where neither address answers, the check reads the basket the page shows, and only that. The page
-must be at a basket address (a path such as `/cart` or `/basket`), or show a visible heading or
-landmark whose whole text names the basket ("Your cart", "Basket", "Shopping bag (2)"), and only the
-region that heading or landmark belongs to is read. A product called "Canvas Tote Bag" is not a
-basket, and neither is a cart drawer that is shut. A size counts only in the same item as the text.
-Where the page marks items (list or table rows, or repeated blocks of one class) and one of them
-names the product, the item is that one. Otherwise the item is the line that names the product and
-the lines after it that give its details ("Size: M", "Size M", a size or a price on its own), up to
-the next line that names another product or a total. Read that way, a quantity above 1 cannot be
-confirmed, and the check says so in the report rather than passing.
+must be at a basket address (a path such as `/cart`, `/basket` or `/warenkorb`), or show a visible
+heading or landmark whose whole text names the basket ("Your cart", "Basket", "Shopping bag (2)"),
+and only the region that heading or landmark belongs to is read. A product called "Canvas Tote Bag"
+is not a basket, and neither is a cart drawer that is shut. A size counts only in the same item as
+the text. Where the page marks items (list or table rows, or repeated blocks of one class) and one
+of them names the product, the item is that one. Otherwise the item is the line that names the
+product and the lines after it that give its details ("Size: M", "Size M", a size or a price on its
+own), up to the next line that names another product or a total.
+
+A quantity is read from the lines the page shows as held: a row of a table with a price, total or
+quantity column, or a block that names something with a price and has a control that removes it or
+sets how many. Anything with an "Add to basket" or "Move to basket" control is not in the basket yet,
+so a product the page recommends, or one saved for later, does not count. A line that shows no number
+counts as at least one.
+
+When the basket cannot be read at all, or the page does not show how many of each it holds, the check
+says so and does not pass. If the agent said it had finished, and that is the only thing against it,
+the run has no verdict: it is shown as not completed and is not in the pass rate.
 
 Use `judge` only for a goal that the other checks cannot express. It needs a model, costs a model
 call for each run, and is less certain than a check on the page. The page text is shown to the model

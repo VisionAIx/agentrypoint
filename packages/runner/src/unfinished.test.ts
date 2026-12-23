@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import type { AgentRef, Journey, RunResult, ScriptedAction } from '@agentrypoint/spec';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { type RunOptions, type RunTuning, runOnceWithTuning } from './index.ts';
+import { BASKET_NOT_READ, type RunOptions, type RunTuning, runOnceWithTuning } from './index.ts';
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
@@ -206,6 +206,18 @@ describe('a run the engine could not finish carries no verdict', () => {
       },
     ],
     [
+      'the agent says it is done and the basket cannot be read',
+      async () => {
+        const url = await site(() => ({ body: `${PAGE}<h2>Your cart</h2><p>See you soon.</p>` }));
+        const [journey, agent] = journeyOn(`${url}/`, [CLAIM], {
+          success: [{ url_contains: '/' }, { basket_has: { quantity: 1 } }],
+        });
+        const result = await runOnceWithTuning(journey, agent, options(), TUNING);
+        expect(result.error?.startsWith(BASKET_NOT_READ)).toBe(true);
+        return result;
+      },
+    ],
+    [
       'the judge model does not answer within its limit for one call',
       async () => {
         const model = await site(() => null);
@@ -276,5 +288,22 @@ describe('a run the engine could not finish carries no verdict', () => {
     expect(result.error).toMatch(/^The run's files could not be written: /);
     expect(existsSync(join(outDir, result.run_id, 'result.json'))).toBe(false);
     await expectNoVerdict(result);
+  });
+});
+
+describe('a basket that cannot be read does not excuse a run that failed anyway', () => {
+  test.each<[string, ScriptedAction, Journey['success'], boolean]>([
+    [
+      'the agent did not say it was done',
+      { finish: { success: false, message: 'The site would not let me in.' } },
+      [{ basket_has: { quantity: 1 } }],
+      false,
+    ],
+    ['another check failed', CLAIM, [{ url_contains: '/checkout' }, { basket_has: { quantity: 1 } }], true],
+  ])('%s', async (_name, last, success, falseSuccess) => {
+    const url = await site(() => ({ body: PAGE }));
+    const [journey, agent] = journeyOn(`${url}/`, [last], { success });
+    const result = await runOnceWithTuning(journey, agent, options(), TUNING);
+    expect(result).toMatchObject({ status: 'failed', false_success: falseSuccess });
   });
 });

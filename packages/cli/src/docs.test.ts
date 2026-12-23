@@ -233,7 +233,11 @@ describe('the documents', () => {
     for (const fault of FAULT_IDS) {
       expect(text, fault).toContain(`| \`${fault}\` | ${FAULTS[fault].breaks.split('.')[0]}`);
     }
-    for (const name of ['AGENTRYPOINT_MODEL', 'AGENTRYPOINT_STEP_TIMEOUT_SECONDS']) {
+    for (const name of [
+      'AGENTRYPOINT_MODEL',
+      'AGENTRYPOINT_STEP_TIMEOUT_SECONDS',
+      'AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS',
+    ]) {
       expect(text).toContain(`\`${name}\``);
     }
   });

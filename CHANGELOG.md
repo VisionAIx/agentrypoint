@@ -28,8 +28,15 @@ the journey file format or the command's options; this page will say so.
   titles alone count only on a short page, so a help article about one of these products is not a
   block.
 
+- **`AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS`** asks a model that is slow to answer the same thing again,
+  twice at most, and uses the first answer. It is off unless set, because a provider may charge for
+  each call.
+
 ### Changed
 
+- **A basket nobody could read is no longer held against the agent.** When the agent says it has
+  finished and the only check that did not pass is a basket the engine could not read, the run has no
+  verdict. It used to be a failed run with a false success.
 - **A challenge the browser passed is not held against the pages after it.** AWS WAF's Challenge
   action is a script that a browser can pass without anyone seeing it, so its mark stays only
   while the latest page still carries it. Its CAPTCHA action stays for the whole run.
@@ -39,6 +46,10 @@ the journey file format or the command's options; this page will say so.
 
 ### Fixed
 
+- **`basket_has` with only a `quantity` failed every run on a store that is not Shopify or
+  WooCommerce,** even with the product in the basket. It now counts the lines the basket page shows.
+  `quantity` with a `text` is counted the same way, and basket pages are known by their names in more
+  languages.
 - **A blocked order could be missing from its step.** When a page sent an order form a moment after the
   click, the request was refused and never reached the shop, but the step said `ok` where it should say
   `blocked`. After a link or a submit button, the engine now waits longer for the request to begin.

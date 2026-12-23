@@ -315,12 +315,13 @@ the command that installs the build this version of the engine starts:
 
 ## Settings
 
-| Setting                             | What it does                                                          |
-| ----------------------------------- | --------------------------------------------------------------------- |
-| `AGENTRYPOINT_MODEL`                | The default model, as `provider/model`.                               |
-| `AGENTRYPOINT_CHATGPT_MODEL`        | The OpenAI model the `chatgpt-approximation` profile uses.            |
-| `AGENTRYPOINT_GEMINI_MODEL`         | The Gemini model the `gemini-approximation` profile uses.             |
-| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` | How long one step may take, from 5 to 600 seconds. The default is 30. |
+| Setting                                | What it does                                                                                             |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `AGENTRYPOINT_MODEL`                   | The default model, as `provider/model`.                                                                  |
+| `AGENTRYPOINT_CHATGPT_MODEL`           | The OpenAI model the `chatgpt-approximation` profile uses.                                               |
+| `AGENTRYPOINT_GEMINI_MODEL`            | The Gemini model the `gemini-approximation` profile uses.                                                |
+| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`    | How long one step may take, from 5 to 600 seconds. The default is 30.                                    |
+| `AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS` | After how long a model that has not answered is asked again, from 1 to 60 seconds. The default is never. |
 
 Each model provider reads its own key. They are listed in
 [Agents and models](agents-and-models.md#providers).

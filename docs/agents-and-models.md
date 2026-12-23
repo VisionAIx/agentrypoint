@@ -157,12 +157,13 @@ A run also records its effort: steps taken, seconds spent and tokens used.
 
 ## Settings
 
-| Setting                             | What it does                                                                                        |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `AGENTRYPOINT_MODEL`                | The default model, as `provider/model`.                                                             |
-| `AGENTRYPOINT_CHATGPT_MODEL`        | The OpenAI model the `chatgpt-approximation` profile uses.                                          |
-| `AGENTRYPOINT_GEMINI_MODEL`         | The Gemini model the `gemini-approximation` profile uses.                                           |
-| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` | How long one step may take, from 5 to 600 seconds. The default is 30. A slow model may need longer. |
+| Setting                                | What it does                                                                                             |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `AGENTRYPOINT_MODEL`                   | The default model, as `provider/model`.                                                                  |
+| `AGENTRYPOINT_CHATGPT_MODEL`           | The OpenAI model the `chatgpt-approximation` profile uses.                                               |
+| `AGENTRYPOINT_GEMINI_MODEL`            | The Gemini model the `gemini-approximation` profile uses.                                                |
+| `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`    | How long one step may take, from 5 to 600 seconds. The default is 30. A slow model may need longer.      |
+| `AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS` | After how long a model that has not answered is asked again, from 1 to 60 seconds. The default is never. |
 
 A step whose own limit runs out while the model is still answering is an engine fault: the run is
 not completed and is not in the pass rate. If runs with a slow model end that way, raise the step
@@ -171,6 +172,12 @@ still answering, within the step limit, ends as a time-out with the cause "Step 
 reached", and is counted: the journey took longer than its `timeout_seconds`, and a slow model on
 every step can do that. A step that runs past its limit while the page is loading ends the same way,
 which is a result about the store.
+
+A hosted model can take ten times as long over one call as over the next. With
+`AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS` set, a question with no answer after that long is put again,
+and once more after as long again. The first answer is used and the other calls are cancelled. Your
+provider may still charge for a cancelled call, and its tokens are not in the run's count, so this is
+off unless you set it. It does not change the step limit.
 
 The model that answers `judge` checks is held to the same rule: if it is still answering after its
 limit for one call, or gives no clear yes or no, the run is an engine fault, not a failed run. That

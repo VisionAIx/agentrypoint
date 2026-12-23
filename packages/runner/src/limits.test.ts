@@ -146,6 +146,15 @@ describe('tuningFromEnv', () => {
       expect(tuningFromEnv({ AGENTRYPOINT_STEP_TIMEOUT_SECONDS: value })).toEqual(DEFAULT_TUNING);
     }
   });
+
+  test('a slow model is asked again only when the environment says after how long', () => {
+    expect(DEFAULT_TUNING.askAgainMs).toBeUndefined();
+    const both = { AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS: '6', AGENTRYPOINT_STEP_TIMEOUT_SECONDS: '90' };
+    expect(tuningFromEnv(both)).toEqual({ stepTimeoutMs: 90_000, askAgainMs: 6000 });
+    for (const value of ['', '0', '61', '-1', '2.5', 'soon']) {
+      expect(tuningFromEnv({ AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS: value })).toEqual(DEFAULT_TUNING);
+    }
+  });
 });
 
 describe('screenshotName', () => {

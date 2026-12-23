@@ -22,6 +22,8 @@ export interface RunTuning {
   judgingCapMs?: number;
   /** How long Chromium may take to start. Thirty seconds unless set. */
   launchTimeoutMs?: number;
+  /** After how long without an answer a model is asked the same thing again. Never unless set. */
+  askAgainMs?: number;
 }
 
 export const DEFAULT_TUNING: RunTuning = { stepTimeoutMs: 30_000 };
@@ -66,17 +68,38 @@ export function judgingAllowanceMs(
 
 const MIN_STEP_SECONDS = 5;
 const MAX_STEP_SECONDS = 600;
+const MIN_ASK_AGAIN_SECONDS = 1;
+const MAX_ASK_AGAIN_SECONDS = 60;
+
+/** A setting that is a whole number of seconds in its range, in milliseconds. Anything else is ignored. */
+function secondsSetting(value: string | undefined, low: number, high: number): number | undefined {
+  const text = value?.trim() ?? '';
+  const seconds = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  return seconds >= low && seconds <= high ? seconds * 1000 : undefined;
+}
 
 /**
- * The step limit, from `AGENTRYPOINT_STEP_TIMEOUT_SECONDS` when it holds a number of seconds from 5
- * to 600. A slow model needs longer than the default; anything else is ignored.
+ * The settings a run takes from the environment. `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`, from 5 to 600,
+ * is the step limit: a slow model needs longer than the default.
+ * `AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS`, from 1 to 60, is after how long a model that has not
+ * answered is asked again.
  */
 export function tuningFromEnv(env: Record<string, string | undefined>): RunTuning {
-  const text = env.AGENTRYPOINT_STEP_TIMEOUT_SECONDS?.trim() ?? '';
-  if (!/^\d+$/.test(text)) return DEFAULT_TUNING;
-  const seconds = Number(text);
-  if (seconds < MIN_STEP_SECONDS || seconds > MAX_STEP_SECONDS) return DEFAULT_TUNING;
-  return { ...DEFAULT_TUNING, stepTimeoutMs: seconds * 1000 };
+  const stepTimeoutMs = secondsSetting(
+    env.AGENTRYPOINT_STEP_TIMEOUT_SECONDS,
+    MIN_STEP_SECONDS,
+    MAX_STEP_SECONDS,
+  );
+  const askAgainMs = secondsSetting(
+    env.AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS,
+    MIN_ASK_AGAIN_SECONDS,
+    MAX_ASK_AGAIN_SECONDS,
+  );
+  return {
+    ...DEFAULT_TUNING,
+    ...(stepTimeoutMs === undefined ? {} : { stepTimeoutMs }),
+    ...(askAgainMs === undefined ? {} : { askAgainMs }),
+  };
 }
 
 /**

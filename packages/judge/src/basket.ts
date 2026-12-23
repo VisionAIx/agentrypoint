@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import { BASKET_NAME, HELD_PATTERNS, type HeldLine } from './held.ts';
 
 /** One basket line, reduced to what matching needs. */
 export interface BasketLine {
@@ -15,11 +16,15 @@ export interface BasketLine {
  * A basket as the page shows it: `text` is the whole of the region shown, and `items` holds the
  * text of each element the page marks as an item (a list or table row, or one of repeated blocks of
  * one class), which may be something else, such as a breadcrumb. See `basketItems` for how they
- * are read.
+ * are read. `lines` holds what the page shows as held in the basket: a row of a table of products,
+ * or a block with a control that removes it or sets how many. `empty` is the page saying that the
+ * basket is.
  */
 export interface BasketRegion {
   text: string;
   items: string[];
+  lines?: HeldLine[];
+  empty?: boolean;
 }
 
 export type BasketRead =
@@ -32,14 +37,22 @@ export type BasketRead =
 
 /**
  * The whole text of a heading or landmark that names a basket: "Your cart", "Basket", "Shopping
- * bag", "Cart (2)", "Mini basket". A product called "Canvas Tote Bag", a "Bags" category or an "Add
- * to cart" button is not one.
+ * bag", "Cart (2)", "Mini basket", "Ihr Warenkorb". A product called "Canvas Tote Bag", a "Bags"
+ * category or an "Add to cart" button is not one.
  */
-const BASKET_PHRASE =
-  /^(?:(?:your|my|the)\s+)?(?:shopping\s+|mini[\s-]?)?(?:cart|basket|bag|trolley)(?:\s*(?:\(\s*\d+(?:\s+items?)?\s*\)|:\s*\d+))?\s*:?$/i;
+const BASKET_PHRASE = new RegExp(
+  `^(?:(?:your|my|the|ihr|mein|dein|votre|mon|ton|tu|su|mi|il tuo|il mio|je|jouw|uw|mijn|din|twój)\\s+)?(?:shopping\\s+|mini[\\s-]?)?${BASKET_NAME}(?:\\s*(?:\\(\\s*\\d+(?:\\s+items?)?\\s*\\)|:\\s*\\d+))?\\s*:?$`,
+  'i',
+);
 
-/** A path with a segment that is the basket itself: `/cart`, `/en-gb/basket`, `/checkout/cart/`, `/cart.php`. */
-const BASKET_ADDRESS = /(?:^|\/)(?:shopping[-_]?)?(?:cart|basket|bag|trolley)(?:\.(?:html?|php|aspx?))?\/?$/i;
+/**
+ * A path whose last segment is the basket itself: `/cart`, `/en-gb/basket`, `/checkout/cart/`,
+ * `/cart.php`, `/view_cart`, `/warenkorb`.
+ */
+const BASKET_ADDRESS = new RegExp(
+  `(?:^|\\/)(?:(?:shopping|view|my|your)[-_]?)?${BASKET_NAME}(?:\\.(?:html?|php|aspx?))?\\/?$`,
+  'i',
+);
 
 export function isBasketPhrase(text: string): boolean {
   return BASKET_PHRASE.test(text.replace(/\s+/g, ' ').trim());
@@ -153,7 +166,7 @@ export async function readBasket(page: Page): Promise<BasketRead> {
   }
   const view = await page
     .evaluate(
-      ({ phrase, address }) => {
+      ({ phrase, address, held }) => {
         const names = new RegExp(phrase, 'i');
         const atBasket = new RegExp(address, 'i').test(location.pathname);
         const HEADINGS = 'h1,h2,h3,h4,h5,h6,[role=heading]';
@@ -236,15 +249,143 @@ export async function readBasket(page: Page): Promise<BasketRead> {
           return items.slice(0, 100).map((el) => ((el as HTMLElement).innerText ?? '').slice(0, 2000));
         };
 
+        // What the page shows as held in the basket. A page also shows what is not: products it
+        // recommends, lines saved for later, sums. So a line is a row under a product table's own
+        // columns, or a block that names something with a price and has a control that removes it
+        // or sets how many; and nothing that can be added to the basket is in it already.
+        const pattern = (source: string): RegExp => new RegExp(source, 'iu');
+        const REMOVES = pattern(held.removes);
+        const ADDS = pattern(held.adds);
+        const QUANTITY = pattern(held.quantity);
+        const COLUMN = pattern(held.column);
+        const SUM = pattern(held.sum);
+        const EMPTY = pattern(held.empty);
+        const ROWS = 'li,tr,article,[role=listitem],[role=row]';
+        // Lines are compared with each other, so a page made of thousands is read only so far.
+        const MOST = 200;
+        const textOf = (el: Element): string => flat((el as HTMLElement).innerText);
+        const nameOf = (el: Element): string =>
+          flat(el.getAttribute('aria-label')) ||
+          textOf(el) ||
+          flat(el.getAttribute('title')) ||
+          (el instanceof HTMLInputElement ? flat(el.value) : '') ||
+          flat(el.querySelector('img[alt]')?.getAttribute('alt'));
+        const isQuantity = (el: Element): boolean =>
+          QUANTITY.test(
+            [
+              ...['name', 'id', 'class', 'aria-label', 'title'].map((name) => el.getAttribute(name) ?? ''),
+              ...Array.from((el as HTMLInputElement).labels ?? []).map((label) => label.textContent ?? ''),
+            ].join(' '),
+          );
+        const numberIn = (el: Element): number | null => {
+          const said =
+            el instanceof HTMLInputElement || el instanceof HTMLSelectElement
+              ? el.value
+              : (el.getAttribute('aria-valuenow') ?? textOf(el));
+          return /^\s*\d{1,6}\s*$/.test(said) ? Number(said) : null;
+        };
+        const heldIn = (region: Element): HeldLine[] => {
+          const controls = Array.from(
+            region.querySelectorAll('button,a,input[type=submit],input[type=button],[role=button]'),
+          ).filter(shown);
+          const removers = controls.filter((el) => REMOVES.test(nameOf(el))).slice(0, MOST);
+          const adders = controls.filter((el) => ADDS.test(nameOf(el))).slice(0, MOST);
+          const fields = Array.from(
+            region.querySelectorAll(
+              'input:not([type=hidden]):not([type=submit]):not([type=button]),select,[role=spinbutton]',
+            ),
+          )
+            .filter((el) => shown(el) && isQuantity(el))
+            .slice(0, MOST);
+          /** It names something, and shows a number beside the words on its controls. */
+          const names = (el: Element): boolean => {
+            let text = textOf(el);
+            const spoken = Array.from(el.querySelectorAll('button,select'));
+            for (const control of [...removers.filter((r) => el.contains(r)), ...spoken])
+              text = text.replace(textOf(control), ' ');
+            text = text.replace(QUANTITY, ' ');
+            return /\p{L}{2}/u.test(text) && /\d/.test(text);
+          };
+          const lines = new Map<Element, number | null>();
+          const add = (el: Element, quantity: number | null): void => {
+            if (adders.some((control) => el.contains(control)) || SUM.test(textOf(el))) return;
+            lines.set(el, lines.get(el) ?? quantity);
+          };
+
+          // The rows of a table whose own columns are a product's.
+          for (const table of Array.from(region.querySelectorAll('table')).filter(shown)) {
+            const rows = Array.from(table.rows).slice(0, MOST);
+            const head =
+              table.tHead?.rows[0] ??
+              rows.find(
+                (row) => row.cells.length > 1 && Array.from(row.cells).every((c) => c.tagName === 'TH'),
+              );
+            if (!head) continue;
+            const columns = Array.from(head.cells).map(textOf);
+            if (!columns.some((column) => COLUMN.test(column))) continue;
+            const counted = columns.findIndex((column) => QUANTITY.test(column));
+            for (const row of rows) {
+              if (row === head || row.closest('thead,tfoot') || !shown(row) || !names(row)) continue;
+              const cell = counted < 0 ? undefined : row.cells[counted];
+              const field = fields.find((el) => row.contains(el));
+              add(row, field ? numberIn(field) : cell ? numberIn(cell) : null);
+            }
+          }
+
+          // Blocks with a control of their own: one that removes the line or, on a page with none, one
+          // that sets how many.
+          for (const [kind, marks] of [removers, fields].entries()) {
+            if (kind === 1 && removers.length > 0) break;
+            const alone = (el: Element, mark: Element): boolean =>
+              !marks.some((other) => other !== mark && el.contains(other));
+            for (const mark of marks) {
+              // The largest part of the region that has this control and no other line's.
+              let own = mark;
+              const around: Element[] = [];
+              while (own.parentElement && own.parentElement !== region && alone(own.parentElement, mark)) {
+                own = own.parentElement;
+                around.push(own);
+              }
+              const block = around.find(names);
+              if (!block) continue;
+              // The item it is part of: a row or a list item, or one of repeated blocks of one class.
+              const item = around
+                .slice(around.indexOf(block))
+                .find(
+                  (el) =>
+                    el.matches(ROWS) ||
+                    Array.from(el.parentElement?.children ?? []).some(
+                      (twin) =>
+                        twin !== el &&
+                        twin.tagName === el.tagName &&
+                        flat(twin.getAttribute('class')) !== '' &&
+                        flat(twin.getAttribute('class')) === flat(el.getAttribute('class')),
+                    ),
+                );
+              const field = fields.find((el) => own.contains(el));
+              add(item ?? block, field ? numberIn(field) : null);
+            }
+          }
+          const all = Array.from(lines.keys());
+          return all
+            .filter((el) => lines.get(el) !== 0 && !all.some((other) => other !== el && other.contains(el)))
+            .map((el) => ({
+              text: ((el as HTMLElement).innerText ?? '').slice(0, 2000),
+              quantity: lines.get(el) ?? null,
+            }));
+        };
+
         return {
           context: regions.length > 0 ? context : null,
           regions: regions.slice(0, 20).map((region) => ({
             text: ((region as HTMLElement).innerText ?? '').slice(0, 5000),
             items: itemsOf(region),
+            lines: heldIn(region),
+            empty: EMPTY.test(((region as HTMLElement).innerText ?? '').slice(0, 5000)),
           })),
         };
       },
-      { phrase: BASKET_PHRASE.source, address: BASKET_ADDRESS.source },
+      { phrase: BASKET_PHRASE.source, address: BASKET_ADDRESS.source, held: HELD_PATTERNS },
     )
     .catch(() => ({ context: null, regions: [] as BasketRegion[] }));
   return { source: 'text', ...view };
@@ -287,8 +428,38 @@ export interface BasketWant {
   quantity?: number;
 }
 
-export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boolean; detail: string } {
+/** What the check found. `unread` when it could not look: nobody then knows what the basket holds. */
+export interface BasketVerdict {
+  passed: boolean;
+  detail: string;
+  unread?: true;
+}
+
+/** How a basket nobody could read is reported, word for word at the start. */
+const NOT_READ = 'The basket could not be read:';
+
+/**
+ * How many the lines come to in the part of the page that holds the most, or null when none holds
+ * any. Parts are never added up: an open mini basket beside the basket page shows the same basket.
+ * Not `exact` when a line shows no quantity: it is then at least one.
+ */
+function mostHeld(
+  regions: readonly BasketRegion[],
+  counts: (line: HeldLine) => boolean,
+): { found: number; exact: boolean } | null {
+  const held = regions
+    .map((region) => (region.empty ? [] : (region.lines ?? []).filter(counts)))
+    .filter((lines) => lines.length > 0)
+    .map((lines) => ({
+      found: lines.reduce((n, line) => n + (line.quantity ?? 1), 0),
+      exact: lines.every((line) => line.quantity !== null),
+    }));
+  return held.sort((a, b) => b.found - a.found)[0] ?? null;
+}
+
+export function judgeBasket(read: BasketRead, want: BasketWant): BasketVerdict {
   const minimum = want.quantity !== undefined && want.quantity > 0 ? want.quantity : 1;
+  const asked = [want.text && `"${want.text}"`, want.size && `size ${want.size}`].filter(Boolean).join(' ');
 
   if (read.source !== 'text') {
     const label = read.source === 'shopify' ? 'Shopify' : 'WooCommerce';
@@ -300,39 +471,59 @@ export function judgeBasket(read: BasketRead, want: BasketWant): { passed: boole
     const found = filtered ? read.total : matching.reduce((n, l) => n + l.quantity, 0);
     const passed = found >= minimum;
     if (read.lines.length === 0) return { passed: false, detail: `${via}: the basket is empty.` };
-    const what = filtered
-      ? 'items in the basket'
-      : `matching ${[want.text && `"${want.text}"`, want.size && `size ${want.size}`].filter(Boolean).join(' ')}`;
+    const what = filtered ? 'items in the basket' : `matching ${asked}`;
     return { passed, detail: `${via}: ${found} ${what}, needed at least ${minimum}.` };
   }
 
-  if (!want.text && !want.size) {
-    return {
-      passed: false,
-      detail: 'The basket could not be read: no cart data answered and no item was asked for.',
-    };
-  }
   if (read.regions.length === 0) {
     return {
       passed: false,
-      detail:
-        "The basket could not be read: the store's cart data did not answer, and the page shows no basket (it is not at a basket address and has no visible heading or landmark that names the basket).",
+      unread: true,
+      detail: `${NOT_READ} the store's cart data did not answer, and the page shows no basket (it is not at a basket address and has no visible heading or landmark that names the basket).`,
     };
   }
   const via = `Read from the visible page (${read.context === 'address' ? 'a basket page' : 'a basket region'}), not from the store's basket data`;
+
+  if (!want.text && !want.size) {
+    const most = mostHeld(read.regions, () => true);
+    if (!most) {
+      if (read.regions.some((region) => region.empty))
+        return { passed: false, detail: `${via}: the basket is empty.` };
+      return {
+        passed: false,
+        unread: true,
+        detail: `${NOT_READ} the store's cart data did not answer, and nothing on the basket the page shows could be told to be a line of it.`,
+      };
+    }
+    const count = `${most.exact ? '' : 'at least '}${most.found} ${most.found === 1 ? 'item' : 'items'} in the basket`;
+    const detail = `${via}: ${count}, needed at least ${minimum}.`;
+    if (most.found >= minimum) return { passed: true, detail };
+    if (most.exact) return { passed: false, detail };
+    return {
+      passed: false,
+      unread: true,
+      detail: `${NOT_READ} the page shows ${count} and not how many of each, and at least ${minimum} were asked for.`,
+    };
+  }
+
   const found = read.regions.some((region) =>
     basketItems(region, want).some((item) => itemMatches(item, want)),
   );
   if (!found) {
-    return {
-      passed: false,
-      detail: `${via}: no basket line matching ${[want.text && `"${want.text}"`, want.size && `size ${want.size}`].filter(Boolean).join(' ')} was found.`,
-    };
+    return { passed: false, detail: `${via}: no basket line matching ${asked} was found.` };
   }
   if (minimum > 1) {
+    const most = mostHeld(read.regions, (line) => itemMatches(line.text, want));
+    if (most && (most.exact || most.found >= minimum)) {
+      return {
+        passed: most.found >= minimum,
+        detail: `${via}: ${most.found} matching ${asked}, needed at least ${minimum}.`,
+      };
+    }
     return {
       passed: false,
-      detail: `${via}: found, but a quantity of ${minimum} cannot be read from page text.`,
+      unread: true,
+      detail: `${NOT_READ} the page shows ${asked} in the basket and not how many, and at least ${minimum} were asked for.`,
     };
   }
   return { passed: true, detail: `${via}: found.` };

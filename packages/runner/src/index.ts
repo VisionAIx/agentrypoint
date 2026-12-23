@@ -7,7 +7,11 @@ import type { RunOptions } from './types.ts';
  * How a run's `error` opens, word for word, when a `judge` check's model gave no clear yes or no:
  * the model, not the site. A caller that sorts faults can match on it.
  */
-export { JUDGE_NO_VERDICT } from '@agentrypoint/judge';
+/**
+ * How a run's `error` opens, word for word, when the agent said it was done and the basket could not
+ * be read: the engine's shortcoming, not the site's. A caller that sorts faults can match on it.
+ */
+export { BASKET_NOT_READ, JUDGE_NO_VERDICT } from '@agentrypoint/judge';
 export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
 export { agentUserAgent } from './identity.ts';
 export {

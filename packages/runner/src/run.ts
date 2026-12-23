@@ -25,6 +25,7 @@ import {
   startEgressProxy,
 } from '@agentrypoint/harness';
 import {
+  claimNotTested,
   evaluateChecks,
   FAULT_TEXT_LIMIT,
   isFalseSuccess,
@@ -356,7 +357,7 @@ export async function runOnceWithTuning(
         'No model is configured for this agent. Set AGENTRYPOINT_MODEL to a provider and model, for example openai/<model>, or name a model for the agent in the journey file.',
       );
     }
-    const model = own ? watched(own) : null;
+    const model = own ? watched(own, tuning.askAgainMs) : null;
     if (model) models.push(model);
     // A run whose `judge` checks have no model to ask cannot be judged, so it is refused here,
     // before the browser starts, not after the agent has spent its time.
@@ -560,7 +561,7 @@ export async function runOnceWithTuning(
     // one limit, so the checks fit in their allowance. A judge model that gives no clear yes or no,
     // or none within its limit, fails the judging (`JudgeNoVerdictError`): an engine fault. Its
     // model was chosen before the browser started.
-    const judge = chosen ? watched(chosen) : null;
+    const judge = chosen ? watched(chosen, tuning.askAgainMs) : null;
     if (judge) models.push(judge);
     if (late && !answering) {
       // The page is stuck: none of its checks can be made.
@@ -582,6 +583,10 @@ export async function runOnceWithTuning(
       if (judged.kind === 'aborted') throw new Error(CANCELLED);
       if (judged.kind === 'failed') throw judged.error;
       if (judged.kind === 'done') {
+        // The agent says it is done, and all there is against it is a basket nobody could read: that
+        // is no result either way.
+        const untested = claimNotTested(claim, judged.value);
+        if (untested) throw new Error(untested);
         checks = judged.value;
       } else if (judge?.waiting() && judge.callAgeMs() >= callLimitMs) {
         // The judge's model had used up its own limit: it was the slow part, not the page.

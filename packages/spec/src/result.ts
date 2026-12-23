@@ -114,6 +114,8 @@ export interface CheckOutcome {
   check: SuccessCheck;
   passed: boolean;
   detail: string;
+  /** The check could not look, as when a basket has no form it can read. Not passed, and not a no. */
+  unread?: true;
 }
 
 /** A suggested change. Never applied automatically. */

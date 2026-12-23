@@ -75,7 +75,7 @@ A run passes only if its checks hold on the page it ended on and in the store's 
   no instruction on a page changes their answer.
 - `basket_has` reads the store's own cart data where the platform offers it (`/cart.js` on Shopify,
   `/wp-json/wc/store/v1/cart` on WooCommerce). Elsewhere it reads the basket the page shows, and
-  only that.
+  only that. When the agent says it is done and that basket cannot be read, the run has no verdict.
 - A `judge` check shows the final page's text to a model and takes its yes or no. It is for goals
   the other checks cannot express, and a page can talk that model into a yes. A result that rests
   on one says so in its checks.
@@ -91,8 +91,8 @@ See [Success checks](journey-format.md#success-checks) and
 - A result is a pass rate with its count, such as "4 of 5 passed", and each run's own verdict is
   listed beneath it. One run gives "1 of 1" or "0 of 1", which says how little it rests on.
 - The rate is over the runs that finished with a verdict. A run the engine could not finish (no
-  model answered, the site could not be opened) is shown beside the rate as not completed and is
-  in neither number.
+  model answered, the site could not be opened, the basket could not be read) is shown beside the
+  rate as not completed and is in neither number.
 - Every rate names the agent, the model, the fidelity label and where the run came from. A
   different model is a different result.
 
