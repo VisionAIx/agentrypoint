@@ -173,7 +173,10 @@ the journey file format or the command's options; this page will say so.
   text is entered on the page as before. The step in `result.json` and `trace.json`, the report and
   the lines the command prints hold `(hidden)` in its place. A field counts when it is of type
   `password`, or when its `autocomplete` names a password, a one-time code, or a card's number,
-  expiry or security code. Other typed text is recorded as it was.
+  expiry or security code. A step that ended before the field could be looked at (a covered field,
+  an element that is not a text field) keeps no text either. When a script names a field that is
+  not on the page, its text is left out if the name speaks of a password, a code or a card. Text
+  typed into any other field is recorded as it was.
 - **The report shows a step's outcome as text.** `agentrypoint report <dir>` reads a `summary.json`,
   and one made by somebody else could put markup where the outcome of a step belongs. It is now
   escaped like every other value, and the report's content security policy also refuses forms and

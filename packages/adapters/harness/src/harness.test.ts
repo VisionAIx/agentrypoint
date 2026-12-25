@@ -146,6 +146,14 @@ function startLab(other: string): Promise<Site> {
 <label>Card number <input name="card" autocomplete="cc-number"></label>
 </form></main>`);
     }
+    // A password field under an overlay: the step ends before anything is typed.
+    if (path === '/sign-in-covered') {
+      return html(`<!doctype html><title>Sign in</title><main><h1>Sign in</h1>
+<form method="post" action="/sign-in">
+<label>Password <input name="password" type="password" autocomplete="current-password"></label>
+</form></main>
+<div style="position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.6)"><p>Sign up for 10% off</p></div>`);
+    }
     // The same, on a page that shows a canary of its own and posts what it shows at once and then
     // every 200 ms, with a field the agent can type into.
     if (path === '/echo') {
@@ -478,6 +486,37 @@ describe('scripted adapter on the demo store', () => {
     for (const secret of ['correct horse battery', '482913', '4242424242424242']) {
       expect(written).not.toContain(secret);
     }
+  });
+
+  test('typed text is kept out of the record when the step ends before the field is known', async () => {
+    // A password aimed at a covered field, and one aimed at a field that is not on the page. Neither
+    // was typed. The first field was looked at and is a password field. The second was never
+    // found, and the name the script gave it is all that says what it is.
+    for (const field of ['Password', 'Passphrase']) {
+      const [journey, agent] = labJourney([
+        { goto: `${lab.url}/sign-in-covered` },
+        { type: [field, 'correct horse battery'] },
+      ]);
+      const { records, page } = await run(journey, agent);
+      const typed = records.at(-1);
+      expect(typed?.outcome, field).not.toBe('ok');
+      expect(typed?.action, field).toMatchObject({ type: 'type', text: HIDDEN_TEXT });
+      expect(await page.locator('input[name="password"]').inputValue()).toBe('');
+      expect(JSON.stringify(records)).not.toContain('correct horse battery');
+    }
+
+    // A script's text for a field of an everyday name is the journey file's own, and is kept: it
+    // says what the script was about to do when the field was not there.
+    const [journey, agent] = labJourney([
+      { goto: `${lab.url}/sign-in-covered` },
+      { type: ['Full name', 'Test Shopper'] },
+    ]);
+    const { records } = await run(journey, agent);
+    expect(records.at(-1)).toMatchObject({
+      outcome: 'failed',
+      action: { type: 'type', text: 'Test Shopper' },
+      note: 'No text field named "Full name" was found on the page.',
+    });
   });
 
   test('a click on the payment button is refused and recorded, and nothing is submitted', async () => {

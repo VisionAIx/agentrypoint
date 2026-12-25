@@ -54,6 +54,18 @@ export function isSecretField(field: Pick<FieldFacts, 'type' | 'autocomplete'>):
   return field.type === 'password' || SECRET_TOKEN.test(field.autocomplete.toLowerCase());
 }
 
+/** Names a person gives a field that takes a password, a code or a card's details. */
+const SECRET_NAME =
+  /pass(?:word|phrase|code)|\bpin\b|\botp\b|one[- ]time|(?:verification|security|access) code|\bcv[vc]\b|\bcsc\b|card number|expir/i;
+
+/**
+ * True when the name a script gave a field speaks of a password, a code or a card. This is all
+ * there is to go by when no field of that name is on the page: there is no markup to read.
+ */
+export function isSecretName(name: string): boolean {
+  return SECRET_NAME.test(name);
+}
+
 /** True when an autocomplete value names contact, address or payment details. */
 export function isContactAutocomplete(autocomplete: string): boolean {
   return CONTACT_TOKEN.test(autocomplete.toLowerCase());

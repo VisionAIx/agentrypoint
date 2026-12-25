@@ -18,7 +18,7 @@ import type {
   ScriptedAction,
   StepRecord,
 } from '@agentrypoint/spec';
-import { HIDDEN_TEXT } from './fields.ts';
+import { HIDDEN_TEXT, isSecretName } from './fields.ts';
 import type { NetworkEntry } from './guard.ts';
 import { renderObservation } from './observe.ts';
 import type { RawObservation } from './page-library.ts';
@@ -35,6 +35,11 @@ interface Decision {
   tokensOut: number;
   /** No usable action came out: the step is recorded as failed and nothing is done on the page. */
   problem?: string;
+  /**
+   * With `problem`, for an action that types: false when its text may be recorded although no
+   * field was looked at. Left out, the text is not recorded.
+   */
+  secret?: boolean;
   /** End the run without acting. */
   end?: Ending;
 }
@@ -101,8 +106,10 @@ abstract class BrowserAdapter implements Adapter {
     } else {
       decision = await this.decide(seen, index);
       const { action } = decision;
-      if (decision.problem !== undefined) result = { outcome: 'failed', note: decision.problem };
-      else result = await session.act(action);
+      if (decision.problem !== undefined) {
+        result = { outcome: 'failed', note: decision.problem };
+        if (decision.secret !== undefined) result.secret = decision.secret;
+      } else result = await session.act(action);
 
       if (decision.end) done = decision.end;
       else if (action.type === 'finish') {
@@ -123,10 +130,12 @@ abstract class BrowserAdapter implements Adapter {
       }
     }
 
-    // Text typed into a password, a one-time code or a card field was entered on the page. The
-    // record, and with it the result, the trace and every line printed from them, leaves it out.
+    // Typed text is recorded only when something said it is not a secret: the session looked at
+    // the field and found it is not a password, a one-time code or a card field, or a script
+    // looked for a field by a name that speaks of none of them. Otherwise the record, and with it
+    // the result, the trace and every line printed from them, leaves the text out.
     const recorded: AgentAction =
-      result.secret && decision.action.type === 'type'
+      decision.action.type === 'type' && result.secret !== false
         ? { ...decision.action, text: HIDDEN_TEXT }
         : decision.action;
     const record: StepRecord = {
@@ -204,7 +213,9 @@ class ScriptedAdapter extends BrowserAdapter {
       const action: AgentAction = { type: 'type', ref: '', text };
       if (next.submit) action.submit = true;
       const found = await session.find({ name, want: 'field' });
-      if (!found) return missing(action, name, 'text field');
+      // No field to look at. The text is the journey file's own, and the name the file gives the
+      // field is what says whether it is a secret.
+      if (!found) return { ...missing(action, name, 'text field'), secret: isSecretName(name) };
       return { action: { ...action, ref: found.ref }, ...none };
     }
     if ('select' in next) {

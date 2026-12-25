@@ -4,6 +4,7 @@ import {
   isContactAutocomplete,
   isQuantity,
   isSecretField,
+  isSecretName,
   typingPurpose,
 } from './fields.ts';
 
@@ -136,6 +137,44 @@ describe('isSecretField', () => {
       field({ autocomplete: 'off' }),
     ]) {
       expect(isSecretField(facts), `${facts.type} ${facts.autocomplete}`).toBe(false);
+    }
+  });
+});
+
+describe('isSecretName', () => {
+  test('a name that speaks of a password, a code or a card is a secret', () => {
+    for (const name of [
+      'Password',
+      'Confirm password',
+      'Passphrase',
+      'Passcode',
+      'PIN',
+      'OTP',
+      'One-time code',
+      'Verification code',
+      'Security code',
+      'CVV',
+      'CVC',
+      'Card number',
+      'Expiry date (MM/YY)',
+      'Expiration',
+    ]) {
+      expect(isSecretName(name), name).toBe(true);
+    }
+  });
+
+  test('an everyday name is not', () => {
+    for (const name of [
+      'Full name',
+      'Email',
+      'Search',
+      'Postcode',
+      'Discount code',
+      'Gift message',
+      'Shipping',
+      'Spinner',
+    ]) {
+      expect(isSecretName(name), name).toBe(false);
     }
   });
 });

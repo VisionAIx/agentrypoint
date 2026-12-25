@@ -27,8 +27,12 @@ export interface ActResult {
   outcome: StepRecord['outcome'];
   note?: string;
   target?: StepRecord['target'];
-  /** The action typed into a secret field (`isSecretField`): its text is left out of the record. */
-  secret?: true;
+  /**
+   * For an action that types: whether its text must be left out of the record. False only when the
+   * field was looked at and is not a secret one (`isSecretField`). True for a secret field, and for
+   * a step that ended before the field could be looked at, which is treated as one.
+   */
+  secret?: boolean;
 }
 
 /** How every fault that means the site could not be opened begins. The reason follows it. */
@@ -73,7 +77,7 @@ export class Session {
   refused = false;
   /** When the action being carried out began. */
   #actedAt = 0;
-  /** The action being carried out types into a secret field. Set afresh for every action. */
+  /** The text of the action being carried out must not be recorded. Set afresh for every action. */
   #typedSecret = false;
   /** The agent could not find an element it needed. */
   missingTarget = false;
@@ -345,10 +349,11 @@ export class Session {
     // What the page sends while the agent acts is the agent's doing, until a new page loads.
     this.#guard.beginAction();
     this.#actedAt = Date.now();
-    this.#typedSecret = false;
-    // However the action ends, text meant for a secret field is marked so that no record keeps it.
+    // Typed text is taken to be a secret until the field has been looked at and is not one. So a
+    // step that ends first (no such element, a covered field, an error) keeps no text either.
+    this.#typedSecret = action.type === 'type';
     const marked = (result: ActResult): ActResult =>
-      this.#typedSecret ? { ...result, secret: true } : result;
+      action.type === 'type' ? { ...result, secret: this.#typedSecret } : result;
     try {
       return marked(await this.#act(action));
     } catch (error) {
@@ -404,11 +409,13 @@ export class Session {
 
       case 'type': {
         const info = await callPage(page, 'inspect', { ref: action.ref });
+        // Settled before anything can end the step. An element that is not a text field says
+        // nothing about the text, which may be a password aimed at the wrong control.
+        this.#typedSecret = info.field ? isSecretField(info.field) : true;
         const check = this.#usable(action.ref, info);
         if ('stop' in check) return check.stop;
         const { target } = check;
         if (!info.editable) return this.#fail('The element is not a text field.', target);
-        this.#typedSecret = info.field ? isSecretField(info.field) : false;
         if (this.#entersNoDetails) {
           const purpose = info.field ? typingPurpose(info.field) : null;
           if (purpose === null || (purpose === 'quantity' && !isQuantity(action.text))) {
