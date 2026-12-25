@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/agent-identity",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Says whether a request comes from an AI agent that can prove who it is, and signs an agent's own requests (Web Bot Auth, RFC 9421).",
   "license": "Apache-2.0",
   "type": "module",

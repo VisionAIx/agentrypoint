@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/traffic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Counts the requests in a web server's access log that name an AI agent.",
   "license": "Apache-2.0",
   "type": "module",

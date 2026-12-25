@@ -7,6 +7,8 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-25
+
 ### Added
 
 - **`agentrypoint sandbox` places one test order on a store that declares itself a test store.** The
@@ -70,9 +72,72 @@ the journey file format or the command's options; this page will say so.
 - **The self-test reads a basket on a store on Shopify, on WooCommerce and on neither.** The demo store
   answers both platforms' cart data unless told not to (`cartData`), so a check that could not pass
   anywhere else went unseen.
+- **A fix has a second version, written to be handed over.** Beside what to change, it says what
+  happened in plain words for the store's owner, who usually makes the change, where it is made (a
+  file, a setting or a screen, by name) and what to look at afterwards. It comes from a fixed
+  template for the cause and the platform: no model writes it, and nothing in it is taken from the
+  tested page. The file names are from Dawn, Shopify's reference theme, and from WooCommerce's own
+  templates, as read on 25 December 2026, and the text says so. The report shows it under each
+  suggested fix, with the whole of it as plain text to paste into a ticket or an email, and it does
+  so for result files written before this version too. `@agentrypoint/fixer` exports `handoverFor`
+  and `handoverText`. `result.json` is unchanged. See [Failure causes](docs/failure-causes.md).
+- **A journey can run in a phone-sized window.** `screen: phone` shows the pages in a window 390
+  wide and 844 tall; `desktop`, 1280 by 800, is the default. Only the size changes: the browser, the
+  user agent it sends and the way it is driven are the same, and there is no touch input, so a store
+  that chooses its pages by user agent serves the same pages to both. The result of a `phone` run
+  carries `"screen": "phone"`, and a journey that names no screen writes its results as before. See
+  [Journey format](docs/journey-format.md#the-screen).
+- **`agentrypoint demo` is a tour of two runs.** It tests the demo shop as it should be, then the
+  same shop with a fault, and prints what stopped the second run: the step, the page, the cause, the
+  reason and the fix. It ends with where the two reports are and the commands that test a store of
+  your own. The fault is `consent-banner` unless `--fault` names another. `--open` opens the failing
+  run's report in your default browser, and nothing is opened unless you ask. It needs no store, no
+  model and no key. It exits with 0 when the first run passed and the second failed, which is what
+  the tour is for. `run --demo` still makes one check of the demo shop.
+- **A run prints each step as it happens.** `run` and `demo` print what the agent did, the control it
+  used, how it went and how long it took, under the page it was done on. Colour is used only in a
+  terminal, and not when `NO_COLOR` is set, in CI or when `TERM` is `dumb`. Output that is piped or
+  saved is plain text, wrapped at 100 characters. Words that come from a page are printed without
+  control characters and terminal escape sequences. `--no-steps` prints one line for each run and no
+  steps, and so does `--concurrency` above 1. The line for each run is as it was.
+- **`run --open` opens the report in your default browser when the check ends.** Nothing is opened
+  unless you ask, and a report that cannot be opened does not change the exit code.
+- **`run`, `sandbox` and `demo` check for Chromium before they start.** When it is not installed
+  they print one message with the command that installs it and exit with 1. No demo shop is started
+  and no folder is written.
+- **A report links to each run's video and trace.** The links are relative to the report, so they
+  still work when the whole folder is moved. A video that is missing, or outside the report's
+  folder, is named and not linked. `renderReport` takes `reportDir` for a report that is written
+  somewhere other than beside its evidence, and `report --out` uses it. `--embed-video` still puts
+  the video inside the file.
 
 ### Changed
 
+- **The report leads with the answer.** Under each agent's pass rate there is one block for each
+  cause of its failed runs: the cause, the step where the first such run stopped, its page, the
+  suggested fix with its snippet, and the screenshot of that step. Each run then shows its steps as
+  a strip of screenshots, and a screenshot is enlarged when you choose it. The report follows a light
+  or dark system setting, and it still prints. It also shows the basket at the end of a run, and
+  the screen a run was made on, when the result has them. It is still one HTML file with no scripts
+  and the same content security policy, every value from a run is escaped as before, and
+  `--brand-name`, `--brand-logo` and `--brand-accent` do what they did. `summary.json` and the
+  evidence files are unchanged.
+- **`run` ends with what stopped the run.** For an agent's most common cause it now gives the step
+  the first such run stopped at, the page, the reason, the fix and its summary, then the report and
+  the next one or two commands. `Typical fix:` has become `Fix:`, with the fix that was drafted for
+  that run, when it has one. A command it suggests is written the way `run` was started itself:
+  `npx agentrypoint` under `npx`, and `node packages/cli/src/bin.ts` in a copy of the repository.
+  The pass-rate line, the `Most common cause:` line and the exit codes are unchanged.
+- **`init` says what a run on your own store needs.** After it writes the file it lists the steps:
+  set the site and the goal, give it a model and its key, then `doctor`, `validate` and `run`. The
+  file it writes is unchanged.
+- **`agentrypoint` with no command says where to start, and exits with 0.** It used to print the
+  usage with an error and exit with 2. A command that does not exist still exits with 2.
+
+- **The WooCommerce fix for instructions found in page content names no settings screen.** It told
+  the reader to open Settings, then Products. It now says what to do: hold product reviews for
+  approval before they show, remove the reviews that carry such text, and remove such text from
+  descriptions.
 - **The runner's main entry is smaller.** `runOnceWithTuning` and `runCheckWithTuning` are no longer
   exported from `@agentrypoint/runner`. They were made for its own tests. Use `runOnce` and
   `runCheck`.

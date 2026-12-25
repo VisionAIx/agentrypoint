@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/diagnose",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Files a failed AgentryPoint run under one fixed cause.",
   "license": "Apache-2.0",
   "type": "module",

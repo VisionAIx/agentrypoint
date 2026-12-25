@@ -1,6 +1,6 @@
 {
   "name": "agentrypoint",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.",
   "keywords": [
     "ai-agents",
