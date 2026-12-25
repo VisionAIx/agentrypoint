@@ -42,6 +42,7 @@ import {
   type BasketSnapshot,
   type CheckOutcome,
   type CheckSummary,
+  DEFAULT_SCREEN,
   type EndedBy,
   type FailureCause,
   FIDELITY_LABELS,
@@ -440,7 +441,7 @@ export async function runOnceWithTuning(
       }
       // A browser that has gone is not given a page: its run is ending with this fault already.
       if (gone) throw new Error(BROWSER_CLOSED_WHILE_STARTING);
-      const opened = await openRunPage(browser, egress, runDir);
+      const opened = await openRunPage(browser, egress, runDir, journey.screen ?? DEFAULT_SCREEN);
       held.context = opened.context;
       held.page = opened.page;
       return opened.page;
@@ -742,6 +743,10 @@ export async function runOnceWithTuning(
       site: journey.site,
       agent: identity,
       origin: opts.origin ?? 'local',
+      // Said only when it is not the usual window, so that a desktop run reads as it always has.
+      ...(journey.screen !== undefined && journey.screen !== DEFAULT_SCREEN
+        ? { screen: journey.screen }
+        : {}),
       status,
       ended_by: endedBy,
       agent_claim: claim,

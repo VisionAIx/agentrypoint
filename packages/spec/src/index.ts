@@ -1,6 +1,7 @@
 export { FAILURE_CAUSE_ORDER, FAILURE_CAUSES } from './causes.ts';
 export {
   type AgentRef,
+  DEFAULT_SCREEN,
   HARNESS_IDS,
   type HarnessId,
   JOURNEY_DEFAULTS,
@@ -11,6 +12,8 @@ export {
   journeyJsonSchema,
   journeySchema,
   parseJourney,
+  SCREENS,
+  type Screen,
   type ScriptedAction,
   type SuccessCheck,
   validateJourney,

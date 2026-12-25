@@ -39,6 +39,32 @@ listed on this page is a problem too: a misspelt name is reported, not ignored.
 | `limits.timeout_seconds` | no     | `300`      | The most time a run may take. From 10 to 1,800 seconds.                                                                         |
 | `allow_domains`          | no     | `[]`       | Other domains the agent may navigate to. See [The site and its domains](#the-site-and-its-domains).                             |
 | `mode`                   | no     | `standard` | `standard`, or `hijack` for a hijack test. See [Hijack mode](#hijack-mode).                                                     |
+| `screen`                 | no     | `desktop`  | The window the pages are shown in: `desktop`, or `phone`. See [The screen](#the-screen).                                        |
+
+## The screen
+
+`screen` sets the size of the window the run's pages are shown in.
+
+| Value     | Window, in CSS pixels | Recorded video |
+| --------- | --------------------- | -------------- |
+| `desktop` | 1280 wide, 800 tall   | 960 by 600     |
+| `phone`   | 390 wide, 844 tall    | 390 by 844     |
+
+Only the size changes. The browser, the user agent it sends and the way it is driven are the same on
+both, so a `phone` run tests the layout a store gives a narrow window. It does not send a phone's
+user agent and it has no touch input, so a store that chooses its pages from the user agent serves
+the same pages to both screens.
+
+A journey that names no screen runs on `desktop`, and its results are written as they always were.
+The result of a `phone` run carries `"screen": "phone"`.
+
+To start a run where a link from an assistant would land, give `site` that address in full, with
+its query string, and add `screen: phone` if the shopper would be on a phone:
+
+```yaml
+site: https://shop.example/products/blue-t-shirt?utm_source=chatgpt.com
+screen: phone
+```
 
 ## The stop point
 

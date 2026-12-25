@@ -539,6 +539,51 @@ describe('runOnce', () => {
   });
 });
 
+/** The width and height of a JPEG, read from its frame header. */
+function jpegSize(bytes: Uint8Array): { width: number; height: number } {
+  for (let at = 2; at + 9 < bytes.length; ) {
+    if (bytes[at] !== 0xff) throw new Error('not a JPEG');
+    const marker = bytes[at + 1] ?? 0;
+    const length = ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0);
+    // A start-of-frame marker: every SOFn but the tables and arithmetic markers that share the range.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return {
+        height: ((bytes[at + 5] ?? 0) << 8) | (bytes[at + 6] ?? 0),
+        width: ((bytes[at + 7] ?? 0) << 8) | (bytes[at + 8] ?? 0),
+      };
+    }
+    at += 2 + length;
+  }
+  throw new Error('no frame header');
+}
+
+describe('the screen a run is shown in', () => {
+  test('a journey that names no screen runs in the desktop window and its result does not mention one', async () => {
+    const [journey, agent] = demo('none');
+    const result = await runOnce(journey, agent, options());
+    expect('screen' in result).toBe(false);
+    const shot = await readFile(join(outDir, result.run_id, 'step-001.jpg'));
+    expect(jpegSize(shot)).toEqual({ width: 1280, height: 800 });
+  });
+
+  test('screen: phone runs in a phone-sized window, and the result says so', async () => {
+    const [journey, agent] = demo('none', { screen: 'phone' });
+    const result = await runOnce(journey, agent, options());
+    expect(result.screen).toBe('phone');
+    // The run itself is an ordinary one: it is judged, not a fault of the engine.
+    expect(result.status).not.toBe('error');
+    const shot = await readFile(join(outDir, result.run_id, 'step-001.jpg'));
+    expect(jpegSize(shot)).toEqual({ width: 390, height: 844 });
+    expect(await readJson<RunResult>(result, 'result.json')).toEqual(result);
+  });
+
+  test('screen: desktop is the usual window, and is not repeated in the result', async () => {
+    const [journey, agent] = demo('none', { screen: 'desktop' });
+    const result = await runOnce(journey, agent, options());
+    expect('screen' in result).toBe(false);
+  });
+});
+
 describe('runCheck', () => {
   test('with runs: 3 returns three results and a summary', async () => {
     const events: RunEvent[] = [];

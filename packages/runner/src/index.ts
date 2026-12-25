@@ -12,7 +12,7 @@ import type { RunOptions } from './types.ts';
  * be read: the engine's shortcoming, not the site's. A caller that sorts faults can match on it.
  */
 export { BASKET_NOT_READ, JUDGE_NO_VERDICT } from '@agentrypoint/judge';
-export { type BrowserStatus, browserStatus, VIDEO_SIZE, VIEWPORT } from './browser.ts';
+export { type BrowserStatus, browserStatus, screenSizes, VIDEO_SIZE, VIEWPORT } from './browser.ts';
 export { agentUserAgent } from './identity.ts';
 export {
   /**

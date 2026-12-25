@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { JourneyValidationError, journeyJsonSchema, parseJourney, validateJourney } from './journey.ts';
+import {
+  DEFAULT_SCREEN,
+  JourneyValidationError,
+  journeyJsonSchema,
+  parseJourney,
+  SCREENS,
+  validateJourney,
+} from './journey.ts';
 
 /** A whole journey file, as somebody might write it. */
 const WHOLE_JOURNEY = `
@@ -170,4 +177,44 @@ test('exports a JSON Schema that names the required fields', () => {
   expect(schema.type).toBe('object');
   expect(schema.required).toEqual(expect.arrayContaining(['name', 'site', 'goal', 'agents', 'success']));
   expect(schema.required).not.toContain('runs');
+});
+
+describe('screen', () => {
+  test('a journey that names no screen has none: it reads exactly as it did before the field', () => {
+    const result = validateJourney(MINIMAL);
+    if (!result.ok) throw new Error('expected the journey to be accepted');
+    expect('screen' in result.journey).toBe(false);
+    expect(DEFAULT_SCREEN).toBe('desktop');
+  });
+
+  test('takes desktop or phone, and nothing else', () => {
+    for (const screen of ['desktop', 'phone'] as const) {
+      const result = validateJourney({ ...MINIMAL, screen });
+      if (!result.ok) throw new Error(`expected screen: ${screen} to be accepted`);
+      expect(result.journey.screen).toBe(screen);
+    }
+    for (const screen of ['tablet', 'Phone', '', 390, null, { width: 390 }]) {
+      expect(issuePaths({ ...MINIMAL, screen })).toEqual(['screen']);
+    }
+  });
+
+  test('is read from a journey file', () => {
+    expect(parseJourney(`${WHOLE_JOURNEY}screen: phone\n`).screen).toBe('phone');
+  });
+
+  test('the two windows are the sizes the documentation gives', () => {
+    expect(SCREENS).toEqual({
+      desktop: { width: 1280, height: 800 },
+      phone: { width: 390, height: 844 },
+    });
+  });
+
+  test('is in the published schema', () => {
+    const schema = journeyJsonSchema as {
+      properties: Record<string, { enum?: string[] }>;
+      required: string[];
+    };
+    expect(schema.properties.screen?.enum).toEqual(['desktop', 'phone']);
+    expect(schema.required).not.toContain('screen');
+  });
 });

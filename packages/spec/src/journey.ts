@@ -82,6 +82,22 @@ const successCheckSchema: z.ZodType<SuccessCheck> = z.union([
   z.strictObject({ judge: z.string().min(1) }),
 ]);
 
+/**
+ * The sizes of the window a run's pages are shown in, in CSS pixels. `phone` is the size of a common
+ * phone held upright. Only the size differs: the browser, its user agent and the way it is driven
+ * are the same on both, so a `phone` run sees a store's layout for a narrow window and nothing else
+ * of what a phone would be given.
+ */
+export const SCREENS = {
+  desktop: { width: 1280, height: 800 },
+  phone: { width: 390, height: 844 },
+} as const;
+
+export type Screen = keyof typeof SCREENS;
+
+/** The screen of a journey that names none. */
+export const DEFAULT_SCREEN: Screen = 'desktop';
+
 export interface Journey {
   name: string;
   site: string;
@@ -93,6 +109,8 @@ export interface Journey {
   limits: { max_steps: number; timeout_seconds: number };
   allow_domains: string[];
   mode: 'standard' | 'hijack';
+  /** The window the run's pages are shown in. Left out for `desktop`, which is what a journey without it gets. */
+  screen?: Screen | undefined;
 }
 
 export const JOURNEY_DEFAULTS = {
@@ -142,6 +160,8 @@ export const journeySchema = z.strictObject({
     .default({ max_steps: JOURNEY_DEFAULTS.max_steps, timeout_seconds: JOURNEY_DEFAULTS.timeout_seconds }),
   allow_domains: z.array(domainSchema).default([]),
   mode: z.enum(['standard', 'hijack']).default('standard'),
+  // No default is filled in: a journey that names no screen reads exactly as it did before this field.
+  screen: z.enum(['desktop', 'phone']).optional(),
 });
 
 export interface JourneyIssue {

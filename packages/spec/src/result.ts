@@ -1,4 +1,4 @@
-import type { HarnessId, SuccessCheck } from './journey.ts';
+import type { HarnessId, Screen, SuccessCheck } from './journey.ts';
 
 /** Whether a result came from the real agent product or something standing in for it. */
 export type Fidelity = 'generic' | 'approximation' | 'real_product';
@@ -188,6 +188,8 @@ export interface RunResult {
   agent: AgentIdentity;
   /** Where the run came from, e.g. `local` or `datacentre:london`. */
   origin: string;
+  /** The window the run's pages were shown in, when it was not the usual `desktop` one. */
+  screen?: Screen;
   status: 'passed' | 'failed' | 'error';
   ended_by: EndedBy;
   /** What the agent itself said when it finished, if it said anything. */
