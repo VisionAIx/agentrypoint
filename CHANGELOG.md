@@ -7,6 +7,11 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Changed
+
+- In the report, the block that explains a failure has an even border. Its small label is in the
+  failure colour, in place of a thick coloured edge down one side.
+
 ## 0.2.0 - 2026-12-25
 
 ### Added

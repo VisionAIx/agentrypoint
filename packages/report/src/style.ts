@@ -61,7 +61,8 @@ h2{font-size:17px;line-height:1.3;margin:0;font-weight:650}
 .chip.pass,.dot.pass{color:var(--pass);background:var(--pass-bg)}
 .chip.warn,.dot.warn{color:var(--warn);background:var(--warn-bg)}
 .chip.fail,.dot.fail{color:var(--fail);background:var(--fail-bg)}
-.why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,44%);gap:28px 40px;align-items:start;margin:32px 0 0;padding:28px;border:1px solid var(--line);border-left:4px solid var(--fail);border-radius:12px;background:var(--sunk)}
+.why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,44%);gap:28px 40px;align-items:start;margin:32px 0 0;padding:28px;border:1px solid var(--line);border-radius:12px;background:var(--sunk)}
+.why .eyebrow{color:var(--fail)}
 .why .cause{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px;overflow-wrap:anywhere}
 .why .reason{font-size:17px;line-height:1.5;margin:0;max-width:56ch}
 .why h4{margin:24px 0 6px;font-size:12px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
