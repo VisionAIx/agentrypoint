@@ -17,16 +17,13 @@ Make a new folder, and install the command in it:
 
 ```
 npm init -y
-npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
+npm install agentrypoint
 ```
 
 The first line keeps the install in this folder. Without it, npm looks for a project in the folders
 above and installs there.
 
 Then `npx agentrypoint` in that folder runs it.
-
-> Version 0.2.0 is not on npm yet, so `npm install` takes the package from its release page. The
-> npm package `agentrypoint` holds the name until then, and only says so.
 
 Runs are made in Chromium, which is a separate download, made once. The next step says whether it
 is there, and if not, gives the command that installs it.

@@ -38,15 +38,14 @@ You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
 npm init -y
-npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
+npm install agentrypoint
 npx agentrypoint doctor
 npx agentrypoint demo
 ```
 
 > [!NOTE]
-> Version 0.2.0 is not on npm yet, so `npm install` takes the package from its
-> [release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, every
-> `npx agentrypoint` on this page runs that copy.
+> In that folder, every `npx agentrypoint` on this page runs the copy you installed. The package on
+> npm is the same file as on the [release](https://github.com/VisionAIx/agentrypoint/releases) page.
 
 `doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
 The first time, `doctor` says it is not installed and gives the command that installs it, such as
@@ -162,7 +161,7 @@ jobs:
         with:
           node-version: 24
       - run: npm init -y
-      - run: npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
+      - run: npm install agentrypoint@0.2.0
       - run: npx playwright@1.65.2 install chromium
       - run: npx agentrypoint run journey.yaml --out agent-check
         env:

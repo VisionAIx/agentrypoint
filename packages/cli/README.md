@@ -25,15 +25,13 @@ You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
 npm init -y
-npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
+npm install agentrypoint
 npx agentrypoint doctor
 npx agentrypoint demo
 ```
 
-Version 0.2.0 is not on npm yet, so `npm install` takes the package from its
-[release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, `npx agentrypoint`
-runs that copy. Without the install, `npx agentrypoint` fetches the package that holds the name on
-npm, which only says so.
+In that folder, `npx agentrypoint` runs the copy you installed. The package on npm is the same file
+as on the [release](https://github.com/VisionAIx/agentrypoint/releases) page.
 
 `doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
 The first time, `doctor` says it is not installed and gives the command that installs it, such as

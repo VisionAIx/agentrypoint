@@ -11,6 +11,8 @@ the journey file format or the command's options; this page will say so.
 
 - In the report, the block that explains a failure has an even border. Its small label is in the
   failure colour, in place of a thick coloured edge down one side.
+- The pages install the command with `npm install agentrypoint`. Version 0.2.0 is on npm, and it is
+  the same file as on the release page. A CI job in the README pins `agentrypoint@0.2.0`.
 
 ## 0.2.0 - 2026-12-25
 

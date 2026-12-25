@@ -1015,11 +1015,12 @@ describe('the documents', () => {
 
   test('both READMEs give the same four lines to install and try the command, and name no other version', () => {
     // People copy this block, and other pages quote it, so it is the same lines wherever it is given.
-    // The version in it is the released one, which the package's version can be ahead of.
+    // It names no version, so it installs the newest release, which the package's version here can
+    // be ahead of.
     const block = [
       '```',
       'npm init -y',
-      'npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz',
+      'npm install agentrypoint',
       'npx agentrypoint doctor',
       'npx agentrypoint demo',
       '```',
@@ -1029,15 +1030,16 @@ describe('the documents', () => {
       expect(text, name).toContain(block);
       // The block comes before any other use of the command, so nothing reads as if it worked without it.
       const first = text.search(/npx agentrypoint/);
-      expect(first, name).toBeGreaterThan(text.indexOf('npm install https://'));
-      for (const match of text.matchAll(/releases\/download\/v([\d.]+)\/agentrypoint-([\d.]+)\.tgz/g)) {
-        expect([match[1], match[2]], name).toEqual(['0.2.0', '0.2.0']);
-      }
+      expect(first, name).toBeGreaterThan(text.indexOf('npm install agentrypoint'));
+      // Where a page pins a version (a CI job should), it is the released one, and no page installs
+      // from a release file: the package is on npm.
+      for (const match of text.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1], name).toBe('0.2.0');
+      expect(text, name).not.toMatch(/releases\/download\//);
     }
     // The release in the block has every command these pages show, so none is marked as missing
     // from it. When a page gets ahead of the release again, say so where the command is shown.
     for (const name of [...NAMES, ...READMES]) {
-      expect(raw(name), name).not.toMatch(/not in version \d|until the next release/i);
+      expect(raw(name), name).not.toMatch(/not in version \d|until the next release|not on npm/i);
     }
   });
 
