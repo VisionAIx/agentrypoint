@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { type CheckSummary, type RunResult, summarise } from '@agentrypoint/spec';
+import { basename, dirname, join } from 'node:path';
+import { handoverFor, handoverText } from '@agentrypoint/fixer';
+import { type CheckSummary, type Fix, type RunResult, summarise } from '@agentrypoint/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fiveRuns, journey, makeRun } from './fixture.ts';
+import { esc } from './html.ts';
 import { renderReport } from './index.ts';
 
 let dir: string;
@@ -114,6 +116,8 @@ describe('renderReport', () => {
     const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
     expect(html.match(/<img src="data:image\/png;base64,/g)).toHaveLength(1);
     expect(html).not.toContain('missing.png"');
+    // Nothing outside the evidence folder is read, and its name is not shown as a picture either.
+    expect(html).not.toContain('secret.png');
   });
 
   it('embeds video only when asked, otherwise names the file', async () => {
@@ -125,6 +129,56 @@ describe('renderReport', () => {
     expect(off).toContain('run.webm');
     const on = await renderReport(summarise(journey, [run]), { evidenceDir: dir, embedVideo: true });
     expect(on).toContain('<video controls src="data:video/webm;base64,');
+    // Embedded, the video is in the page, so there is nothing to link to.
+    expect(on).not.toContain('href="./run-1/run.webm"');
+  });
+
+  it('links to the video and the trace by where they are from the report', async () => {
+    await mkdir(join(dir, 'run-1'), { recursive: true });
+    await writeFile(join(dir, 'run-1', 'run.webm'), Buffer.from('webm'));
+    await writeFile(join(dir, 'run-1', 'trace.json'), '{}');
+    const run = makeRun({ evidence: { video: 'run.webm', trace: 'trace.json', screenshots: [] } });
+    const summary = summarise(journey, [run]);
+
+    const beside = await renderReport(summary, { evidenceDir: dir });
+    expect(beside).toContain('Video: <a class="mono" href="./run-1/run.webm">run-1/run.webm</a>');
+    expect(beside).toContain('Trace: <a class="mono" href="./run-1/trace.json">run-1/trace.json</a>');
+
+    // Written one folder up, the report still leads to the same files.
+    const above = await renderReport(summary, { evidenceDir: dir, reportDir: dirname(dir) });
+    expect(above).toContain(`href="./${basename(dir)}/run-1/run.webm">${basename(dir)}/run-1/run.webm</a>`);
+    // Written one folder down, the address climbs out of it.
+    const below = await renderReport(summary, { evidenceDir: dir, reportDir: join(dir, 'reports') });
+    expect(below).toContain('href="../run-1/run.webm">../run-1/run.webm</a>');
+  });
+
+  it('never links to a file that is missing or outside the evidence folder', async () => {
+    await writeFile(join(dirname(dir), 'outside.webm'), Buffer.from('webm'));
+    try {
+      for (const video of ['gone.webm', '../outside.webm', join(dirname(dir), 'outside.webm')]) {
+        const run = makeRun({ evidence: { video, trace: '../outside.webm', screenshots: [] } });
+        const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+        expect(html).not.toContain('<a class="mono"');
+        expect(html).toContain('(not found beside this report)');
+        expect(html).not.toContain('Trace:');
+      }
+    } finally {
+      await rm(join(dirname(dir), 'outside.webm'), { force: true });
+    }
+  });
+
+  it('encodes every part of a link, so a folder name cannot be read as anything else', async () => {
+    const id = "run #1 a&b 'c'";
+    await mkdir(join(dir, id), { recursive: true });
+    await writeFile(join(dir, id, 'run.webm'), Buffer.from('webm'));
+    const run = makeRun({ run_id: id, evidence: { video: 'run.webm', trace: 't', screenshots: [] } });
+    const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+    expect(html).toContain('href="./run%20%231%20a%26b%20&#39;c&#39;/run.webm"');
+    expect(html).toContain('>run #1 a&amp;b &#39;c&#39;/run.webm</a>');
+    // An id is never used as the name of a part of the page: those are numbered.
+    expect(html).toContain(
+      '<section class="run" id="agent-1-run-1" aria-label="Run run #1 a&amp;b &#39;c&#39;">',
+    );
   });
 
   it('handles a summary with no runs', async () => {
@@ -301,5 +355,320 @@ describe('a pass rate is over the runs that finished with a verdict', () => {
     expect(block).toContain('<div class="rate">4 of 4 passed');
     expect(block).toContain('1 not completed');
     expect(block).not.toContain('4 of 5 passed');
+  });
+});
+
+/** The fifth run of the fixture: failed, with a cause, a reason and a fix. */
+function failedRun(over: Partial<RunResult> = {}): RunResult {
+  return { ...(fiveRuns().runs[4] as RunResult), ...over };
+}
+
+/** Each answer block of the page: one for each cause of an agent's failed runs. */
+function answers(html: string): string[] {
+  return html
+    .split('<section class="why"')
+    .slice(1)
+    .map((part) => part.slice(0, part.indexOf('</section>')));
+}
+
+describe('the report leads with the answer', () => {
+  it('puts the cause, where the run stopped and the fix above the runs', async () => {
+    const html = await renderReport(fiveRuns(), { evidenceDir: dir });
+    const block = agentBlocks(html)[0] ?? '';
+    const rate = block.indexOf('<div class="rate">4 of 5 passed');
+    const why = block.indexOf('<section class="why"');
+    const firstRun = block.indexOf('<section class="run"');
+    expect(rate).toBeGreaterThan(-1);
+    expect(why).toBeGreaterThan(rate);
+    expect(firstRun).toBeGreaterThan(why);
+    expect(block).toContain('<span class="chip warn">Some runs failed</span>');
+
+    const found = answers(html);
+    expect(found).toHaveLength(1);
+    const answer = found[0] ?? '';
+    expect(answer).toContain('id="agent-1-c1" aria-label="Why 1 run failed"');
+    expect(answer).toContain('<p class="eyebrow">Cause of 1 failed run</p>');
+    expect(answer).toContain('<h3 class="cause">Element not found or not labelled</h3>');
+    expect(answer).toContain('<p class="reason">The agent could not find the size selector.</p>');
+    expect(answer).toContain(
+      '<h4>Where it stopped</h4><p><b>Step 1.</b> Click &quot;Add to basket&quot; (button) <span class="chip pass">ok</span></p>',
+    );
+    expect(answer).toContain('<p class="small">https://shop.example/</p>');
+    expect(answer).toContain(
+      'The agent gave up there, or its script could not carry on. <a href="#agent-1-run-5">Run 5</a> has every step.',
+    );
+    expect(answer).toContain(
+      '<h4>Suggested fix</h4><div class="fix"><p><span class="title">Add accessible names to buttons and form fields</span>',
+    );
+    expect(answer).toContain('Give the size selector a label.');
+    expect(answer).toContain('&lt;script src=&quot;https://cdn.example.com/x.js&quot;&gt;&lt;/script&gt;');
+    expect(answer).toContain('<b>Check before you paste.</b>');
+    expect(answer).toContain('nothing is applied for you.');
+
+    // The failed run points up to the fix. The snippet is on the page once as a snippet, and once
+    // more inside the plain text to paste, which is closed until a reader opens it.
+    const run = block.slice(block.indexOf('id="agent-1-run-5"'));
+    expect(run).toContain(
+      '<p>Suggested fix: <a href="#agent-1-c1">Add accessible names to buttons and form fields</a></p>',
+    );
+    expect(html.match(/<pre>/g)).toHaveLength(1);
+    expect(html.match(/<pre class="text">/g)).toHaveLength(1);
+  });
+
+  it('writes the fix a second time, to be handed over: plain words, who makes the change, where, and what to check', async () => {
+    const html = await renderReport(fiveRuns(), { evidenceDir: dir });
+    const answer = answers(html)[0] ?? '';
+    const fix = failedRun().fix as Fix;
+    // The words are the fixer's template for the cause and the platform, and nothing from the page.
+    const handover = handoverFor('element_not_found', 'shopify');
+    expect(handover.where.length).toBeGreaterThan(0);
+
+    expect(answer.indexOf('<h4>To hand it over</h4><dl class="handover">')).toBeGreaterThan(
+      answer.indexOf('<h4>Suggested fix</h4>'),
+    );
+    expect(answer).toContain(`<dt>In plain words, for the store's owner</dt><dd>${esc(handover.owner)}</dd>`);
+    expect(answer).toContain(`<dt>Who usually makes the change</dt><dd>${esc(handover.who)}</dd>`);
+    expect(answer).toContain('<dt>Where</dt><dd><ul class="plain">');
+    for (const place of handover.where) expect(answer).toContain(`<li>${esc(place)}</li>`);
+    if (handover.source) expect(answer).toContain(`<p class="small">${esc(handover.source)}</p>`);
+    expect(answer).toContain(
+      `<dt>Afterwards</dt><dd>${esc(handover.check)} A fix is a starting point, not a guarantee.</dd>`,
+    );
+
+    // The whole of it as plain text, closed until asked for, and opened without a script.
+    expect(answer).toContain(
+      `<details class="paste"><summary>The same as plain text, to paste into a ticket or an email</summary><pre class="text">${esc(handoverText(fix))}</pre></details>`,
+    );
+    expect(html).not.toContain('<script');
+  });
+
+  it('hands over the general version for a cause with no stored fix, and offers no text to paste', async () => {
+    const html = await renderReport(summarise(journey, [failedRun({ fix: null })]), { evidenceDir: dir });
+    const answer = answers(html)[0] ?? '';
+    const general = handoverFor('element_not_found', 'generic');
+    expect(answer).toContain(`<dt>Who usually makes the change</dt><dd>${esc(general.who)}</dd>`);
+    expect(answer).toContain(`<dd>${esc(general.owner)}</dd>`);
+    expect(answer).not.toContain('<details class="paste">');
+    expect(html).not.toContain('<pre');
+  });
+
+  it('hands nothing over for a failed run with no cause', async () => {
+    const html = await renderReport(
+      summarise(journey, [failedRun({ cause: null, cause_reason: null, fix: null })]),
+      { evidenceDir: dir },
+    );
+    expect(html).toContain('No fix is suggested for a run with no cause.');
+    expect(html).not.toContain('To hand it over');
+    expect(html).not.toContain('class="handover"');
+  });
+
+  it('says in words how the agent did, and never as a score for the site', async () => {
+    const passed = await renderReport(summarise(journey, [makeRun()]), { evidenceDir: dir });
+    expect(passed).toContain('<span class="chip pass">Every completed run passed</span>');
+    expect(answers(passed)).toHaveLength(0);
+    const none = await renderReport(summarise(journey, [failedRun()]), { evidenceDir: dir });
+    expect(none).toContain('<span class="chip fail">No run passed</span>');
+    expect(none).toContain('<div class="rate">0 of 1 passed');
+    for (const html of [passed, none]) {
+      expect(html).toContain('It is not a score for the site.');
+      expect(html).not.toMatch(/readiness score|\bgrade\b/i);
+    }
+  });
+
+  it('shows the screenshot of the step a failed run stopped at beside its cause', async () => {
+    await mkdir(join(dir, 'run-1'), { recursive: true });
+    await writeFile(join(dir, 'run-1', 'step-001.png'), PNG);
+    await writeFile(join(dir, 'run-1', 'step-002.png'), PNG);
+    const step = makeRun().steps[0]!;
+    const run = failedRun({
+      run_id: 'run-1',
+      steps: [
+        { ...step, screenshot: 'step-001.png' },
+        { ...step, index: 2, outcome: 'failed', note: 'Covered by a banner.', screenshot: 'step-002.png' },
+      ],
+    });
+    const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+    const answer = answers(html)[0] ?? '';
+    expect(answer).toMatch(
+      /<figure><span class="zoomable">.*alt="Screenshot after step 2".*<figcaption>The page after step 2, where the run stopped\.<\/figcaption><\/figure>/,
+    );
+    expect(answer).toContain('<b>Step 2.</b>');
+    expect(answer).toContain('<span class="chip fail">failed</span>');
+    expect(answer).toContain('<p class="small">Covered by a banner.</p>');
+    // One picture beside the cause, and one for each step in the strip below.
+    expect(html.match(/<img src="data:image\/png;base64,/g)).toHaveLength(3);
+    expect(html).toContain('<li class="frame fail">');
+
+    // With no screenshot of the last step, the last one the run has is shown, and is said to be that.
+    const earlier = failedRun({
+      run_id: 'run-1',
+      steps: [
+        { ...step, screenshot: 'step-001.png' },
+        { ...step, index: 2, outcome: 'failed' },
+      ],
+    });
+    const other = answers(await renderReport(summarise(journey, [earlier]), { evidenceDir: dir }))[0] ?? '';
+    expect(other).toContain(
+      '<figcaption>The page after step 1, the last screenshot of the run.</figcaption>',
+    );
+  });
+
+  it('shows a cause once for the runs that share it, the most common first', async () => {
+    const wall = {
+      cause: 'login_wall' as const,
+      cause_reason: 'The agent was asked to sign in.',
+      fix: null,
+    };
+    const runs = [
+      failedRun({ run_id: 'run-1', ...wall }),
+      failedRun({ run_id: 'run-2' }),
+      makeRun({ run_id: 'run-3' }),
+      failedRun({ run_id: 'run-4' }),
+      failedRun({ run_id: 'run-5' }),
+    ];
+    const html = await renderReport(summarise(journey, runs), { evidenceDir: dir });
+    const found = answers(html);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toContain('<p class="eyebrow">Cause of 3 failed runs</p>');
+    expect(found[0]).toContain('<h3 class="cause">Element not found or not labelled</h3>');
+    expect(found[0]).toContain(
+      '<a href="#agent-1-run-2">Run 2</a> has every step. It is the first of the 3 runs filed under this cause.',
+    );
+    expect(found[1]).toContain('<p class="eyebrow">Cause of 1 failed run</p>');
+    expect(found[1]).toContain('<h3 class="cause">Login wall before checkout</h3>');
+    // A run with no fix of its own is given the usual fix for its cause, and no snippet.
+    expect(found[1]).toContain('<h4>Suggested fix</h4><div class="fix"><p><span class="title">');
+    expect(found[1]).not.toContain('<pre>');
+    expect(html.match(/<pre>/g)).toHaveLength(1);
+    // Each failed run leads to its own cause.
+    expect(html).toContain('<a href="#agent-1-c1">Add accessible names to buttons and form fields</a>');
+    // A mark for each run leads to it.
+    expect(html).toContain('<a class="dot fail" href="#agent-1-run-1" title="Run 1: failed">1</a>');
+    expect(html).toContain('<a class="dot pass" href="#agent-1-run-3" title="Run 3: passed">3</a>');
+  });
+
+  it('gives no cause and no fix for a run the engine could not finish', async () => {
+    const kept = failedRun();
+    const run = fault('run-1', { cause: kept.cause, cause_reason: kept.cause_reason, fix: kept.fix });
+    const html = await renderReport(summarise(journey, [run, fault('run-2')]), { evidenceDir: dir });
+    expect(answers(html)).toHaveLength(0);
+    expect(html).not.toContain('Suggested fix');
+    expect(html).not.toContain('<pre>');
+    expect(html).not.toContain('class="chip fail"');
+    expect(html).toContain('<a class="dot warn" href="#agent-1-run-1" title="Run 1: not completed">1</a>');
+  });
+
+  it('gives each agent its own answer and its own rate, and no number across agents', async () => {
+    const scripted = { ...makeRun().agent, model: null, label: 'Scripted agent' };
+    const runs = [failedRun({ run_id: 'a-1', agent: scripted }), makeRun({ run_id: 'b-1' })];
+    const html = await renderReport(summarise(journey, runs), { evidenceDir: dir });
+    const blocks = agentBlocks(html);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toContain('<section class="why" id="agent-1-c1"');
+    expect(blocks[1]).not.toContain('<section class="why"');
+    expect(html).toContain(
+      '<nav class="agents" aria-label="Agents"><a href="#agent-1"><span class="name">Scripted agent</span><span class="r">0 of 1 passed</span></a>',
+    );
+    expect(html).toContain(
+      '<a href="#agent-2"><span class="name">Generic agent · anthropic/claude-opus-5-5</span><span class="r">1 of 1 passed</span></a>',
+    );
+    expect(html).not.toContain('1 of 2 passed');
+  });
+});
+
+describe('the page needs no script', () => {
+  it('enlarges a screenshot with a radio button and its label', async () => {
+    await mkdir(join(dir, 'run-1'), { recursive: true });
+    await writeFile(join(dir, 'run-1', 'step-001.png'), PNG);
+    const run = makeRun({ steps: [{ ...makeRun().steps[0]!, screenshot: 'step-001.png' }] });
+    const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+    // One button means "none": it is checked when the page opens, and every "close" is its label.
+    expect(html).toContain(
+      '<input class="zoom" type="radio" name="zoom" id="z0" checked aria-label="No screenshot enlarged">',
+    );
+    expect(html).toContain(
+      '<span class="zoomable"><input class="zoom" type="radio" name="zoom" id="z1" aria-label="Enlarge: Screenshot after step 1">' +
+        '<label class="shot" for="z1"><img src="data:image/png;base64,',
+    );
+    expect(html).toContain('alt="Screenshot after step 1" decoding="async"></label>');
+    expect(html).toContain('<label class="shade" for="z0"><span>Close</span></label></span>');
+    // The step in the list leads to the same picture.
+    expect(html).toContain('<span class="see"> · <label for="z1">Screenshot</label></span>');
+    expect(html).toContain('.zoom:checked+.shot img{position:fixed');
+    expect(html).toContain('.zoom:checked~.shade{display:block');
+    expect(html).not.toMatch(/<script|\son[a-z]+\s*=|javascript:/i);
+  });
+
+  it("follows the reader's light or dark theme, and prints on white", async () => {
+    const html = await renderReport(fiveRuns(), { evidenceDir: dir });
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(html).toContain('@media screen and (prefers-color-scheme:dark){');
+    expect(html).toContain('@media print{');
+    // The dark theme is for a screen only, so a printed page is never dark.
+    expect(html).not.toMatch(/@media \(prefers-color-scheme/);
+  });
+
+  it('shows a check that could not look as neither passed nor failed', async () => {
+    const run = failedRun({
+      false_success: false,
+      checks: [
+        { check: { url_contains: '/cart' }, passed: true, detail: 'URL is /cart' },
+        {
+          check: { basket_has: { text: 'T-shirt' } },
+          passed: false,
+          unread: true,
+          detail: 'The basket has no form this check can read.',
+        },
+      ],
+    });
+    const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+    expect(html).toContain(
+      '<li><span class="chip warn">Not read</span> The basket holds &quot;T-shirt&quot;<br>',
+    );
+    expect(html).toContain('<h4>What the judge found</h4><p>1 of 2 checks could not be read</p>');
+    expect(html).not.toContain('<span class="chip fail">Failed</span> The basket holds');
+  });
+
+  it("says when the runs were in a phone's window, and shows their screenshots upright", async () => {
+    await mkdir(join(dir, 'run-1'), { recursive: true });
+    await writeFile(join(dir, 'run-1', 'step-001.png'), PNG);
+    const steps = [{ ...makeRun().steps[0]!, screenshot: 'step-001.png' }];
+    const phone = await renderReport(summarise(journey, [makeRun({ screen: 'phone', steps })]), {
+      evidenceDir: dir,
+    });
+    expect(phone).toMatch(/Screen<\/dt><dd>phone<\/dd>/);
+    expect(phone).toContain('<ol class="film phone" aria-label="Screenshots, one after each step">');
+    // A run in the usual window says nothing about it, as its result does not.
+    const desktop = await renderReport(summarise(journey, [makeRun({ steps })]), { evidenceDir: dir });
+    expect(desktop).not.toContain('Screen</dt>');
+    expect(desktop).toContain('<ol class="film" aria-label="Screenshots, one after each step">');
+  });
+
+  it('shows what the basket held when the run ended, as evidence', async () => {
+    const run = makeRun({
+      basket: {
+        source: 'shopify',
+        lines: [
+          {
+            title: 'Blue <b>shirt</b>',
+            variant: 'M',
+            quantity: 2,
+            unit_price: { amount: 18, currency: 'GBP' },
+            url: null,
+            product_id: null,
+            variant_id: null,
+          },
+        ],
+        total: { amount: 36, currency: 'GBP' },
+      },
+    });
+    const html = await renderReport(summarise(journey, [run]), { evidenceDir: dir });
+    expect(html).toContain('<h3>The basket at the end</h3>');
+    expect(html).toContain(
+      '<tr><td>Blue &lt;b&gt;shirt&lt;/b&gt;</td><td>M</td><td class="num">2</td><td class="num">18.00 GBP</td></tr>',
+    );
+    expect(html).toContain(
+      'Total 36.00 GBP. Read from Shopify&#39;s cart data. It is evidence: the success checks decide the run.',
+    );
   });
 });

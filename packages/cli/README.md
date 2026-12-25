@@ -10,7 +10,8 @@
   <a href="https://github.com/VisionAIx/agentrypoint/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-176B5B?style=flat-square&labelColor=092B24" alt="Licence: Apache 2.0"></a>
 </p>
 
-Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.
+Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops,
+why, and what to fix.
 
 AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a blue
 t-shirt in size M to the basket and reach the payment page". It judges the result from the page and
@@ -20,20 +21,28 @@ suggested fix.
 
 ## Try it
 
-You need Node.js 24 or later.
+You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
+npm init -y
+npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
 npx agentrypoint doctor
-npx agentrypoint run --demo
+npx agentrypoint demo
 ```
+
+Version 0.2.0 is not on npm yet, so `npm install` takes the package from its
+[release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, `npx agentrypoint`
+runs that copy. Without the install, `npx agentrypoint` fetches the package that holds the name on
+npm, which only says so.
 
 `doctor` checks this machine. Runs are made in Chromium, which is a separate download, made once.
 The first time, `doctor` says it is not installed and gives the command that installs it, such as
 `npx playwright@1.65.2 install chromium`. Run that, and then `doctor` again.
 
-`run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
-a report. It needs no store, no model and no key. Add `--fault consent-banner` to watch a run fail
-and be diagnosed.
+`demo` is a tour of two runs on a small demo shop that it starts on your machine. A scripted agent
+shops there and reaches the payment page, and then meets the same shop with a cookie banner over
+every page. The command says what stopped the second run and how to fix it, and where the two
+reports are. `run --demo` makes one such run, and `--fault consent-banner` gives the shop that fault.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/VisionAIx/agentrypoint/main/docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop: the agent finds a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form, and the run stops at the payment page.">

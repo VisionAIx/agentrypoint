@@ -1,5 +1,5 @@
 /**
- * The `agentrypoint` command: init, validate, run, report, traffic, sandbox, doctor.
+ * The `agentrypoint` command: demo, init, validate, run, report, traffic, sandbox, doctor.
  *
  * `main` takes its arguments and everything it may touch as parameters and returns an exit code,
  * so the whole command can be run inside a test. `bin.ts` is the thin entry that passes the
@@ -7,6 +7,7 @@
  */
 import { browserStatus, ENGINE_VERSION } from '@agentrypoint/runner';
 import { Command, CommanderError } from 'commander';
+import { type DemoFlags, demoCommand } from './commands/demo.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import { type InitFlags, initCommand } from './commands/init.ts';
 import { type ReportFlags, reportCommand } from './commands/report.ts';
@@ -15,11 +16,14 @@ import { type SandboxFlags, sandboxCommand } from './commands/sandbox.ts';
 import { type TrafficFlags, trafficCommand } from './commands/traffic.ts';
 import { validateCommand } from './commands/validate.ts';
 import { brief, type CliDeps, type CliIo, EXIT } from './io.ts';
+import { openFile } from './open.ts';
+import { commandName, hintLines, painter } from './terminal.ts';
 
-const DEFAULT_DEPS: CliDeps = { browserStatus };
+const DEFAULT_DEPS: CliDeps = { browserStatus, openFile };
 
 const AFTER_HELP = `
 Start here:
+  agentrypoint demo            a tour: an agent shops on the built-in demo store, then on a broken one
   agentrypoint doctor          check this machine can run a test
   agentrypoint run --demo      test the built-in demo store: no site and no model needed
   agentrypoint init            write a starter journey file for your own store
@@ -39,7 +43,39 @@ Run it only on a test copy of your own store. See docs/sandbox.md.
 
 Exit codes: 0 the order was placed and is what the file expects, 1 anything else, 2 wrong usage.`;
 
+const DEMO_HELP = `
+The tour makes two runs on the demo store, which is served from this machine: one on the shop as it
+should be, and one on the same shop with a fault. It prints each step, then what stopped the second
+run, why, and what to fix, and it writes a report for each run.
+
+Exit codes: 0 the tour went as it should, 1 it did not or Chromium is missing, 2 wrong usage.`;
+
+/**
+ * What the command says when it is given nothing: what it is for, and the three commands to start
+ * with. It is the first thing many people see, and it is not a mistake to have typed it.
+ */
+function start(io: CliIo): void {
+  const paint = painter(io);
+  io.out(paint.bold('AgentryPoint'));
+  io.out('Tests whether an AI agent can complete a purchase journey on a store, and if not, where it stops');
+  io.out('and what to fix.');
+  io.out('');
+  io.out('Three commands to start with:');
+  const first: [string, string][] = [
+    ['demo', 'a tour: an agent shops on the built-in demo store, then on a broken one'],
+    ['doctor', 'check this machine can run a test'],
+    ['init', 'write a starter journey file for your own store'],
+  ];
+  for (const line of hintLines(io, paint, first)) io.out(line);
+  io.out('');
+  io.out(`Every command and option: ${commandName(io)} --help`);
+}
+
 export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DEPS): Promise<number> {
+  if (argv.length === 0) {
+    start(io);
+    return EXIT.OK;
+  }
   let code: number = EXIT.OK;
   const strip = (text: string): string => text.replace(/\r?\n$/, '');
 
@@ -57,6 +93,17 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     })
     .showHelpAfterError('Run "agentrypoint --help" to see the commands.')
     .addHelpText('after', AFTER_HELP);
+
+  program
+    .command('demo')
+    .description('a tour: an agent shops on the built-in demo store, then on the same store with a fault')
+    .option('--fault <id>', 'the fault the second run should meet (default: consent-banner)')
+    .option('--out <dir>', 'the folder for the two reports (default: .agentrypoint/demo-<time>)')
+    .option('--open', "open the failing run's report in your default browser when the tour ends")
+    .addHelpText('after', DEMO_HELP)
+    .action(async (flags: DemoFlags) => {
+      code = await demoCommand(io, deps, flags);
+    });
 
   program
     .command('init')
@@ -89,8 +136,10 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--headed', 'show the browser window')
     .option('--allow-localhost', 'allow a site on this machine (localhost and 127.0.0.1)')
     .option('--embed-video', "put each run's video inside report.html, which makes the file large")
+    .option('--no-steps', 'do not print each step as it happens: print one line for each run')
+    .option('--open', 'open report.html in your default browser when the check ends')
     .action(async (file: string | undefined, flags: RunFlags) => {
-      code = await runCommand(io, file, flags);
+      code = await runCommand(io, deps, file, flags);
     });
 
   program
@@ -128,7 +177,7 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--json', 'print the report as JSON, and nothing else')
     .addHelpText('after', SANDBOX_HELP)
     .action(async (file: string, flags: SandboxFlags) => {
-      code = await sandboxCommand(io, file, flags);
+      code = await sandboxCommand(io, deps, file, flags);
     });
 
   program

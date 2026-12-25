@@ -1,22 +1,13 @@
-import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { demoJourney, FAULT_IDS, isFaultId } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
-import { renderReport } from '@agentrypoint/report';
-import { runCheck } from '@agentrypoint/runner';
-import {
-  type AgentIdentity,
-  type CheckSummary,
-  FAILURE_CAUSES,
-  FIDELITY_LABELS,
-  JOURNEY_DEFAULTS,
-  type Journey,
-  passRateText,
-  type RunEvent,
-  type RunResult,
-} from '@agentrypoint/spec';
-import { brief, type CliIo, EXIT, loadEnvironment, stamp } from '../io.ts';
+import { type CheckSummary, JOURNEY_DEFAULTS, type Journey } from '@agentrypoint/spec';
+import { brief, type CliDeps, type CliIo, EXIT, loadEnvironment, stamp } from '../io.ts';
 import { loadJourney } from '../journey-file.ts';
+import { chromiumReady } from '../preflight.ts';
+import { hintLines, lineWidth, painter } from '../terminal.ts';
+import { resultsLines } from '../verdict.ts';
+import { openReport, performCheck, typed } from './check.ts';
 
 export interface RunFlags {
   demo?: boolean;
@@ -28,11 +19,13 @@ export interface RunFlags {
   allowLocalhost?: boolean;
   concurrency?: string;
   embedVideo?: boolean;
+  /** Commander's name for `--no-steps`: true unless the option was given. */
+  steps?: boolean;
+  open?: boolean;
 }
 
-/** Where a run on this machine comes from. A report always says so. */
-const ORIGIN = 'local';
 const DEMO_MODEL_TIMEOUT_SECONDS = 300;
+const PLACEHOLDER_SITE = 'https://your-store.example';
 
 function wholeNumber(
   text: string | undefined,
@@ -47,57 +40,41 @@ function wholeNumber(
   return value;
 }
 
-/** Who ran: the agent, its model and whether it is the real product. Printed beside every pass rate. */
-function describeAgent(agent: AgentIdentity): string {
-  return `agent ${agent.profile}, model ${agent.model ?? 'none'}, fidelity "${FIDELITY_LABELS[agent.fidelity]}", origin ${ORIGIN}`;
-}
-
-function runLine(result: RunResult, done: number, total: number): string {
-  // The profile and, when there is one, the model: two models on one profile are two agents.
-  const who = `${result.agent.profile}${result.agent.model ? ` (${result.agent.model})` : ''}`;
-  const head = `  run ${done} of ${total}  ${result.status.padEnd(6)}  ${who}`;
-  const effort = `${result.effort.steps} ${result.effort.steps === 1 ? 'step' : 'steps'}, ${result.effort.seconds} s`;
-  if (result.status === 'error') return `${head}  ${result.error ?? 'engine fault'}`;
-  if (result.status === 'passed') return `${head}  ${effort}`;
-  const cause = result.cause ? FAILURE_CAUSES[result.cause].label : 'no cause recorded';
-  return `${head}  ${effort}  ${cause}${result.false_success ? ' (the agent claimed success)' : ''}`;
-}
-
-/**
- * A pass rate is over the runs that finished with a verdict, passed or failed. A run the engine
- * could not finish is in neither number: it is counted beside the rate as not completed, and with
- * no completed run there is no rate to print. The numbers are the summary's own, which is one entry
- * for each profile and model.
- */
-function printSummary(io: CliIo, summary: CheckSummary): void {
-  io.out('');
-  io.out('Results');
-  for (const entry of summary.per_agent) {
-    const notCompleted = entry.not_completed ?? 0;
-    const beside = notCompleted > 0 ? ` (${notCompleted} not completed)` : '';
-    io.out(`  ${passRateText(entry.passed, entry.total)}${beside}: ${describeAgent(entry.agent)}`);
-    if (notCompleted > 0) {
-      io.out(
-        notCompleted === 1
-          ? '      1 run was not completed. It is not in the pass rate and is not a result about the site.'
-          : `      ${notCompleted} runs were not completed. They are not in the pass rate and are not results about the site.`,
-      );
+/** The one or two commands worth running after this check, each with what it is for. */
+function nextCommands(
+  io: CliIo,
+  summary: CheckSummary,
+  from: { demo: boolean; fault: string; file: string | undefined; outDir: string },
+): [command: string, why: string][] {
+  const own: [string, string] = [`init --site ${PLACEHOLDER_SITE}`, 'start a journey for your own store'];
+  if (from.demo) {
+    if (from.fault === 'none') {
+      return [['run --demo --fault consent-banner', 'a run that fails, and what stopped it'], own];
     }
-    if (entry.top_cause) {
-      const cause = FAILURE_CAUSES[entry.top_cause];
-      io.out(`      Most common cause: ${cause.label}.`);
-      io.out(`      Typical fix: ${cause.typical_fix}.`);
-    }
-    if (entry.false_successes > 0) {
-      io.out(
-        `      ${entry.false_successes} ${entry.false_successes === 1 ? 'run' : 'runs'} claimed success that the checks did not confirm.`,
-      );
-    }
+    const other = from.fault === 'login-wall' ? 'form-validation' : 'login-wall';
+    return [[`run --demo --fault ${other}`, 'the same shop with another fault'], own];
   }
+  const file = from.file ? typed(io, resolve(io.cwd, from.file)) : 'journey.yaml';
+  const again: [string, string] = [
+    `report ${typed(io, from.outDir)} --embed-video`,
+    'the report again, with each video inside it',
+  ];
+  if (summary.runs.some((run) => run.status === 'failed')) {
+    return [[`run ${file} --headed --runs 1`, 'watch one run in a browser window'], again];
+  }
+  if (summary.runs.some((run) => run.status === 'error')) {
+    return [['doctor', 'check Chromium and the model key on this machine'], again];
+  }
+  return [again];
 }
 
 /** `agentrypoint run [file]`: run a check, print a pass rate for each agent and write `report.html`. */
-export async function runCommand(io: CliIo, file: string | undefined, flags: RunFlags): Promise<number> {
+export async function runCommand(
+  io: CliIo,
+  deps: CliDeps,
+  file: string | undefined,
+  flags: RunFlags,
+): Promise<number> {
   if (flags.demo && file) {
     io.err('Give a journey file or --demo, not both.');
     return EXIT.USAGE;
@@ -125,10 +102,12 @@ export async function runCommand(io: CliIo, file: string | undefined, flags: Run
   }
 
   const env = loadEnvironment(io);
+  const paint = painter(io);
   let store: DemoStoreServer | null = null;
   try {
     let journey: Journey;
     if (flags.demo) {
+      if (!(await chromiumReady(io, deps))) return EXIT.FAILED;
       store = await serveDemoStore({ port: 0 });
       const model = flags.model?.trim();
       journey = demoJourney({
@@ -143,6 +122,8 @@ export async function runCommand(io: CliIo, file: string | undefined, flags: Run
     } else {
       const loaded = await loadJourney(io, file as string);
       if (!loaded) return EXIT.FAILED;
+      // A file with a mistake in it is reported first: that is true on any machine.
+      if (!(await chromiumReady(io, deps))) return EXIT.FAILED;
       journey = typeof runs === 'number' ? { ...loaded, runs } : loaded;
     }
 
@@ -150,44 +131,39 @@ export async function runCommand(io: CliIo, file: string | undefined, flags: Run
       io.cwd,
       flags.out ?? join('.agentrypoint', `${journey.name}-${stamp(new Date())}`),
     );
-    await mkdir(outDir, { recursive: true });
 
     const total = journey.runs * journey.agents.length;
-    io.out(`Journey: ${journey.name} on ${journey.site}`);
-    io.out(`Goal: ${journey.goal}`);
+    io.out(`${paint.bold('Journey:')} ${journey.name} on ${journey.site}`);
+    io.out(`${paint.bold('Goal:')} ${journey.goal}`);
     io.out(
       `${total} ${total === 1 ? 'run' : 'runs'}: ${journey.agents.length} ${journey.agents.length === 1 ? 'agent' : 'agents'}, ${journey.runs} each. ` +
         `${journey.stop_before ? `Stops before ${journey.stop_before}.` : 'No stop point.'} Nothing is ever paid for.`,
     );
     io.out('');
 
-    let done = 0;
-    const onEvent = (event: RunEvent): void => {
-      if (event.type === 'run_finished') io.out(runLine(event.result, ++done, total));
-    };
-    const summary = await runCheck(journey, {
+    const { summary, reportPath } = await performCheck(io, paint, {
+      journey,
       outDir,
       env,
-      origin: ORIGIN,
       headed: flags.headed === true,
       allowLocalhost: flags.demo === true || flags.allowLocalhost === true,
       ...(typeof concurrency === 'number' ? { concurrency } : {}),
-      ...(io.signal ? { signal: io.signal } : {}),
-      onEvent,
+      embedVideo: flags.embedVideo === true,
+      steps: flags.steps !== false,
     });
 
-    await writeFile(join(outDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
-    const html = await renderReport(summary, { evidenceDir: outDir, embedVideo: flags.embedVideo === true });
-    const reportPath = join(outDir, 'report.html');
-    await writeFile(reportPath, html, 'utf8');
-
-    printSummary(io, summary);
+    for (const line of resultsLines(summary, paint, lineWidth(io))) io.out(line);
     io.out('');
-    io.out(`Report: ${reportPath}`);
+    io.out(`${paint.bold('Report:')} ${reportPath}`);
     if (io.signal?.aborted) {
       io.err(`Stopped early: ${summary.runs.length} of ${total} runs were started.`);
       return EXIT.FAILED;
     }
+    if (flags.open === true) await openReport(io, deps, reportPath);
+    io.out('');
+    io.out(paint.bold('Next:'));
+    const from = { demo: flags.demo === true, fault, file, outDir };
+    for (const line of hintLines(io, paint, nextCommands(io, summary, from))) io.out(line);
     return summary.runs.length === total && summary.runs.every((run) => run.status === 'passed')
       ? EXIT.OK
       : EXIT.FAILED;

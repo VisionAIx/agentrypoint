@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 789 592" width="789" height="592" role="img" aria-labelledby="demo-title demo-desc">
+<title id="demo-title">agentrypoint demo, as it prints in a terminal</title>
+<desc id="demo-desc">The terminal during the tour. An agent shops on the demo store and reaches the payment page in ten steps: the run passes. On the same store with a cookie banner over the page it fails at its first step. The tour then gives the step the run stopped at, the cause, the reason and the fix, says where the two reports are, and lists the commands that test a store of your own.</desc>
+<style>
+text{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-size:12.5px;fill:#DCE5E0;white-space:pre}
+.win{fill:#0B1F1A}.edge{fill:none;stroke:#26352F}.top{fill:#11302A}.dot{fill:#3B5A51}
+.name{fill:#9BB0A8;font-size:12px}
+.b{font-weight:700;fill:#FFFFFF}.d{fill:#8FA39B}.g{fill:#7AD9B8}.r{fill:#FF9E92}.y{fill:#EFC777}.c{fill:#8ED0F0}
+.d.b{fill:#8FA39B}.g.b{fill:#7AD9B8}.r.b{fill:#FF9E92}.y.b{fill:#EFC777}
+.p{fill:#7AD9B8}
+.l,.k,.scroll{animation-duration:25.96s;animation-iteration-count:infinite;animation-timing-function:step-end}
+.scroll{animation-name:scroll}
+@keyframes scroll{0%{transform:translateY(0)}22.65%{transform:translateY(-54px)}31.12%{transform:translateY(-162px)}33.70%{transform:translateY(-234px)}34.12%{transform:translateY(-342px)}40.29%{transform:translateY(-522px)}57.62%{transform:translateY(-630px)}66.09%{transform:translateY(-720px)}73.02%{transform:translateY(-828px)}100%{transform:translateY(-828px)}}
+@keyframes k0{0%{fill-opacity:0}2.15%,100%{fill-opacity:1}}.k0{animation-name:k0}
+@keyframes k1{0%{fill-opacity:0}2.38%,100%{fill-opacity:1}}.k1{animation-name:k1}
+@keyframes k2{0%{fill-opacity:0}2.61%,100%{fill-opacity:1}}.k2{animation-name:k2}
+@keyframes k3{0%{fill-opacity:0}2.83%,100%{fill-opacity:1}}.k3{animation-name:k3}
+@keyframes k4{0%{fill-opacity:0}3.06%,100%{fill-opacity:1}}.k4{animation-name:k4}
+@keyframes k5{0%{fill-opacity:0}3.29%,100%{fill-opacity:1}}.k5{animation-name:k5}
+@keyframes k6{0%{fill-opacity:0}3.51%,100%{fill-opacity:1}}.k6{animation-name:k6}
+@keyframes k7{0%{fill-opacity:0}3.74%,100%{fill-opacity:1}}.k7{animation-name:k7}
+@keyframes k8{0%{fill-opacity:0}3.96%,100%{fill-opacity:1}}.k8{animation-name:k8}
+@keyframes k9{0%{fill-opacity:0}4.19%,100%{fill-opacity:1}}.k9{animation-name:k9}
+@keyframes k10{0%{fill-opacity:0}4.42%,100%{fill-opacity:1}}.k10{animation-name:k10}
+@keyframes k11{0%{fill-opacity:0}4.64%,100%{fill-opacity:1}}.k11{animation-name:k11}
+@keyframes k12{0%{fill-opacity:0}4.87%,100%{fill-opacity:1}}.k12{animation-name:k12}
+@keyframes k13{0%{fill-opacity:0}5.10%,100%{fill-opacity:1}}.k13{animation-name:k13}
+@keyframes k14{0%{fill-opacity:0}5.32%,100%{fill-opacity:1}}.k14{animation-name:k14}
+@keyframes k15{0%{fill-opacity:0}5.55%,100%{fill-opacity:1}}.k15{animation-name:k15}
+@keyframes k16{0%{fill-opacity:0}5.78%,100%{fill-opacity:1}}.k16{animation-name:k16}
+@keyframes s0{0%{opacity:0}8.97%,100%{opacity:1}}.s0{animation-name:s0}
+@keyframes s1{0%{opacity:0}11.28%,100%{opacity:1}}.s1{animation-name:s1}
+@keyframes s2{0%{opacity:0}15.68%,100%{opacity:1}}.s2{animation-name:s2}
+@keyframes s3{0%{opacity:0}16.87%,100%{opacity:1}}.s3{animation-name:s3}
+@keyframes s4{0%{opacity:0}18.41%,100%{opacity:1}}.s4{animation-name:s4}
+@keyframes s5{0%{opacity:0}19.91%,100%{opacity:1}}.s5{animation-name:s5}
+@keyframes s6{0%{opacity:0}20.10%,100%{opacity:1}}.s6{animation-name:s6}
+@keyframes s7{0%{opacity:0}20.22%,100%{opacity:1}}.s7{animation-name:s7}
+@keyframes s8{0%{opacity:0}20.34%,100%{opacity:1}}.s8{animation-name:s8}
+@keyframes s9{0%{opacity:0}20.49%,100%{opacity:1}}.s9{animation-name:s9}
+@keyframes s10{0%{opacity:0}20.61%,100%{opacity:1}}.s10{animation-name:s10}
+@keyframes s11{0%{opacity:0}22.11%,100%{opacity:1}}.s11{animation-name:s11}
+@keyframes s12{0%{opacity:0}22.53%,100%{opacity:1}}.s12{animation-name:s12}
+@keyframes s13{0%{opacity:0}22.65%,100%{opacity:1}}.s13{animation-name:s13}
+@keyframes s14{0%{opacity:0}31.12%,100%{opacity:1}}.s14{animation-name:s14}
+@keyframes s15{0%{opacity:0}33.70%,100%{opacity:1}}.s15{animation-name:s15}
+@keyframes s16{0%{opacity:0}34.12%,100%{opacity:1}}.s16{animation-name:s16}
+@keyframes s17{0%{opacity:0}40.29%,100%{opacity:1}}.s17{animation-name:s17}
+@keyframes s18{0%{opacity:0}57.62%,100%{opacity:1}}.s18{animation-name:s18}
+@keyframes s19{0%{opacity:0}66.09%,100%{opacity:1}}.s19{animation-name:s19}
+@keyframes s20{0%{opacity:0}73.02%,100%{opacity:1}}.s20{animation-name:s20}
+@media (prefers-reduced-motion:reduce){.l,.k,.scroll{animation:none}}
+</style>
+<rect class="win" width="789" height="592" rx="10"/>
+<path class="top" d="M0 10a10 10 0 0 1 10-10h769a10 10 0 0 1 10 10v24H0z"/>
+<circle class="dot" cx="20" cy="17" r="5.5"/><circle class="dot" cx="38" cy="17" r="5.5"/><circle class="dot" cx="56" cy="17" r="5.5"/>
+<text class="name" x="394.5" y="21" text-anchor="middle">agentrypoint demo</text>
+<clipPath id="demo-view"><rect x="0" y="40" width="789" height="544"/></clipPath>
+<g clip-path="url(#demo-view)"><g transform="translate(0 40)">
+<g class="scroll" transform="translate(0 -828)">
+<text x="18" y="14"><tspan class="p">$</tspan> <tspan class="k k0">a</tspan><tspan class="k k1">g</tspan><tspan class="k k2">e</tspan><tspan class="k k3">n</tspan><tspan class="k k4">t</tspan><tspan class="k k5">r</tspan><tspan class="k k6">y</tspan><tspan class="k k7">p</tspan><tspan class="k k8">o</tspan><tspan class="k k9">i</tspan><tspan class="k k10">n</tspan><tspan class="k k11">t</tspan><tspan class="k k12"> </tspan><tspan class="k k13">d</tspan><tspan class="k k14">e</tspan><tspan class="k k15">m</tspan><tspan class="k k16">o</tspan></text>
+<text class="l s0" x="18" y="50"><tspan class="b">AgentryPoint demo</tspan></text>
+<text class="l s0" x="18" y="68">Two runs on a small shop that is built into this tool and served from this machine.</text>
+<text class="l s0" x="18" y="86">A script plays the agent in a real browser, so no model and no key are needed.</text>
+<text class="l s0" x="18" y="104">Nothing is ever paid for.</text>
+<text class="l s1" x="18" y="140"><tspan class="c">1 of 2</tspan>  <tspan class="b">The shop as it should be</tspan></text>
+<text class="l s1" x="18" y="158">        <tspan class="d">Goal:</tspan> Add a blue t-shirt in size M to the basket and reach the payment page.</text>
+<text class="l s1" x="18" y="176">        <tspan class="d">Shop:</tspan> http://127.0.0.1:4150/f/none/</text>
+<text class="l s1" x="18" y="194">        The run stops before payment.</text>
+<text class="l s2" x="18" y="230">       <tspan class="d">on</tspan> <tspan class="c">/f/none/</tspan></text>
+<text class="l s2" x="18" y="248">  <tspan class="d">  1</tspan>  click   &quot;Blue cotton t-shirt&quot; (link)                            <tspan class="g">ok     </tspan> <tspan class="d"> 378 ms</tspan></text>
+<text class="l s3" x="18" y="266">       <tspan class="d">on</tspan> <tspan class="c">/f/none/products/blue-cotton-t-shirt</tspan></text>
+<text class="l s3" x="18" y="284">  <tspan class="d">  2</tspan>  select  &quot;M&quot; in &quot;Size&quot; (combobox)                                <tspan class="g">ok     </tspan> <tspan class="d"> 286 ms</tspan></text>
+<text class="l s4" x="18" y="302">  <tspan class="d">  3</tspan>  click   &quot;Add to basket&quot; (button)                                <tspan class="g">ok     </tspan> <tspan class="d"> 359 ms</tspan></text>
+<text class="l s5" x="18" y="320">       <tspan class="d">on</tspan> <tspan class="c">/f/none/cart</tspan></text>
+<text class="l s5" x="18" y="338">  <tspan class="d">  4</tspan>  click   &quot;Checkout&quot; (link)                                       <tspan class="g">ok     </tspan> <tspan class="d"> 373 ms</tspan></text>
+<text class="l s6" x="18" y="356">       <tspan class="d">on</tspan> <tspan class="c">/f/none/checkout</tspan></text>
+<text class="l s6" x="18" y="374">  <tspan class="d">  5</tspan>  type    &quot;shopper@example.com&quot; in &quot;Email&quot; (textbox)              <tspan class="g">ok     </tspan> <tspan class="d">  29 ms</tspan></text>
+<text class="l s7" x="18" y="392">  <tspan class="d">  6</tspan>  type    &quot;Test Shopper&quot; in &quot;Full name&quot; (textbox)                 <tspan class="g">ok     </tspan> <tspan class="d">  15 ms</tspan></text>
+<text class="l s8" x="18" y="410">  <tspan class="d">  7</tspan>  type    &quot;1 Test Street&quot; in &quot;Address line 1&quot; (textbox)           <tspan class="g">ok     </tspan> <tspan class="d">  13 ms</tspan></text>
+<text class="l s9" x="18" y="428">  <tspan class="d">  8</tspan>  type    &quot;Testford&quot; in &quot;Town or city&quot; (textbox)                  <tspan class="g">ok     </tspan> <tspan class="d">  16 ms</tspan></text>
+<text class="l s10" x="18" y="446">  <tspan class="d">  9</tspan>  type    &quot;TE5 7ER&quot; in &quot;Postcode&quot; (textbox)                       <tspan class="g">ok     </tspan> <tspan class="d">  15 ms</tspan></text>
+<text class="l s11" x="18" y="464">  <tspan class="d"> 10</tspan>  click   &quot;Continue to payment&quot; (button)                          <tspan class="g">ok     </tspan> <tspan class="d"> 356 ms</tspan></text>
+<text class="l s11" x="18" y="482">               <tspan class="d">The run stopped here: the payment step was reached, and the journey stops before it.</tspan></text>
+<text class="l s12" x="18" y="518">  run 1 of 1  <tspan class="g">passed</tspan>  scripted  10 steps, 2.8 s</text>
+<text class="l s13" x="18" y="536">  What the judge checked when the run ended:</text>
+<text class="l s13" x="18" y="554">    <tspan class="g">ok    </tspan>  The address contains &quot;/checkout/payment&quot;</text>
+<text class="l s13" x="18" y="572">    <tspan class="g">ok    </tspan>  The basket holds &quot;blue&quot;, size M</text>
+<text class="l s14" x="18" y="608"><tspan class="c">2 of 2</tspan>  <tspan class="b">The same shop with a fault: consent-banner</tspan></text>
+<text class="l s14" x="18" y="626">        A full-screen cookie overlay covers every page. Its buttons have no accessible name and</text>
+<text class="l s14" x="18" y="644">        cannot be reached by keyboard.</text>
+<text class="l s14" x="18" y="662">        <tspan class="d">Shop:</tspan> http://127.0.0.1:4150/f/consent-banner/</text>
+<text class="l s14" x="18" y="680">        The goal and the script are the same as in the first run.</text>
+<text class="l s15" x="18" y="716">       <tspan class="d">on</tspan> <tspan class="c">/f/consent-banner/</tspan></text>
+<text class="l s15" x="18" y="734">  <tspan class="d">  1</tspan>  click   &quot;Blue cotton t-shirt&quot; (link)                            <tspan class="r">failed </tspan> <tspan class="d">  14 ms</tspan></text>
+<text class="l s15" x="18" y="752">               <tspan class="d">The element is covered by a cookie or consent banner: &quot;We value your privacy We use</tspan></text>
+<text class="l s15" x="18" y="770">               <tspan class="d">cookies to run this shop and to understand how i...&quot;. Nothing was done.</tspan></text>
+<text class="l s16" x="18" y="806">  run 1 of 1  <tspan class="r">failed</tspan>  scripted  1 step, 0.7 s  Cookie or consent banner covers the page</text>
+<text class="l s16" x="18" y="824">  What the judge checked when the run ended:</text>
+<text class="l s16" x="18" y="842">    <tspan class="r">failed</tspan>  The address contains &quot;/checkout/payment&quot;</text>
+<text class="l s16" x="18" y="860">    <tspan class="r">failed</tspan>  The basket holds &quot;blue&quot;, size M</text>
+<text class="l s17" x="18" y="896"><tspan class="b">What stopped it</tspan></text>
+<text class="l s17" x="18" y="914">  <tspan class="d">Stopped at:</tspan> step 1, click &quot;Blue cotton t-shirt&quot; (link): failed</text>
+<text class="l s17" x="18" y="932">  <tspan class="d">Page:      </tspan> http://127.0.0.1:4150/f/consent-banner/</text>
+<text class="l s17" x="18" y="950">  <tspan class="d">Cause:     </tspan> <tspan class="b">Cookie or consent banner covers the page</tspan></text>
+<text class="l s17" x="18" y="968">  <tspan class="d">Why:       </tspan> A cookie or consent banner covered the page and the agent could not get past it.</text>
+<text class="l s17" x="18" y="986">  <tspan class="d">Fix:       </tspan> <tspan class="b">Make the cookie banner dismissible by keyboard and label its buttons.</tspan></text>
+<text class="l s17" x="18" y="1004">              The banner should not block the rest of the page, and both choices should be real</text>
+<text class="l s17" x="18" y="1022">              buttons with a name that says what they do.</text>
+<text class="l s17" x="18" y="1040">              <tspan class="d">The report has a snippet to start from.</tspan></text>
+<text class="l s18" x="18" y="1076"><tspan class="b">The two reports</tspan></text>
+<text class="l s18" x="18" y="1094">  <tspan class="g">passed</tspan>  ./.agentrypoint/demo-20261225-153806/1-healthy/report.html</text>
+<text class="l s18" x="18" y="1112">  <tspan class="r">failed</tspan>  ./.agentrypoint/demo-20261225-153806/2-consent-banner/report.html</text>
+<text class="l s18" x="18" y="1130">  Each is one HTML file: every step with its screenshot, the checks and the fix.</text>
+<text class="l s18" x="18" y="1148">  Open one in a browser, or let the tour do it: agentrypoint demo --open</text>
+<text class="l s19" x="18" y="1184"><tspan class="b">Try another fault</tspan></text>
+<text class="l s19" x="18" y="1202">  <tspan class="b">agentrypoint demo --fault login-wall</tspan>   <tspan class="d">a checkout that demands an account</tspan></text>
+<text class="l s19" x="18" y="1220">  <tspan class="d">The faults: bot-protection, consent-banner, unlabelled-buttons, form-validation, login-wall,</tspan></text>
+<text class="l s19" x="18" y="1238">  <tspan class="d">long-path, injection-review.</tspan></text>
+<text class="l s20" x="18" y="1274"><tspan class="b">Test your own store</tspan></text>
+<text class="l s20" x="18" y="1292">  <tspan class="b">agentrypoint init --site https://your-store.example</tspan>   <tspan class="d">write journey.yaml</tspan></text>
+<text class="l s20" x="18" y="1310">  <tspan class="b">agentrypoint doctor</tspan>                                   <tspan class="d">check Chromium and the model key</tspan></text>
+<text class="l s20" x="18" y="1328">  <tspan class="b">agentrypoint run journey.yaml</tspan>                         <tspan class="d">run it and write a report</tspan></text>
+<text class="l s20" x="18" y="1346">  The starter journey has a model drive the browser, so it needs a model and its key.</text>
+<text class="l s20" x="18" y="1364">  Put both in a file named .env in the folder you run from. &quot;doctor&quot; names the settings.</text>
+</g>
+</g></g>
+<rect class="edge" x="0.5" y="0.5" width="788" height="591" rx="10"/>
+</svg>

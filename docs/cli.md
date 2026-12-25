@@ -6,6 +6,7 @@ agentrypoint <command> [options]
 
 | Command                 | What it does                                                           |
 | ----------------------- | ---------------------------------------------------------------------- |
+| [`demo`](#demo)         | A tour: one run on the demo store that passes, and one that fails.     |
 | [`init`](#init)         | Writes a starter journey file.                                         |
 | [`validate`](#validate) | Checks a journey file.                                                 |
 | [`run`](#run)           | Runs a journey, prints a pass rate for each agent and writes a report. |
@@ -15,23 +16,80 @@ agentrypoint <command> [options]
 | [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
 
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
-options, and `agentrypoint --version` prints the engine version.
+options, and `agentrypoint --version` prints the engine version. `agentrypoint` with nothing after
+it says what the command is for, names three commands to start with, and exits with 0.
 
 The [quickstart](quickstart.md#install) installs the command, which is then run as `npx agentrypoint`.
 In a copy of the repository the command is `node packages/cli/src/bin.ts`. It runs under plain Node
 24 with no build step.
 
+Where a command suggests the next one to run, it writes it the way it was started itself: as
+`npx agentrypoint` under `npx`, and as `node packages/cli/src/bin.ts` or `pnpm agentrypoint` in a
+copy of the repository. The examples on this page write `agentrypoint`.
+
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                      |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `0`  | Done. For `run`: every run passed.                                                                                                                           |
-| `1`  | A problem with a file or with the result: a journey file that is not valid, a check in which not every run passed, or a `doctor` that found something wrong. |
-| `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                               |
+| Code | Meaning                                                                                                                                                                                                           |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Done. For `run`: every run passed. For `demo`: the first run passed and the second failed, as they should.                                                                                                        |
+| `1`  | A problem with a file or with the result: a journey file that is not valid, a check in which not every run passed, a `doctor` that found something wrong, or a run that cannot start because Chromium is missing. |
+| `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                                                                                    |
 
 Because `run` exits with 1 when any run does not pass, it can be used as a step in an automated
 check. A run the engine could not finish is not a pass, so `run` exits with 1 for it too, although
 such a run is left out of the pass rate. A check that was stopped early also exits with 1.
+
+## demo
+
+```
+agentrypoint demo [--fault <id>] [--out <dir>] [--open]
+```
+
+A tour in one command. It needs no journey file, no store and no model: the demo store is served
+from this machine and a script plays the agent, in a real browser. Nothing is ever paid for.
+
+The tour makes two runs and prints each step as it happens:
+
+1. The demo store as it should be. The run passes, and the tour lists what the judge checked.
+2. The same store with a fault. The run fails, and the tour gives the step it stopped at, the page,
+   the cause, the reason and the fix.
+
+It then prints where the two reports are, another fault to try, and the commands that start a test
+of your own store. The [quickstart](quickstart.md#2-run-the-demo) shows a whole tour. Its second
+half ends like this:
+
+```
+What stopped it
+  Stopped at: step 1, click "Blue cotton t-shirt" (link): failed
+  Page:       http://127.0.0.1:53707/f/consent-banner/
+  Cause:      Cookie or consent banner covers the page
+  Why:        A cookie or consent banner covered the page and the agent could not get past it.
+  Fix:        Make the cookie banner dismissible by keyboard and label its buttons.
+              The banner should not block the rest of the page, and both choices should be real
+              buttons with a name that says what they do.
+              The report has a snippet to start from.
+
+The two reports
+  passed  .agentrypoint/demo-20261207-101500/1-healthy/report.html
+  failed  .agentrypoint/demo-20261207-101500/2-consent-banner/report.html
+```
+
+| Option         | What it does                                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--fault <id>` | The fault the second run meets: any [fault of the demo store](#the-demo) but `none`. The default is `consent-banner`. |
+| `--out <dir>`  | The folder for the two reports. The default is `.agentrypoint/demo-<date>-<time>` in the current folder.              |
+| `--open`       | Open the failing run's report in your default browser when the tour ends. Nothing is opened without it.               |
+
+The folder holds one folder for each run, `1-healthy` and `2-<fault>`, and each of those holds
+[what `run` writes](#what-run-writes). Two faults need an agent that behaves as the fault expects,
+so for `long-path` and `injection-review` the second run's script is not the first run's, and the
+tour says so.
+
+The tour exits with 0 when it went as it should: the first run passed and the second failed. It
+exits with 1 when it did not, when Chromium is missing and when it was stopped early. It exits with
+2 for a fault the demo store does not have.
+
+[`run`](#the-demo) on the demo store makes the same two runs, one command each.
 
 ## init
 
@@ -40,7 +98,9 @@ agentrypoint init [file] [--site <address>] [--force]
 ```
 
 Writes a starter journey file with a comment on each part. The file is `journey.yaml` unless you
-name another.
+name another. It then prints what to do next: set the site and the goal, give the run a model and
+its key in a file called `.env`, check the machine with `doctor`, and run the file. A run on your
+own store needs a model to drive the browser, so it needs that model's key.
 
 | Option             | What it does                                                                                            |
 | ------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -81,22 +141,68 @@ agentrypoint run --demo [--fault <id>] [--model <provider/model>] [options]
 ```
 
 Runs each agent in the journey as many times as the file says, one run at a time unless told
-otherwise. For each finished run it prints a line. At the end it prints a pass rate for each agent,
-with the agent, the model, the fidelity label and the origin beside it, and the most common cause of
-failure with its typical fix. The lines below show the layout only; the figures are made up:
+otherwise. It prints each step as it happens, and a line for each finished run. At the end it
+prints a pass rate for each agent, with the agent, the model, the fidelity label and the origin
+beside it. For an agent with a failed run it also prints the most common cause, and from the first
+run with that cause: the step it stopped at, the page, the reason and the suggested fix. Then come
+the path of the report and one or two commands worth running next. The lines below show the layout
+only; the figures are made up:
 
 ```
-  run 1 of 5  passed  generic (openai/<model name>)  11 steps, 41.3 s
-  run 2 of 5  failed  generic (openai/<model name>)  7 steps, 22.9 s  Cookie or consent banner covers the page
+       on /
+    1  click   "Shop all" (link)                                       ok       812 ms
+       on /collections/all
+    2  click   "Blue cotton t-shirt" (link)                            failed    16 ms
+               The element is covered by a cookie or consent banner: "We use cookies". Nothing was done.
+
+  run 1 of 5  failed  generic (openai/<model name>)  2 steps, 22.9 s  Cookie or consent banner covers the page
   ...
 
 Results
   4 of 5 passed: agent generic, model openai/<model name>, fidelity "Generic agent", origin local
       Most common cause: Cookie or consent banner covers the page.
-      Typical fix: Make the banner dismissible by keyboard and label its buttons.
+      Stopped at: step 2, click "Blue cotton t-shirt" (link): failed
+      Page:       https://your-store.example/collections/all
+      Why:        A cookie or consent banner covered the page and the agent could not get past it.
+      Fix:        Make the cookie banner dismissible by keyboard and label its buttons.
+                  The banner should not block the rest of the page, and both choices should be real
+                  buttons with a name that says what they do.
+                  The report has a snippet to start from.
 
 Report: .agentrypoint/add-to-basket-20261207-101500/report.html
+
+Next:
+  agentrypoint run journey.yaml --headed --runs 1   watch one run in a browser window
+  ...
 ```
+
+The report is printed with its full path. A run with no fix of its own is given the typical fix
+for its cause, from [Failure causes](failure-causes.md).
+
+### What is printed as it runs
+
+Each step has a line: its number, the action, the control it was done to with its role, the
+outcome (`ok`, `blocked` or `failed`) and the time it took. A line that starts with `on` gives the
+page the steps below it were on, and is printed when the page changes. A note from the harness,
+such as what covered a control, is printed under its step.
+
+A control's name, an address and a note can come from the tested page. Before any of it is
+printed, escape sequences and other control characters are taken out, so a page cannot recolour
+the terminal, move the cursor or set the window's title. The evidence keeps the text as the page
+gave it.
+
+Colour is used only when the output is a terminal. It is off when the output is piped or
+redirected, when `NO_COLOR` is set, when `CI` is set to anything but `0` or `false`, and when
+`TERM` is `dumb`. The words are the same with and without colour. In a terminal, lines are wrapped
+to its width. Anywhere else they are wrapped at 100 characters, so the same run prints the same
+lines.
+
+With `--no-steps`, or with `--concurrency` above 1, the steps are not printed and each run has
+its one line. Steps of runs made side by side would arrive mixed together.
+
+Before it starts a run, `run` checks that Chromium starts on this machine. If it does not, the
+command says so once, gives the command that installs it, and exits with 1 without starting
+anything. A journey file that is not valid is still reported first.
 
 ### What the pass rate counts
 
@@ -135,6 +241,8 @@ already in the environment are kept. See [Agents and models](agents-and-models.m
 | `--headed`                 | Show the browser window, to watch a run as it happens.                                                                    |
 | `--allow-localhost`        | Allow a site on this machine (`localhost`, `127.0.0.1`). Without it such a site is refused.                               |
 | `--embed-video`            | Put each run's video inside `report.html`. The file becomes large, but can be sent on its own.                            |
+| `--no-steps`               | Do not print each step as it happens. Each run still has its line.                                                        |
+| `--open`                   | Open `report.html` in your default browser when the check ends. Nothing is opened without it.                             |
 | `--demo`                   | Test the built-in demo store with a scripted agent. No file, no site and no model are needed.                             |
 | `--fault <id>`             | With `--demo`: the fault the demo store should have. The default is `none`.                                               |
 | `--model <provider/model>` | With `--demo`: let this model drive the browser in place of the script. `default` uses `AGENTRYPOINT_MODEL`.              |
@@ -158,11 +266,14 @@ command ends. The store is a small clothing shop. Its faults are:
 With the scripted agent, one run is made unless `--runs` says otherwise, because a script does the
 same thing every time. With `--model`, five runs are made.
 
+[`demo`](#demo) makes two of these runs as a tour: the store with no fault, then the store with
+one.
+
 ### What `run` writes
 
 ```
 <out>/
-  report.html               the report: one file, no scripts
+  report.html               the report: one file, no scripts, light or dark as your system is set
   summary.json              the pass rate for each agent, and every run's result
   <run id>/
     result.json             the run's result, and what the basket held where the store gave it
@@ -306,8 +417,8 @@ Places one test order on a store that declares itself a test store, and compares
 the file expects. The agent makes the journey as in `run` and stops at the payment page. Only then
 does a fixed script, with no model, type a published test card and place the order. Use it only on a
 test copy of your own store. [Sandbox purchase](sandbox.md) describes the declaration, the file and
-each reason for a refusal. This command is not in version 0.1.0: until the next release, run it from
-[a copy of the repository](../README.md#develop).
+each reason for a refusal. Like `run`, it checks that Chromium starts before it starts anything, and
+exits with 1 if it does not.
 
 | Option              | What it does                                                                             |
 | ------------------- | ---------------------------------------------------------------------------------------- |
@@ -344,6 +455,7 @@ It exits with 1 if Node or Chromium is not usable. A provider that is not config
 problem, because the demo and scripted agents need no model. When Chromium is not installed, it gives
 the command that installs the build this version of the engine starts:
 `npx playwright@<version> install chromium`, with the version of Playwright the engine runs on.
+When the machine is ready, its last lines name the two commands to try next.
 
 ## Settings
 
@@ -354,6 +466,7 @@ the command that installs the build this version of the engine starts:
 | `AGENTRYPOINT_GEMINI_MODEL`            | The Gemini model the `gemini-approximation` profile uses.                                                |
 | `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`    | How long one step may take, from 5 to 600 seconds. The default is 30.                                    |
 | `AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS` | After how long a model that has not answered is asked again, from 1 to 60 seconds. The default is never. |
+| `NO_COLOR`                             | Set to anything, it turns colour off. Colour is only ever used when the output is a terminal.            |
 
 Each model provider reads its own key. They are listed in
 [Agents and models](agents-and-models.md#providers).

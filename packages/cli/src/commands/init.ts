@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { JourneyValidationError, parseJourney } from '@agentrypoint/spec';
 import { brief, type CliIo, EXIT } from '../io.ts';
+import { commandName } from '../terminal.ts';
 
 export interface InitFlags {
   site?: string;
@@ -77,10 +78,28 @@ export async function initCommand(io: CliIo, file: string | undefined, flags: In
     return EXIT.FAILED;
   }
 
+  const command = commandName(io);
+  const steps = [
+    ...(site === PLACEHOLDER_SITE
+      ? [['Set "site" in the file to your store, and "goal" to the task to test.']]
+      : [['Read the file, and set "goal" to the task to test.']]),
+    [
+      'Give it a model. A run on your own store needs a model to drive the browser, and its key.',
+      'Put both in a file named .env in this folder, for example:',
+      '  AGENTRYPOINT_MODEL=openai/<model name>',
+      '  OPENAI_API_KEY=<your key>',
+    ],
+    [`Check this machine and the key:  ${command} doctor`],
+    [`Check the file:                  ${command} validate ${name}`],
+    [`Run it:                          ${command} run ${name}`],
+  ];
   io.out(`Wrote ${name}.`);
-  if (site === PLACEHOLDER_SITE) io.out('Next: set "site" to your store and "goal" to the task to test.');
-  io.out(`Then check it with: agentrypoint validate ${name}`);
-  io.out(`And run it with:    agentrypoint run ${name}`);
-  io.out('To see a run without a store or a model: agentrypoint run --demo');
+  io.out('');
+  io.out('Next:');
+  for (const [index, lines] of steps.entries()) {
+    for (const [at, line] of lines.entries()) io.out(`  ${at === 0 ? `${index + 1}.` : '  '} ${line}`);
+  }
+  io.out('');
+  io.out(`To see a run without a store or a model: ${command} demo`);
   return EXIT.OK;
 }

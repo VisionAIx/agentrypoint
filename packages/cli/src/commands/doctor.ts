@@ -1,6 +1,7 @@
 import { availableProfiles } from '@agentrypoint/harness';
 import { listProviders, PROVIDERS } from '@agentrypoint/models';
 import { type CliDeps, type CliIo, EXIT, loadEnvironment } from '../io.ts';
+import { commandName } from '../terminal.ts';
 
 const NODE_MAJOR_NEEDED = 24;
 
@@ -67,5 +68,6 @@ export async function doctorCommand(io: CliIo, deps: CliDeps, nodeVersion: strin
       ? 'Ready. Try: agentrypoint run --demo'
       : 'Not ready: put right what is marked "problem" above, then run doctor again.',
   );
+  if (healthy) io.out(`For a tour of a run that passes and one that fails: ${commandName(io)} demo`);
   return healthy ? EXIT.OK : EXIT.FAILED;
 }

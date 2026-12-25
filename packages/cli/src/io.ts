@@ -19,11 +19,25 @@ export interface CliIo {
   loadEnvFile: (path: string) => void;
   /** Ends a run in progress, for example on Ctrl+C. */
   signal?: AbortSignal;
+  /** Standard output is a terminal that a person is reading. Colour is used only then. */
+  isTerminal?: boolean;
+  /** How many characters fit on one line of that terminal, when it says. */
+  columns?: number;
+  /**
+   * The words that run this command here, when it is not installed under its own name: in a copy of
+   * the repository, `node packages/cli/src/bin.ts`. A line that suggests the next command uses them.
+   */
+  command?: string;
 }
 
 /** The parts of the engine a command starts, replaceable in tests. */
 export interface CliDeps {
   browserStatus: () => Promise<BrowserStatus>;
+  /**
+   * Opens a file with the program this machine uses for it: a report, in the default browser. Only
+   * ever called for `--open`. Where it is left out, as in a test, nothing can be opened.
+   */
+  openFile?: (path: string) => Promise<void>;
 }
 
 /** Exit codes. `FAILED` covers a bad journey file and a check in which not every run passed. */

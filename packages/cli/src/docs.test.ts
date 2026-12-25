@@ -30,6 +30,7 @@ import { PROVIDERS } from '@agentrypoint/models';
 import {
   agentUserAgent,
   DEFAULT_TUNING,
+  ENGINE_VERSION,
   JUDGE_CALL_LIMIT_MS,
   JUDGING_CAP_MS,
   judgingAllowanceMs,
@@ -191,15 +192,22 @@ describe('the documents', () => {
     const first = /```yaml\n([\s\S]*?)```/.exec(text)?.[1] ?? '';
     expect(parseJourney(first)).toMatchObject({ name: 'buy-a-blue-tshirt', runs: 5, stop_before: 'payment' });
 
-    // Every other example is a fragment of one. Each is checked by putting it into a whole file.
+    // Every other example is a fragment of one. Each is checked by putting it into a whole file,
+    // which gives it whatever the fragment does not set itself.
     const base = 'name: example\nsite: https://your-store.example\ngoal: Do the thing.\n';
+    const head = (fragment: string): string =>
+      base
+        .split('\n')
+        .filter((line) => line !== '' && !new RegExp(`^${line.split(':')[0]}:`, 'm').test(fragment))
+        .map((line) => `${line}\n`)
+        .join('');
     const agents = 'agents:\n  - harness: scripted\n    script:\n      - click: Home\n';
     const success = 'success:\n  - url_contains: /cart\n';
     const fragments = [...text.matchAll(/```yaml\n([\s\S]*?)```/g)].slice(1).map((match) => match[1] ?? '');
     expect(fragments.length).toBeGreaterThanOrEqual(4);
     for (const fragment of fragments) {
       const whole =
-        base +
+        head(fragment) +
         fragment +
         (/^agents:/m.test(fragment) ? '' : agents) +
         (/^success:/m.test(fragment) ? '' : success);
@@ -217,7 +225,7 @@ describe('the documents', () => {
 
   test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    const commands = ['init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor'];
+    const commands = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor'];
     for (const command of commands) {
       const part = section(text, `## ${command}`, '## ');
       expect(part, command).not.toBe('');
@@ -939,8 +947,9 @@ describe('the documents', () => {
     );
     // The command line gives every run the same origin, so the page may not call it measured.
     expect(method).toContain('The command line always writes `local`');
-    // The engine's version is the released one until the next release, and the page says what that leaves out.
-    expect(method).toContain('lists as unreleased');
+    // The page names the release it describes, which is the engine's own version. A page that gets
+    // ahead of a release again has to say what the released copy leaves out.
+    expect(method).toContain(`Version 1 describes the engine at release ${ENGINE_VERSION}.`);
     // The command that checks a result is given with where to install it from.
     expect(method).toMatch(/installed as the \[Quickstart\]\(quickstart\.md\) describes/);
     expect(method).not.toContain('No run pays or places an order');
@@ -1002,6 +1011,34 @@ describe('the documents', () => {
       }
     }
     for (const name of ['quickstart.md', ...READMES]) expect(raw(name), name).toContain(command);
+  });
+
+  test('both READMEs give the same four lines to install and try the command, and name no other version', () => {
+    // People copy this block, and other pages quote it, so it is the same lines wherever it is given.
+    // The version in it is the released one, which the package's version can be ahead of.
+    const block = [
+      '```',
+      'npm init -y',
+      'npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz',
+      'npx agentrypoint doctor',
+      'npx agentrypoint demo',
+      '```',
+    ].join('\n');
+    for (const name of READMES) {
+      const text = raw(name).replace(/\r\n/g, '\n');
+      expect(text, name).toContain(block);
+      // The block comes before any other use of the command, so nothing reads as if it worked without it.
+      const first = text.search(/npx agentrypoint/);
+      expect(first, name).toBeGreaterThan(text.indexOf('npm install https://'));
+      for (const match of text.matchAll(/releases\/download\/v([\d.]+)\/agentrypoint-([\d.]+)\.tgz/g)) {
+        expect([match[1], match[2]], name).toEqual(['0.2.0', '0.2.0']);
+      }
+    }
+    // The release in the block has every command these pages show, so none is marked as missing
+    // from it. When a page gets ahead of the release again, say so where the command is shown.
+    for (const name of [...NAMES, ...READMES]) {
+      expect(raw(name), name).not.toMatch(/not in version \d|until the next release/i);
+    }
   });
 
   test('the command that installs Chromium in a copy of the repository installs the build a run starts', () => {

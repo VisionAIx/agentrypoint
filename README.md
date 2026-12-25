@@ -11,16 +11,9 @@
 
 <p align="center">
   <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/ci.yml?branch=main&style=flat-square&labelColor=092B24&label=tests" alt="Tests"></a>
-  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/selftest.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/selftest.yml?branch=main&style=flat-square&labelColor=092B24&label=self-test" alt="Self-test against every known fault"></a>
-  <a href="https://github.com/VisionAIx/agentrypoint/releases"><img src="https://img.shields.io/github/v/release/VisionAIx/agentrypoint?style=flat-square&labelColor=092B24&label=release&color=176B5B" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-176B5B?style=flat-square&labelColor=092B24" alt="Licence: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-24_or_later-176B5B?style=flat-square&labelColor=092B24" alt="Node.js 24 or later">
-  <img src="https://img.shields.io/badge/platform-Linux_·_macOS_·_Windows-176B5B?style=flat-square&labelColor=092B24" alt="Tested on Linux, macOS and Windows">
-  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/pull_requests-welcome-A8792F?style=flat-square&labelColor=092B24" alt="Pull requests welcome"></a>
-  <a href="CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/code_of_conduct-Contributor_Covenant-A8792F?style=flat-square&labelColor=092B24" alt="Code of conduct: Contributor Covenant"></a>
-</p>
-
-<p align="center">
+  <br>
   <a href="#try-it">Try it</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#test-your-own-store">Test your store</a> ·
@@ -31,18 +24,12 @@
 </p>
 
 **Test whether an AI agent can complete a purchase journey on your store, and if not, where it
-stops.** AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a
-blue t-shirt in size M to the basket and reach the payment page". It judges the result from the page
-and the store's own cart data, never from the agent's word.
-
-- **A pass rate, not a lucky pass.** Each agent runs several times.
-- **One cause for each failure**, chosen by fixed rules from what was recorded, with a suggested fix.
-- **Evidence for every run:** a video, a screenshot of each step, and every request the browser made.
-- **Your machine, your model.** OpenAI, Claude, Gemini, Mistral, Workers AI, a local Ollama model, or
-  any OpenAI-compatible endpoint. Or a script, with no model at all.
+stops, why, and what to fix.** AgentryPoint sends an agent through a real browser to do a task you
+describe, and judges the result from the page and the store's own cart data, never from the
+agent's word.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop. The model gpt-oss-120b opens the store, picks a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form and reaches the payment page. The run stops there and passes: the basket is read from the store's cart data.">
+  <img src="docs/assets/demo.svg" width="789" alt="The terminal during agentrypoint demo. An agent shops on the demo shop and reaches the payment page in ten steps, so the run passes. On the same shop with a cookie banner over the page, it fails at its first step. The command then gives the step the run stopped at, the cause, the reason and the fix, says where the two reports are, and lists the commands that test a store of your own.">
 </p>
 
 ## Try it
@@ -51,13 +38,13 @@ You need Node.js 24 or later. No store, no model and no key. In a new folder:
 
 ```
 npm init -y
-npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
+npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
 npx agentrypoint doctor
-npx agentrypoint run --demo
+npx agentrypoint demo
 ```
 
 > [!NOTE]
-> Version 0.1.0 is not on npm yet, so `npm install` takes the package from its
+> Version 0.2.0 is not on npm yet, so `npm install` takes the package from its
 > [release](https://github.com/VisionAIx/agentrypoint/releases). In that folder, every
 > `npx agentrypoint` on this page runs that copy.
 
@@ -65,18 +52,42 @@ npx agentrypoint run --demo
 The first time, `doctor` says it is not installed and gives the command that installs it, such as
 `npx playwright@1.65.2 install chromium`. Run that, and then `doctor` again.
 
-`run --demo` starts a small demo shop on your machine, sends a scripted agent through it, and writes
-a report. Now watch a run fail and be diagnosed:
+`demo` is a tour of two runs. It starts a small demo shop on your machine and sends a scripted agent
+through it to "add a blue t-shirt in size M to the basket and reach the payment page". Then it makes
+the same run on that shop with a cookie banner over every page. That run stops at its first step,
+and the command says what stopped it: the step, the page, the cause, the reason and the fix. It
+ends with where the two reports are and the commands that test a store of your own.
 
-```
-npx agentrypoint run --demo --fault consent-banner
-```
+### What you get
+
+- **Each step as it happens.** The terminal shows what the agent did, the control it used, how it
+  went and how long it took.
+- **A pass rate, not a lucky pass.** Each agent runs several times.
+- **One cause for each failure**, chosen by fixed rules from what was recorded, with the step the
+  run stopped at and a suggested fix.
+- **A report to pass on.** One HTML file with no scripts, so you can send it to whoever has to fix
+  the store. It leads with the pass rate, the cause, the fix and the screenshot of the step where
+  the run stopped. It follows a light or dark system setting, and it can be printed.
+- **A fix written to be handed over.** Under each fix the report says what happened in plain words,
+  who usually makes the change, where it is made and what to look at afterwards, and gives the
+  whole of it as plain text for a ticket or an email.
+- **Evidence for every run:** a video, a screenshot of each step, and every request the browser made.
+- **Your machine, your model.** OpenAI, Claude, Gemini, Mistral, Workers AI, a local Ollama model, or
+  any OpenAI-compatible endpoint. Or a script, with no model at all.
 
 <p align="center">
-  <img src="docs/assets/report.png" width="820" alt="From the report of that run. The page the agent met, with a cookie banner over it. The result, 0 of 1 passed. The cause, a cookie or consent banner covers the page. And a suggested fix with a snippet of HTML.">
+  <img src="docs/assets/report.png" width="820" alt="The top of the report of that failed run. The result, 0 of 1 passed. The cause, a cookie or consent banner covers the page. The step where the run stopped. A suggested fix with a snippet of HTML. Under it, the same fix written to be handed over: what happened in plain words, who usually makes the change, where, and what to look at afterwards. And the screenshot of the page the agent met, with the banner over it.">
 </p>
 
-The report is one HTML file with no scripts, so you can send it to whoever has to fix the store.
+### One run at a time
+
+`run --demo` makes one check of the demo shop and writes its report. `--fault` gives the shop a
+fault for the run to meet, and [Break it on purpose](#break-it-on-purpose) lists them:
+
+```
+npx agentrypoint run --demo
+npx agentrypoint run --demo --fault consent-banner
+```
 
 ## How it works
 
@@ -96,6 +107,10 @@ The model sees a short list of the things a person could use on the page, and pi
 time. An element with no accessible name is shown to it as having none, which is how an agent meets
 it on your store. The model never decides whether the run passed, and no model is asked what went
 wrong.
+
+<p align="center">
+  <img src="docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop, as the browser shows it. The model gpt-oss-120b opens the store, picks a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form and reaches the payment page. The run stops there and passes: the basket is read from the store's cart data.">
+</p>
 
 ## Test your own store
 
@@ -119,36 +134,53 @@ success:
 ```
 
 `basket_has` reads the cart data that Shopify and WooCommerce stores publish, and the basket page
-anywhere else. Name your model and its key in a `.env` file, then run it:
+anywhere else. A run on your own store needs a model to drive the browser, so name your model and
+its key in a `.env` file. Then check the machine and the key, and run it:
 
 ```
+npx agentrypoint doctor
 npx agentrypoint run journey.yaml
 ```
 
 The [quickstart](docs/quickstart.md) walks through each step. Only test a store you own or have
 permission to test.
 
-### In your own checks
+### In your CI
 
-`run` exits with 1 unless every run passed, so a theme change that shuts agents out can fail a build:
+`run` exits with 1 unless every run passed, so a change that stops the journey can fail a build.
+A GitHub Actions workflow, with `journey.yaml` at the root of your repository:
 
 ```yaml
-- run: npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.1.0/agentrypoint-0.1.0.tgz
-- run: npx playwright@1.65.2 install chromium
-- run: npx agentrypoint run journey.yaml
-  env:
-    AGENTRYPOINT_MODEL: openai/<model name>
-    OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+name: Agent check
+on: pull_request
+jobs:
+  agent-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm init -y
+      - run: npm install https://github.com/VisionAIx/agentrypoint/releases/download/v0.2.0/agentrypoint-0.2.0.tgz
+      - run: npx playwright@1.65.2 install chromium
+      - run: npx agentrypoint run journey.yaml --out agent-check
+        env:
+          AGENTRYPOINT_MODEL: openai/<model name>
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
+
+The report and the evidence are written to the `agent-check` folder. Keep it as a build artifact, and
+the report of a check that failed can be read from there. Each run makes real requests to your store
+and to your model, so choose which changes start it.
 
 ### Does the order come out right?
 
 A run stops at the payment page. On a test copy of your store, one more command places a test order
-and checks its discount, delivery, tax, stock and webhooks. It is not in version 0.1.0, so until the
-next release run it from [a copy of the repository](#develop):
+and checks its discount, delivery, tax, stock and webhooks:
 
 ```
-node packages/cli/src/bin.ts sandbox order.yaml
+npx agentrypoint sandbox order.yaml
 ```
 
 The copy of the store has to say that it is a test store. [Sandbox purchase](docs/sandbox.md) shows

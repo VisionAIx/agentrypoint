@@ -9,10 +9,6 @@ order and compares the order with what the shopper was shown and with what you e
 separate command with [a file of its own](#the-file), and it refuses a file that was written for
 `run`. No option of `run` and no setting leads to it.
 
-It is not in version 0.1.0. Until the next release, run it from
-[a copy of the repository](../README.md#develop), where `agentrypoint` is
-`node packages/cli/src/bin.ts`.
-
 Use it only on a test copy of your own store, one whose payments are in test mode. It runs on your
 own machine or in your own build.
 

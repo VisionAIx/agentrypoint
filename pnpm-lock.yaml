@@ -219,6 +219,9 @@ importers:
 
   packages/report:
     dependencies:
+      '@agentrypoint/fixer':
+        specifier: workspace:*
+        version: link:../fixer
       '@agentrypoint/spec':
         specifier: workspace:*
         version: link:../spec

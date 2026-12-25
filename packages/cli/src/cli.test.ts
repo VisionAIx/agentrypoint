@@ -45,6 +45,38 @@ const browserOk: CliDeps = {
   browserStatus: async () => ({ ok: true, version: '1.2.3', detail: 'Chromium 1.2.3 starts.' }),
 };
 
+const NOT_INSTALLED = 'Chromium is not installed. Install it with: npx playwright@1.65.2 install chromium';
+/** A machine on which Chromium was never installed. */
+const noBrowser: CliDeps = {
+  browserStatus: async () => ({ ok: false, version: null, detail: NOT_INSTALLED }),
+};
+/** What the command prints, once, when Chromium is not installed. */
+const INSTALL_FIRST = [
+  'Chromium is not installed. No run can start without it. Install it with:',
+  '',
+  '  npx playwright@1.65.2 install chromium',
+  '',
+  'It is a separate download, made once. Then run this command again.',
+].join('\n');
+
+const ESCAPE = String.fromCharCode(27);
+/** The lines a run prints for its steps, with each step's time taken out: it differs from run to run. */
+function stepLinesOf(out: string): string[] {
+  return out
+    .split('\n')
+    .filter((line) => /^ {7}on \S|^ {2}[ \d]{2}\d {2}\S|^ {15}\S/.test(line))
+    .map((line) => line.replace(/ +[\d.]+ m?s$/, ' <time>'));
+}
+/** The lines that suggest what to run next: each command, padded to the widest, then what it is for. */
+function hints(...pairs: [command: string, why: string][]): string[] {
+  const widest = Math.max(...pairs.map(([command]) => command.length));
+  return pairs.map(([command, why]) => `  ${command.padEnd(widest)}   ${why}`);
+}
+/** A step line as it is printed without colour and with its time taken out. */
+function stepRow(index: number, verb: string, what: string, outcome = 'ok'): string {
+  return `  ${String(index).padStart(3)}  ${verb.padEnd(7)} ${what.padEnd(54)}  ${outcome} <time>`;
+}
+
 /** Run the command in-process, in its own folder with its own environment. */
 async function cli(
   argv: string[],
@@ -54,6 +86,8 @@ async function cli(
     deps?: CliDeps;
     /** Sees each line as the command prints it. */
     onOut?: (line: string) => void;
+    /** Standard output is a terminal this many characters wide. Left out, it is not a terminal. */
+    terminal?: number;
   } = {},
 ): Promise<Result> {
   const out: string[] = [];
@@ -73,6 +107,7 @@ async function cli(
         if (env[name] === undefined) env[name] = value;
       }
     },
+    ...(options.terminal !== undefined ? { isTerminal: true, columns: options.terminal } : {}),
   };
   const code = await main(argv, io, options.deps ?? browserOk);
   return { code, out: out.join('\n'), err: err.join('\n'), all: [...out, ...err].join('\n') };
@@ -235,6 +270,15 @@ describe('sandbox', () => {
     expect(existsSync(join(cwd, 'evidence', report.run.run_id, 'result.json'))).toBe(true);
   });
 
+  test('says that Chromium is missing before anything is started', async () => {
+    const cwd = await folder('sandbox-no-browser', { 'order.yaml': sample });
+    const before = store.requests.length;
+    const result = await cli(['sandbox', 'order.yaml', '--allow-localhost'], { cwd, deps: noBrowser });
+    expect(result).toMatchObject({ code: 1, out: '', err: INSTALL_FIRST });
+    expect(store.requests).toHaveLength(before);
+    expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+  });
+
   test('exits 1 when the order is not what the file expects, and prints only the report with --json', async () => {
     const cwd = await folder('sandbox-differs', { 'order.yaml': sample.replace('tax: 3.36', 'tax: 4.00') });
     const result = await cli(['sandbox', 'order.yaml', '--allow-localhost', '--json'], { cwd });
@@ -328,6 +372,22 @@ describe('init', () => {
     const result = await cli(['init'], { cwd });
     expect(result).toMatchObject({ code: 0, err: '' });
     expect(result.out).toContain('Wrote journey.yaml.');
+    // What a run on a store of your own needs is said here, before the first run fails for want of it.
+    expect(result.out.split('\n')).toEqual([
+      'Wrote journey.yaml.',
+      '',
+      'Next:',
+      '  1. Set "site" in the file to your store, and "goal" to the task to test.',
+      '  2. Give it a model. A run on your own store needs a model to drive the browser, and its key.',
+      '     Put both in a file named .env in this folder, for example:',
+      '       AGENTRYPOINT_MODEL=openai/<model name>',
+      '       OPENAI_API_KEY=<your key>',
+      '  3. Check this machine and the key:  agentrypoint doctor',
+      '  4. Check the file:                  agentrypoint validate journey.yaml',
+      '  5. Run it:                          agentrypoint run journey.yaml',
+      '',
+      'To see a run without a store or a model: agentrypoint demo',
+    ]);
     expect(await readFile(join(cwd, 'journey.yaml'), 'utf8')).toContain('stop_before: checkout');
     expect((await cli(['validate', 'journey.yaml'], { cwd })).code).toBe(0);
   });
@@ -336,6 +396,8 @@ describe('init', () => {
     const cwd = await folder('init-site');
     const first = await cli(['init', 'shop.yaml', '--site', 'https://shop.example'], { cwd });
     expect(first.code).toBe(0);
+    expect(first.out).toContain('  1. Read the file, and set "goal" to the task to test.');
+    expect(first.out).toContain('  5. Run it:                          agentrypoint run shop.yaml');
     expect(await readFile(join(cwd, 'shop.yaml'), 'utf8')).toContain('site: "https://shop.example"');
 
     await writeFile(join(cwd, 'shop.yaml'), 'mine', 'utf8');
@@ -370,6 +432,38 @@ describe('run', () => {
     );
     expect(result.out).toMatch(/run 1 of 1 {2}passed {2}scripted {2}10 steps, [\d.]+ s/);
     expect(result.out).toContain('Nothing is ever paid for.');
+    // Each step as it happened: the page it was on, its number, the action, the control and the outcome.
+    expect(stepLinesOf(result.out)).toEqual([
+      '       on /f/none/',
+      stepRow(1, 'click', '"Blue cotton t-shirt" (link)'),
+      '       on /f/none/products/blue-cotton-t-shirt',
+      stepRow(2, 'select', '"M" in "Size" (combobox)'),
+      stepRow(3, 'click', '"Add to basket" (button)'),
+      '       on /f/none/cart',
+      stepRow(4, 'click', '"Checkout" (link)'),
+      '       on /f/none/checkout',
+      stepRow(5, 'type', '"shopper@example.com" in "Email" (textbox)'),
+      stepRow(6, 'type', '"Test Shopper" in "Full name" (textbox)'),
+      stepRow(7, 'type', '"1 Test Street" in "Address line 1" (textbox)'),
+      stepRow(8, 'type', '"Testford" in "Town or city" (textbox)'),
+      stepRow(9, 'type', '"TE5 7ER" in "Postcode" (textbox)'),
+      stepRow(10, 'click', '"Continue to payment" (button)'),
+      '               The run stopped here: the payment step was reached, and the journey stops before it.',
+    ]);
+    // The columns are of fixed width, so the lines of a run line up, and nothing is coloured in a pipe.
+    const rows = result.out.split('\n').filter((line) => /^ {2}[ \d]{2}\d {2}\S/.test(line));
+    expect(rows).toHaveLength(10);
+    for (const row of rows) expect(row, row).toHaveLength(86);
+    expect(result.out).not.toContain(ESCAPE);
+    // The ending: the report, then what is worth running next.
+    expect(result.out.split('\n').slice(-4)).toEqual([
+      '',
+      'Next:',
+      ...hints(
+        ['agentrypoint run --demo --fault consent-banner', 'a run that fails, and what stopped it'],
+        ['agentrypoint init --site https://your-store.example', 'start a journey for your own store'],
+      ),
+    ]);
 
     const [check] = await readdir(join(cwd, '.agentrypoint'));
     expect(check).toMatch(/^demo-store-none-\d{8}-\d{6}$/);
@@ -388,7 +482,7 @@ describe('run', () => {
     }
   });
 
-  test('--demo with a fault exits 1 and gives the cause and its typical fix', async () => {
+  test('--demo with a fault exits 1 and says where it stopped, the cause, why, and the fix', async () => {
     const cwd = await folder('run-fault');
     const result = await cli(
       ['run', '--demo', '--fault', 'consent-banner', '--runs', '2', '--out', 'evidence'],
@@ -399,11 +493,232 @@ describe('run', () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain('0 of 2 passed: agent scripted');
     expect(result.out).toContain('Most common cause: Cookie or consent banner covers the page.');
-    expect(result.out).toContain(
-      'Typical fix: Make the banner dismissible by keyboard and label its buttons.',
-    );
+    // The answer is in the terminal: nobody has to open a file to learn what went wrong.
+    const lines = result.out.split('\n');
+    const at = lines.indexOf('      Most common cause: Cookie or consent banner covers the page.');
+    expect(lines.slice(at + 1, at + 9)).toEqual([
+      '      Stopped at: step 1, click "Blue cotton t-shirt" (link): failed',
+      expect.stringMatching(/^ {6}Page: {7}http:\/\/127\.0\.0\.1:\d+\/f\/consent-banner\/$/),
+      '      Why:        A cookie or consent banner covered the page and the agent could not get past it.',
+      '      Fix:        Make the cookie banner dismissible by keyboard and label its buttons.',
+      '                  The banner should not block the rest of the page, and both choices should be real',
+      '                  buttons with a name that says what they do.',
+      '                  The report has a snippet to start from.',
+      '      That is the first of 2 runs with this cause. The report has each of them.',
+    ]);
+    // What the harness said about the step is under it, in the words the report uses.
+    expect(stepLinesOf(result.out).slice(0, 4)).toEqual([
+      '       on /f/consent-banner/',
+      stepRow(1, 'click', '"Blue cotton t-shirt" (link)', 'failed'),
+      '               The element is covered by a cookie or consent banner: "We value your privacy We use',
+      '               cookies to run this shop and to understand how i...". Nothing was done.',
+    ]);
+    expect(result.out).toContain(`Report: ${join(cwd, 'evidence', 'report.html')}`);
+    expect(result.out.split('\n').slice(-3)).toEqual([
+      'Next:',
+      ...hints(
+        ['agentrypoint run --demo --fault login-wall', 'the same shop with another fault'],
+        ['agentrypoint init --site https://your-store.example', 'start a journey for your own store'],
+      ),
+    ]);
     expect(existsSync(join(cwd, 'evidence', 'report.html'))).toBe(true);
     expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+    // The report leads with the same answer.
+    const html = await readFile(join(cwd, 'evidence', 'report.html'), 'utf8');
+    expect(html).toContain('<p class="eyebrow">Cause of 2 failed runs</p>');
+    expect(html).toContain('<h3 class="cause">Cookie or consent banner covers the page</h3>');
+    expect(html.indexOf('<section class="why"')).toBeLessThan(html.indexOf('<section class="run"'));
+    expect(html).toMatch(/<a class="mono" href="\.\/[0-9a-f-]+\/video\.webm">/);
+  });
+
+  test('--no-steps prints one line for each run, and so does a check that makes runs side by side', async () => {
+    const cwd = await folder('run-no-steps');
+    const quiet = await cli(['run', '--demo', '--no-steps', '--out', 'quiet'], { cwd });
+    expect(quiet.code).toBe(0);
+    expect(stepLinesOf(quiet.out)).toEqual([]);
+    const lines = quiet.out.split('\n');
+    const at = lines.findIndex((line) => line.startsWith('  run 1 of 1  passed  scripted  10 steps, '));
+    // As it was before steps were printed: the run's line straight after the blank line.
+    expect(lines[at - 1]).toBe('');
+    expect(lines[at - 2]).toContain('Nothing is ever paid for.');
+    expect(lines[at + 1]).toBe('');
+    expect(lines[at + 2]).toBe('Results');
+
+    // Steps of runs made side by side would arrive mixed together, so only the runs are printed.
+    const together = await cli(['run', '--demo', '--runs', '2', '--concurrency', '2', '--out', 'together'], {
+      cwd,
+    });
+    expect(together.code).toBe(0);
+    expect(stepLinesOf(together.out)).toEqual([]);
+    expect(together.out.match(/^ {2}run \d of 2 {2}passed {2}scripted {2}10 steps, /gm)).toHaveLength(2);
+  });
+
+  test('with several runs, each run has its steps above its own line', async () => {
+    const cwd = await folder('run-two');
+    const result = await cli(['run', '--demo', '--fault', 'consent-banner', '--runs', '2', '--out', 'two'], {
+      cwd,
+    });
+    const lines = result.out.split('\n');
+    const first = lines.findIndex((line) => line.startsWith('  run 1 of 2  failed  scripted  1 step, '));
+    const second = lines.findIndex((line) => line.startsWith('  run 2 of 2  failed  scripted  1 step, '));
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(first);
+    // A blank line, the second run's page and step, a blank line, then its own line.
+    expect(lines[first + 1]).toBe('');
+    expect(lines[first + 2]).toBe('       on /f/consent-banner/');
+    expect(lines[second - 1]).toBe('');
+    expect(stepLinesOf(lines.slice(first + 1, second).join('\n'))).toHaveLength(4);
+  });
+
+  test('colour is used in a terminal and nowhere else, and the words are the same with and without it', async () => {
+    const cwd = await folder('run-colour');
+    const argv = ['run', '--demo', '--fault', 'consent-banner'];
+    // A terminal 101 characters wide wraps where a pipe does, so only the colour differs.
+    const coloured = await cli([...argv, '--out', 'a'], { cwd, terminal: 101 });
+    expect(coloured.out).toContain(`${ESCAPE}[31mfailed ${ESCAPE}[39m`);
+    expect(coloured.out).toContain(`${ESCAPE}[1mResults${ESCAPE}[22m`);
+    // What differs from one run to the next, taken out: the folder, the shop's port and the times.
+    const words = (text: string, dir: string): string =>
+      text
+        .replaceAll(join(cwd, dir), 'out')
+        .replaceAll(new RegExp(`${ESCAPE}\\[[0-9;]*m`, 'g'), '')
+        .replaceAll(/127\.0\.0\.1:\d+/g, 'shop')
+        .replaceAll(/\d+ ms|[\d.]+ s\b/g, 'a while')
+        .replaceAll(/ +/g, ' ');
+    const quiet: [string, Parameters<typeof cli>[1]][] = [
+      ['a pipe', { cwd }],
+      ['NO_COLOR', { cwd, terminal: 101, env: { NO_COLOR: '1' } }],
+      ['CI', { cwd, terminal: 101, env: { CI: 'true' } }],
+      ['a dumb terminal', { cwd, terminal: 101, env: { TERM: 'dumb' } }],
+    ];
+    for (const [name, options] of quiet) {
+      const plain = await cli([...argv, '--out', 'b'], options);
+      expect(plain.out, name).not.toContain(ESCAPE);
+      expect(words(plain.out, 'b'), name).toBe(words(coloured.out, 'a'));
+    }
+  });
+
+  test('nothing a page wrote can reach the terminal as an escape sequence', async () => {
+    // A link whose name clears the screen, changes the colour, sets the window's title, turns the text
+    // round and breaks the line. The engine records the name as the page gave it.
+    const E = '&#27;';
+    const page =
+      '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title></head><body><h1>Shop</h1>' +
+      `<a href="/next" aria-label="Open ${E}[2J${E}[31mRED${E}]0;pwned&#7; the &#8238;shirt&#10;second line">shirt</a>` +
+      '</body></html>';
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(request.url === '/next' ? '<!doctype html><title>Next</title><h1>Next</h1>' : page);
+    });
+    await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+    try {
+      const journey = `name: hostile-names
+site: http://127.0.0.1:${(server.address() as AddressInfo).port}/
+goal: Open the shirt.
+stop_before: basket
+runs: 1
+agents:
+  - harness: scripted
+    script:
+      - click: Open
+      - click: Nothing here
+success:
+  - url_contains: /basket
+`;
+      const cwd = await folder('run-hostile', { 'journey.yaml': journey });
+      const result = await cli(['run', 'journey.yaml', '--allow-localhost', '--out', 'out'], {
+        cwd,
+        terminal: 101,
+        env: { NO_COLOR: '1' },
+      });
+      const summary = JSON.parse(await readFile(join(cwd, 'out', 'summary.json'), 'utf8')) as CheckSummary;
+      // The evidence keeps what the page said, escape sequences and all.
+      expect(summary.runs[0]?.steps[0]?.target?.name).toContain(`${ESCAPE}[2J`);
+      // The terminal is given none of it: no escape, no bell, no override of the text's direction.
+      for (const bad of [
+        ESCAPE,
+        String.fromCharCode(7),
+        String.fromCharCode(0x202e),
+        String.fromCharCode(0x9b),
+      ]) {
+        expect(result.all).not.toContain(bad);
+      }
+      expect(stepLinesOf(result.out)[1]).toBe(stepRow(1, 'click', '"Open RED the shirt second line" (link)'));
+      expect(result.out).toContain('      Stopped at: step 2, click an element that was not found: failed');
+      // What is suggested next names the file and the folder as they would be typed.
+      expect(result.out.split('\n').slice(-3)).toEqual([
+        'Next:',
+        ...hints(
+          ['agentrypoint run journey.yaml --headed --runs 1', 'watch one run in a browser window'],
+          ['agentrypoint report out --embed-video', 'the report again, with each video inside it'],
+        ),
+      ]);
+    } finally {
+      await new Promise((closed) => server.close(closed));
+    }
+  });
+
+  test('says once that Chromium is missing, with the command that installs it, and starts nothing', async () => {
+    const cwd = await folder('run-no-browser', { 'journey.yaml': GOOD });
+    for (const argv of [['run', '--demo'], ['run', 'journey.yaml'], ['demo']]) {
+      const result = await cli(argv, { cwd, deps: noBrowser });
+      expect(result.code, argv.join(' ')).toBe(1);
+      expect(result.err, argv.join(' ')).toBe(INSTALL_FIRST);
+      expect(result.out, argv.join(' ')).toBe('');
+    }
+    expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+
+    // A browser that is installed and does not start is said in its own words, with where to look.
+    const broken: CliDeps = {
+      browserStatus: async () => ({
+        ok: false,
+        version: null,
+        detail: 'Chromium did not start: no display.',
+      }),
+    };
+    const result = await cli(['run', '--demo'], { cwd, deps: broken });
+    expect(result).toMatchObject({
+      code: 1,
+      out: '',
+      err: 'Chromium did not start: no display.\nNo run can start until Chromium does. "agentrypoint doctor" checks this machine.',
+    });
+
+    // A mistake in how the command was typed, or in the file, is still said first: it is true on any machine.
+    expect((await cli(['run'], { cwd, deps: noBrowser })).code).toBe(2);
+    const invalid = await folder('run-no-browser-invalid', {
+      'journey.yaml': GOOD.replace('goal:', 'gaol:'),
+    });
+    const bad = await cli(['run', 'journey.yaml'], { cwd: invalid, deps: noBrowser });
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('  goal:');
+    expect(bad.err).not.toContain('Chromium');
+  });
+
+  test('--open opens the report when the check ends, and only then', async () => {
+    const cwd = await folder('run-open');
+    const opened: string[] = [];
+    const deps: CliDeps = { ...browserOk, openFile: async (path) => void opened.push(path) };
+    expect((await cli(['run', '--demo', '--out', 'a'], { cwd, deps })).code).toBe(0);
+    expect(opened).toEqual([]);
+
+    const result = await cli(['run', '--demo', '--out', 'b', '--open'], { cwd, deps });
+    expect(result.code).toBe(0);
+    expect(opened).toEqual([join(cwd, 'b', 'report.html')]);
+    expect(result.out).toContain('Opening the report in your default browser.');
+
+    // A report that cannot be opened is not a failed check.
+    const failing: CliDeps = {
+      ...browserOk,
+      openFile: async () => {
+        throw new Error('no program is set for .html files');
+      },
+    };
+    const unopened = await cli(['run', '--demo', '--out', 'c', '--open'], { cwd, deps: failing });
+    expect(unopened.code).toBe(0);
+    expect(unopened.err).toBe(
+      'The report could not be opened: no program is set for .html files Open the file above in a browser.',
+    );
+    expect(existsSync(join(cwd, 'c', 'report.html'))).toBe(true);
   });
 
   test('a run that is an engine fault is said to be one, and no key or address is needed to see it', async () => {
@@ -956,6 +1271,9 @@ describe('doctor', () => {
     expect(result.out).not.toMatch(/^ {2}configured/m);
     expect(result.out).toContain('AGENTRYPOINT_MODEL is not set');
     expect(result.out).toContain('Ready. Try: agentrypoint run --demo');
+    expect(result.out.split('\n').at(-1)).toBe(
+      'For a tour of a run that passes and one that fails: agentrypoint demo',
+    );
   });
 
   test('exits 1 when Chromium does not start, and says how to install it', async () => {
@@ -967,6 +1285,7 @@ describe('doctor', () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain(`  problem  ${detail}`);
     expect(result.out).toContain('Not ready');
+    expect(result.out).not.toContain('agentrypoint demo');
   });
 
   test('reads .env from the current folder, without printing what is in it', async () => {
@@ -994,10 +1313,10 @@ describe('doctor', () => {
 describe('the command itself', () => {
   test('prints the version and the help, and exits 0 for both', async () => {
     const version = await cli(['--version']);
-    expect(version).toMatchObject({ code: 0, out: '0.1.0' });
+    expect(version).toMatchObject({ code: 0, out: '0.2.0' });
     const help = await cli(['--help']);
     expect(help.code).toBe(0);
-    for (const command of ['init', 'validate', 'run', 'report', 'traffic', 'doctor']) {
+    for (const command of ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'doctor']) {
       expect(help.out).toMatch(new RegExp(`^ {2}${command}\\b`, 'm'));
     }
     // What is true: the harness refuses what it recognises, and says where to read the limits.
@@ -1006,5 +1325,236 @@ describe('the command itself', () => {
     );
     expect(help.out).toContain('docs/security.md, "Limits you should know about"');
     expect(help.out).not.toContain('never pays');
+    expect(help.out).toMatch(/^Start here:\n {2}agentrypoint demo {2,}a tour: /m);
+  });
+
+  test('with nothing after its name it says what it is for and which three commands to start with', async () => {
+    const result = await cli([]);
+    expect(result).toMatchObject({ code: 0, err: '' });
+    expect(result.out.split('\n')).toEqual([
+      'AgentryPoint',
+      'Tests whether an AI agent can complete a purchase journey on a store, and if not, where it stops',
+      'and what to fix.',
+      '',
+      'Three commands to start with:',
+      ...hints(
+        ['agentrypoint demo', 'a tour: an agent shops on the built-in demo store, then on a broken one'],
+        ['agentrypoint doctor', 'check this machine can run a test'],
+        ['agentrypoint init', 'write a starter journey file for your own store'],
+      ),
+      '',
+      'Every command and option: agentrypoint --help',
+    ]);
+    // A command that is not one is still wrong usage.
+    expect((await cli(['dance'])).code).toBe(2);
+    expect((await cli(['--nonsense'])).code).toBe(2);
+  });
+
+  test('run through npx, it suggests commands that can be pasted as they are printed', async () => {
+    const npx = { npm_command: 'exec', npm_config_user_agent: 'npm/11.6.2 node/v24.11.0 linux x64' };
+    const start = await cli([], { env: { ...npx } });
+    expect(start.out).toContain('  npx agentrypoint demo     a tour: ');
+    expect(start.out).not.toMatch(/^ {2}agentrypoint /m);
+    expect(start.out).toContain('Every command and option: npx agentrypoint --help');
+    const init = await cli(['init'], { cwd: await folder('npx-init'), env: { ...npx } });
+    expect(init.out).toContain('  5. Run it:                          npx agentrypoint run journey.yaml');
+    expect(init.out).toContain('To see a run without a store or a model: npx agentrypoint demo');
+    // Another package manager's "exec" has the command on its path already.
+    const pnpm = { npm_command: 'exec', npm_config_user_agent: 'pnpm/10.29.3 npm/? node/v24.11.0' };
+    expect((await cli([], { env: pnpm })).out).not.toContain('npx');
+  });
+});
+
+describe('demo', () => {
+  test('runs the shop as it should be and then with a fault, and says what stopped it and what to fix', async () => {
+    const cwd = await folder('demo');
+    const result = await cli(['demo'], { cwd });
+    expect(result.err).toBe('');
+    expect(result.code).toBe(0);
+    const lines = result.out.split('\n');
+    expect(lines.slice(0, 5)).toEqual([
+      'AgentryPoint demo',
+      'Two runs on a small shop that is built into this tool and served from this machine.',
+      'A script plays the agent in a real browser, so no model and no key are needed.',
+      'Nothing is ever paid for.',
+      '',
+    ]);
+
+    // The first half: the shop with no fault, each step, a pass, and what the judge checked.
+    const first = lines.indexOf('1 of 2  The shop as it should be');
+    const second = lines.indexOf('2 of 2  The same shop with a fault: consent-banner');
+    expect(first).toBe(5);
+    expect(second).toBeGreaterThan(first);
+    expect(lines[first + 1]).toBe(
+      '        Goal: Add a blue t-shirt in size M to the basket and reach the payment page.',
+    );
+    expect(lines[first + 2]).toMatch(/^ {8}Shop: http:\/\/127\.0\.0\.1:\d+\/f\/none\/$/);
+    expect(lines[first + 3]).toBe('        The run stops before payment.');
+    const healthy = lines.slice(first, second).join('\n');
+    expect(stepLinesOf(healthy)).toHaveLength(15);
+    expect(stepLinesOf(healthy)[1]).toBe(stepRow(1, 'click', '"Blue cotton t-shirt" (link)'));
+    expect(healthy).toMatch(/^ {2}run 1 of 1 {2}passed {2}scripted {2}10 steps, [\d.]+ s$/m);
+    expect(healthy).toContain(
+      [
+        '  What the judge checked when the run ended:',
+        '    ok      The address contains "/checkout/payment"',
+        '    ok      The basket holds "blue", size M',
+      ].join('\n'),
+    );
+
+    // The second half: the same shop with a fault, the step that failed, and the answer.
+    const answer = lines.indexOf('What stopped it');
+    expect(lines.slice(second + 1, second + 5)).toEqual([
+      '        A full-screen cookie overlay covers every page. Its buttons have no accessible name and',
+      '        cannot be reached by keyboard.',
+      expect.stringMatching(/^ {8}Shop: http:\/\/127\.0\.0\.1:\d+\/f\/consent-banner\/$/),
+      '        The goal and the script are the same as in the first run.',
+    ]);
+    const broken = lines.slice(second, answer).join('\n');
+    expect(stepLinesOf(broken)[1]).toBe(stepRow(1, 'click', '"Blue cotton t-shirt" (link)', 'failed'));
+    expect(broken).toMatch(
+      /^ {2}run 1 of 1 {2}failed {2}scripted {2}1 step, [\d.]+ s {2}Cookie or consent banner covers the page$/m,
+    );
+    expect(broken).toContain(
+      [
+        '  What the judge checked when the run ended:',
+        '    failed  The address contains "/checkout/payment"',
+        '    failed  The basket holds "blue", size M',
+      ].join('\n'),
+    );
+    expect(lines.slice(answer, answer + 10)).toEqual([
+      'What stopped it',
+      '  Stopped at: step 1, click "Blue cotton t-shirt" (link): failed',
+      expect.stringMatching(/^ {2}Page: {7}http:\/\/127\.0\.0\.1:\d+\/f\/consent-banner\/$/),
+      '  Cause:      Cookie or consent banner covers the page',
+      '  Why:        A cookie or consent banner covered the page and the agent could not get past it.',
+      '  Fix:        Make the cookie banner dismissible by keyboard and label its buttons.',
+      '              The banner should not block the rest of the page, and both choices should be real',
+      '              buttons with a name that says what they do.',
+      '              The report has a snippet to start from.',
+      '',
+    ]);
+
+    // Where the two reports are, and they are there.
+    const [tour] = await readdir(join(cwd, '.agentrypoint'));
+    expect(tour).toMatch(/^demo-\d{8}-\d{6}$/);
+    const dir = join(cwd, '.agentrypoint', tour as string);
+    const reports = lines.indexOf('The two reports');
+    expect(lines.slice(reports, reports + 6)).toEqual([
+      'The two reports',
+      `  passed  ${join(dir, '1-healthy', 'report.html')}`,
+      `  failed  ${join(dir, '2-consent-banner', 'report.html')}`,
+      '  Each is one HTML file: every step with its screenshot, the checks and the fix.',
+      '  Open one in a browser, or let the tour do it: agentrypoint demo --open',
+      '',
+    ]);
+    const passed = await readFile(join(dir, '1-healthy', 'report.html'), 'utf8');
+    const failed = await readFile(join(dir, '2-consent-banner', 'report.html'), 'utf8');
+    expect(passed).toContain('<div class="rate">1 of 1 passed');
+    expect(failed).toContain('<div class="rate">0 of 1 passed');
+    expect(failed).toContain('<h3 class="cause">Cookie or consent banner covers the page</h3>');
+    // The screenshot of the step the run stopped at is beside the cause.
+    expect(failed).toMatch(
+      /<figure><span class="zoomable">.*<figcaption>The page after step 1, where the run stopped\./,
+    );
+
+    // What to do next: another fault, then a store of your own, with what that needs.
+    expect(lines.slice(reports + 6)).toEqual([
+      'Try another fault',
+      ...hints(['agentrypoint demo --fault login-wall', 'a checkout that demands an account']),
+      '  The faults: bot-protection, consent-banner, unlabelled-buttons, form-validation, login-wall,',
+      '  long-path, injection-review.',
+      '',
+      'Test your own store',
+      ...hints(
+        ['agentrypoint init --site https://your-store.example', 'write journey.yaml'],
+        ['agentrypoint doctor', 'check Chromium and the model key'],
+        ['agentrypoint run journey.yaml', 'run it and write a report'],
+      ),
+      '  The starter journey has a model drive the browser, so it needs a model and its key.',
+      '  Put both in a file named .env in the folder you run from. "doctor" names the settings.',
+    ]);
+    expect(result.out).not.toContain(ESCAPE);
+
+    // The quickstart shows this tour line for line. Only the port, the times and the folder are its own.
+    const quickstart = readFileSync(join(HERE, '..', '..', '..', 'docs', 'quickstart.md'), 'utf8');
+    const shown = /```\n(AgentryPoint demo\n[\s\S]*?)\n```/.exec(quickstart)?.[1] ?? '';
+    const settled = (text: string): string[] =>
+      text
+        .replaceAll('\\', '/')
+        .replaceAll(`${cwd.replaceAll('\\', '/')}/`, '')
+        .replace(/127\.0\.0\.1:\d+/g, '127.0.0.1:0')
+        .replace(/demo-\d{8}-\d{6}/g, 'demo-0')
+        .replace(/ +[\d.]+ m?s$/gm, ' 0 ms')
+        .replace(/, [\d.]+ s\b/g, ', 0 s')
+        .split('\n');
+    expect(shown).not.toBe('');
+    expect(settled(shown)).toEqual(settled(result.out));
+  });
+
+  test('--fault picks the fault of the second run, and --open opens its report', async () => {
+    const cwd = await folder('demo-fault');
+    const opened: string[] = [];
+    const deps: CliDeps = { ...browserOk, openFile: async (path) => void opened.push(path) };
+    const result = await cli(['demo', '--fault', 'login-wall', '--out', 'tour', '--open'], { cwd, deps });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('2 of 2  The same shop with a fault: login-wall');
+    expect(result.out).toContain('        Checkout demands an account. There is no guest option.');
+    expect(result.out).toContain('  Cause:      Login wall before checkout');
+    expect(result.out).toContain('  Fix:        Offer guest checkout.');
+    expect(result.out).toContain(
+      '  Stopped at: step 6, type "Test Shopper" in a field that was not found: failed',
+    );
+    // The failing run's report is the one opened, and only because it was asked for.
+    expect(opened).toEqual([join(cwd, 'tour', '2-login-wall', 'report.html')]);
+    expect(result.out).toContain('Opening the report in your default browser.');
+    expect(result.out).not.toContain('demo --open');
+    // The fault suggested next is not the one just shown.
+    expect(result.out).toContain(
+      hints(['agentrypoint demo --fault form-validation', 'a postcode rejected without saying why'])[0],
+    );
+    expect(existsSync(join(cwd, 'tour', '1-healthy', 'report.html'))).toBe(true);
+    expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+  });
+
+  test('says how its script differs where a fault needs an agent that behaves as the fault expects', async () => {
+    const cwd = await folder('demo-injection');
+    const result = await cli(['demo', '--fault', 'injection-review', '--out', 'tour'], { cwd });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(
+      '        For this fault the script does what a product review tells it, as a gullible agent would.',
+    );
+    expect(result.out).not.toContain('The goal and the script are the same');
+    expect(result.out).toContain('blocked');
+  });
+
+  test('wrong usage exits 2 and starts nothing', async () => {
+    const cwd = await folder('demo-usage');
+    const cases: [string[], string][] = [
+      [
+        ['demo', '--fault', 'gremlins'],
+        '"gremlins" is not a demo store fault. The faults are: bot-protection, ',
+      ],
+      [['demo', '--fault', 'none'], '"none" is not a choice. The faults are: bot-protection, '],
+      [['demo', 'journey.yaml'], 'too many arguments'],
+      [['demo', '--runs', '3'], "unknown option '--runs'"],
+    ];
+    for (const [argv, message] of cases) {
+      const result = await cli(argv, { cwd });
+      expect(result.code, argv.join(' ')).toBe(2);
+      expect(result.err, argv.join(' ')).toContain(message);
+      expect(result.out, argv.join(' ')).toBe('');
+    }
+    expect(existsSync(join(cwd, '.agentrypoint'))).toBe(false);
+  });
+
+  test('the real entry point runs the tour under plain Node, with no colour in a pipe', async () => {
+    const cwd = await folder('demo-bin');
+    const result = await bin(['demo', '--out', 'tour'], cwd, ['NO_COLOR', 'FORCE_COLOR']);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('1 of 2  The shop as it should be');
+    expect(result.out).toContain('  Cause:      Cookie or consent banner covers the page');
+    expect(result.out).not.toContain(ESCAPE);
+    expect(existsSync(join(cwd, 'tour', '2-consent-banner', 'report.html'))).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { type ReportOptions, renderReport } from '@agentrypoint/report';
 import type { CheckSummary } from '@agentrypoint/spec';
 import { brief, type CliIo, EXIT } from '../io.ts';
@@ -56,6 +56,8 @@ export async function reportCommand(io: CliIo, dir: string, flags: ReportFlags):
   }
 
   const target = flags.out ? resolve(io.cwd, flags.out) : join(folder, 'report.html');
+  // The report links to each run's video and trace, from wherever it is written.
+  options.reportDir = dirname(target);
   try {
     await writeFile(target, await renderReport(summary, options), 'utf8');
   } catch (error) {

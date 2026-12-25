@@ -3,9 +3,8 @@
 What a result from AgentryPoint measures, how it is reached, and what it does not measure. Anyone
 who is shown a result, a store's owner or an agency's client, can hold it against this page.
 
-Version 1 describes the engine at release 0.1.0 together with what its
-[changelog](../CHANGELOG.md) lists as unreleased. A copy installed from release 0.1.0 does not have
-the unreleased parts. The pages this one links to give the detail.
+Version 1 describes the engine at release 0.2.0. The [changelog](../CHANGELOG.md) lists what has
+changed since, and the pages this one links to give the detail.
 
 ## What is run
 

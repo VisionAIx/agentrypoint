@@ -6,8 +6,9 @@ import {
   SANDBOX_REPORT_FILE,
   type SandboxReport,
 } from '@agentrypoint/sandbox';
-import { brief, type CliIo, EXIT, loadEnvironment, stamp } from '../io.ts';
+import { brief, type CliDeps, type CliIo, EXIT, loadEnvironment, stamp } from '../io.ts';
 import { loadFile } from '../journey-file.ts';
+import { chromiumReady } from '../preflight.ts';
 
 export interface SandboxFlags {
   agent?: string;
@@ -19,7 +20,12 @@ export interface SandboxFlags {
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** `agentrypoint sandbox <file>`: place one test order on a store that declares itself a test store. */
-export async function sandboxCommand(io: CliIo, file: string, flags: SandboxFlags): Promise<number> {
+export async function sandboxCommand(
+  io: CliIo,
+  deps: CliDeps,
+  file: string,
+  flags: SandboxFlags,
+): Promise<number> {
   const loaded = await loadFile(io, file, parseSandboxFile, 'sandbox');
   if (!loaded) return EXIT.FAILED;
   const { journey } = loaded;
@@ -29,6 +35,7 @@ export async function sandboxCommand(io: CliIo, file: string, flags: SandboxFlag
     io.err(`--agent must be the number of an agent in the file: ${numbers}.`);
     return EXIT.USAGE;
   }
+  if (!(await chromiumReady(io, deps))) return EXIT.FAILED;
 
   const env = loadEnvironment(io);
   const outDir = resolve(io.cwd, flags.out ?? join('.agentrypoint', `${journey.name}-${stamp(new Date())}`));
