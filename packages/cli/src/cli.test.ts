@@ -1503,7 +1503,7 @@ describe('demo', () => {
     expect(result.out).toContain('  Cause:      Login wall before checkout');
     expect(result.out).toContain('  Fix:        Offer guest checkout.');
     expect(result.out).toContain(
-      '  Stopped at: step 6, type "Test Shopper" in a field that was not found: failed',
+      '  Stopped at: step 6, type hidden text in a field that was not found: failed',
     );
     // The failing run's report is the one opened, and only because it was asked for.
     expect(opened).toEqual([join(cwd, 'tour', '2-login-wall', 'report.html')]);

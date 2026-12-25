@@ -2,7 +2,7 @@
  * The lines printed while runs are in flight: one for each step as it happens, and one for each
  * run when it ends. Everything a page could have written is made safe to print first.
  */
-import { FAILURE_CAUSES, type RunResult, type StepRecord } from '@agentrypoint/spec';
+import { FAILURE_CAUSES, HIDDEN_TEXT, type RunResult, type StepRecord } from '@agentrypoint/spec';
 import { clip, type Paint, printable, wrap } from './terminal.ts';
 
 /** The control a step was done to, as the agent was shown it. One with no accessible name has none. */
@@ -24,7 +24,9 @@ export function stepWords(step: StepRecord): { verb: string; what: string } {
       return { verb: 'click', what: control(step, 'an element that was not found') };
     case 'type': {
       const field = control(step, 'a field that was not found');
-      const typed = `"${clip(printable(action.text), 28)}" in ${field}`;
+      // Text the record does not hold: a password, a code, a card, or a field never looked at.
+      const text = action.text === HIDDEN_TEXT ? 'hidden text' : `"${clip(printable(action.text), 28)}"`;
+      const typed = `${text} in ${field}`;
       return { verb: 'type', what: action.submit ? `${typed}, then submit` : typed };
     }
     case 'select': {

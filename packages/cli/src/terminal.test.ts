@@ -213,6 +213,16 @@ describe('the lines of a run', () => {
         target: { ref: 'e2', role: 'searchbox', name: 'Search' },
       }),
     ).toBe('type "shirt" in "Search" (searchbox), then submit');
+    // Text the record left out is said to be hidden, and is not shown as if it had been typed.
+    expect(
+      words({
+        action: { type: 'type', ref: 'e4', text: '(hidden)' },
+        target: { ref: 'e4', role: 'textbox', name: 'Password' },
+      }),
+    ).toBe('type hidden text in "Password" (textbox)');
+    expect(words({ action: { type: 'type', ref: '', text: '(hidden)' }, target: undefined })).toBe(
+      'type hidden text in a field that was not found',
+    );
     expect(
       words({
         action: { type: 'select', ref: 'e3', value: 'M' },

@@ -13,6 +13,7 @@ import {
   type FailureCause,
   FIDELITY_LABELS,
   type Finding,
+  HIDDEN_TEXT,
   type Money,
   passRateText,
   type RunResult,
@@ -191,7 +192,8 @@ export function describeAction(step: StepRecord): string {
     case 'click':
       return `Click ${at(a.ref, 'an element that was not found')}`;
     case 'type':
-      return `Type "${a.text}" into ${at(a.ref, 'a field that was not found')}${a.submit ? ' and submit' : ''}`;
+      // Text the record does not hold: a password, a code, a card, or a field never looked at.
+      return `Type ${a.text === HIDDEN_TEXT ? 'hidden text' : `"${a.text}"`} into ${at(a.ref, 'a field that was not found')}${a.submit ? ' and submit' : ''}`;
     case 'select':
       return `Choose "${a.value}" in ${at(a.ref, 'a choice that was not found')}`;
     case 'scroll':

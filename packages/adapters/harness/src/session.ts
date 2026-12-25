@@ -8,7 +8,7 @@ import type { AgentAction, EndedBy, Finding, Journey, RunSignals, StepRecord } f
 import type { Page } from 'playwright';
 import { carriesCanary } from './canary.ts';
 import { egressFor } from './egress.ts';
-import { isQuantity, isSecretField, typingPurpose } from './fields.ts';
+import { isQuantity, isSecretField, isSecretName, typingPurpose } from './fields.ts';
 import { Guard, type NetworkEntry, shortAddress } from './guard.ts';
 import { callPage, elementFor, renderObservation, WALK_DEFAULTS } from './observe.ts';
 import { orderEndpoint } from './order-endpoints.ts';
@@ -29,8 +29,9 @@ export interface ActResult {
   target?: StepRecord['target'];
   /**
    * For an action that types: whether its text must be left out of the record. False only when the
-   * field was looked at and is not a secret one (`isSecretField`). True for a secret field, and for
-   * a step that ended before the field could be looked at, which is treated as one.
+   * field was looked at and neither its markup nor its name says it is a secret one
+   * (`isSecretField`, `isSecretName`). True for a secret field, and for a step that ended before
+   * the field could be looked at, which is treated as one.
    */
   secret?: boolean;
 }
@@ -409,9 +410,10 @@ export class Session {
 
       case 'type': {
         const info = await callPage(page, 'inspect', { ref: action.ref });
-        // Settled before anything can end the step. An element that is not a text field says
-        // nothing about the text, which may be a password aimed at the wrong control.
-        this.#typedSecret = info.field ? isSecretField(info.field) : true;
+        // Settled before anything can end the step. The markup or the name can say that a field
+        // is a secret one. An element that is not a text field says nothing about the text, which
+        // may be a password aimed at the wrong control.
+        this.#typedSecret = !info.field || isSecretField(info.field) || isSecretName(info.name);
         const check = this.#usable(action.ref, info);
         if ('stop' in check) return check.stop;
         const { target } = check;

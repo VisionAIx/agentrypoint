@@ -53,6 +53,12 @@ export interface Observation {
   text: string;
 }
 
+/**
+ * What a step's record holds in place of typed text that was not recorded: text for a password,
+ * a one-time code or a card field, and text whose field was never looked at.
+ */
+export const HIDDEN_TEXT = '(hidden)';
+
 export interface StepRecord {
   index: number;
   /** ISO 8601 time the step started. */

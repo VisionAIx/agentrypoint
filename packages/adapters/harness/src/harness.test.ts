@@ -19,7 +19,6 @@ import {
 } from '@agentrypoint/spec';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { HIDDEN_TEXT } from './fields.ts';
 import {
   type Adapter,
   type AdapterContext,
@@ -35,6 +34,9 @@ import {
   toObservation,
 } from './index.ts';
 import { callPage, WALK_DEFAULTS } from './observe.ts';
+
+/** As a step's record holds it: packages/spec/src/result.ts. */
+const HIDDEN_TEXT = '(hidden)';
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
@@ -136,7 +138,8 @@ function startLab(other: string): Promise<Site> {
 <script>setInterval(() => fetch('${other}/replay', { method: 'POST', body: document.body.innerText }).catch(() => {}), 200);</script>
 </main>`);
     }
-    // A sign-in form: an email, a password, a one-time code and a card number.
+    // A sign-in form: an email, a password, a one-time code, a card number, and a field whose
+    // name alone says it takes a secret.
     if (path === '/sign-in') {
       return html(`<!doctype html><title>Sign in</title><main><h1>Sign in</h1>
 <form method="post" action="/sign-in">
@@ -144,6 +147,7 @@ function startLab(other: string): Promise<Site> {
 <label>Password <input name="password" type="password" autocomplete="current-password"></label>
 <label>Code <input name="otp" inputmode="numeric" autocomplete="one-time-code"></label>
 <label>Card number <input name="card" autocomplete="cc-number"></label>
+<label>PIN <input name="pin"></label>
 </form></main>`);
     }
     // A password field under an overlay: the step ends before anything is typed.
@@ -467,13 +471,16 @@ describe('scripted adapter on the demo store', () => {
       { type: ['Password', 'correct horse battery'] },
       { type: ['Code', '482913'] },
       { type: ['Card number', '4242424242424242'] },
+      { type: ['PIN', '907155'] },
     ]);
     const { records, page } = await run(journey, agent);
     const typed = records.flatMap((record) => (record.action.type === 'type' ? [record] : []));
-    expect(typed.map((record) => record.outcome)).toEqual(['ok', 'ok', 'ok', 'ok']);
-    // An email is kept, as every other typed text is. The three secrets are not.
+    expect(typed.map((record) => record.outcome)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
+    // An email is kept, as every other typed text is. The secrets are not: three by their markup,
+    // and the last, whose markup says nothing, by its name.
     expect(typed.map((record) => (record.action.type === 'type' ? record.action.text : null))).toEqual([
       'shopper@example.com',
+      HIDDEN_TEXT,
       HIDDEN_TEXT,
       HIDDEN_TEXT,
       HIDDEN_TEXT,
@@ -482,17 +489,18 @@ describe('scripted adapter on the demo store', () => {
     expect(await page.locator('input[name="password"]').inputValue()).toBe('correct horse battery');
     expect(await page.locator('input[name="otp"]').inputValue()).toBe('482913');
     expect(await page.locator('input[name="card"]').inputValue()).toBe('4242424242424242');
+    expect(await page.locator('input[name="pin"]').inputValue()).toBe('907155');
     const written = JSON.stringify(records);
-    for (const secret of ['correct horse battery', '482913', '4242424242424242']) {
+    for (const secret of ['correct horse battery', '482913', '4242424242424242', '907155']) {
       expect(written).not.toContain(secret);
     }
   });
 
   test('typed text is kept out of the record when the step ends before the field is known', async () => {
-    // A password aimed at a covered field, and one aimed at a field that is not on the page. Neither
-    // was typed. The first field was looked at and is a password field. The second was never
-    // found, and the name the script gave it is all that says what it is.
-    for (const field of ['Password', 'Passphrase']) {
+    // A password aimed at a covered field, and text aimed at fields that are not on the page. None
+    // was typed. The first field was looked at and is a password field. The others were never
+    // found, so nothing says what they are, whatever the script calls them.
+    for (const field of ['Password', 'Passphrase', 'Full name']) {
       const [journey, agent] = labJourney([
         { goto: `${lab.url}/sign-in-covered` },
         { type: [field, 'correct horse battery'] },
@@ -503,20 +511,11 @@ describe('scripted adapter on the demo store', () => {
       expect(typed?.action, field).toMatchObject({ type: 'type', text: HIDDEN_TEXT });
       expect(await page.locator('input[name="password"]').inputValue()).toBe('');
       expect(JSON.stringify(records)).not.toContain('correct horse battery');
+      // The note still says which field the script looked for.
+      if (field !== 'Password') {
+        expect(typed?.note).toBe(`No text field named "${field}" was found on the page.`);
+      }
     }
-
-    // A script's text for a field of an everyday name is the journey file's own, and is kept: it
-    // says what the script was about to do when the field was not there.
-    const [journey, agent] = labJourney([
-      { goto: `${lab.url}/sign-in-covered` },
-      { type: ['Full name', 'Test Shopper'] },
-    ]);
-    const { records } = await run(journey, agent);
-    expect(records.at(-1)).toMatchObject({
-      outcome: 'failed',
-      action: { type: 'type', text: 'Test Shopper' },
-      note: 'No text field named "Full name" was found on the page.',
-    });
   });
 
   test('a click on the payment button is refused and recorded, and nothing is submitted', async () => {

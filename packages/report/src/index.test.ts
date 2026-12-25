@@ -6,7 +6,7 @@ import { type CheckSummary, type Fix, type RunResult, summarise } from '@agentry
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fiveRuns, journey, makeRun } from './fixture.ts';
 import { esc } from './html.ts';
-import { renderReport } from './index.ts';
+import { describeAction, renderReport } from './index.ts';
 
 let dir: string;
 beforeEach(async () => {
@@ -50,6 +50,17 @@ describe('renderReport', () => {
     expect(html).not.toContain(evil);
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).not.toMatch(/<img src=x/);
+  });
+
+  it('says that typed text was hidden, and does not show the marker as if it had been typed', () => {
+    const step = makeRun().steps[0]!;
+    const password = { ref: 'e4', role: 'textbox', name: 'Password' };
+    expect(
+      describeAction({ ...step, action: { type: 'type', ref: 'e4', text: '(hidden)' }, target: password }),
+    ).toBe('Type hidden text into "Password" (textbox)');
+    expect(
+      describeAction({ ...step, action: { type: 'type', ref: 'e4', text: 'TE5 7ER' }, target: password }),
+    ).toBe('Type "TE5 7ER" into "Password" (textbox)');
   });
 
   it('shows markup as text where a summary made elsewhere holds it in place of a fixed word or a number', async () => {

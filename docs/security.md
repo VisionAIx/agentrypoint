@@ -449,15 +449,14 @@ and recorded and the third must work.
   account, never a real customer's. What is typed into a password field is never included in what
   the model is shown.
 - **A typed password, one-time code or card is not recorded.** When the agent types into a field of
-  type `password`, or one whose `autocomplete` names a password, a one-time code, or a card's
-  number, expiry or security code, the text is entered on the page and the step is recorded with
-  `(hidden)` in its place: in `result.json`, in `trace.json`, in the report and in the lines the
-  command prints. The same is done when a step ends before the field could be looked at: a covered
-  field, an element that is not a text field. When a script names a field that is not on the page,
-  there is no field to look at, and the text is left out if the name speaks of a password, a code
-  or a card. A field that does not say what it is for is not recognised, and a screenshot or a
-  video shows whatever the page shows. Text typed into any other field, such as a search or a
-  name, is recorded as typed.
+  type `password`, one whose `autocomplete` names a password, a one-time code, or a card's number,
+  expiry or security code, or one whose name speaks of any of these, the text is entered on the
+  page and the step is recorded with `(hidden)` in its place: in `result.json`, in `trace.json`,
+  in the report and in the lines the command prints. The same is done when a step ends before a
+  field could be looked at: no field of that name, a covered field, an element that is not a text
+  field. A field that says nothing about what it is for, in its markup or its name, is not
+  recognised, and a screenshot or a video shows whatever the page shows. Text typed into any other
+  field, such as a search or a name, is recorded as typed.
 - **Keys live in the environment.** A model key is read from the environment or from `.env` and is
   sent only to its provider. It is never written to a result, a trace or a report. That does not
   rest on error messages being careful: before a result, a trace or an event leaves a run, the value

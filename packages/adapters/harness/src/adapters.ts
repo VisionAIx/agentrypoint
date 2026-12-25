@@ -3,22 +3,23 @@
  * which replays a fixed list of actions. Both act through the same session, so the safety rules
  * and the evidence are identical. The rest are named in the journey format and not built yet.
  */
-import type {
-  AgentAction,
-  EndedBy,
-  Fidelity,
-  Finding,
-  HarnessId,
-  Journey,
-  ModelClient,
-  ModelMessage,
-  ModelResponse,
-  RunResult,
-  RunSignals,
-  ScriptedAction,
-  StepRecord,
+import {
+  type AgentAction,
+  type EndedBy,
+  type Fidelity,
+  type Finding,
+  type HarnessId,
+  HIDDEN_TEXT,
+  type Journey,
+  type ModelClient,
+  type ModelMessage,
+  type ModelResponse,
+  type RunResult,
+  type RunSignals,
+  type ScriptedAction,
+  type StepRecord,
 } from '@agentrypoint/spec';
-import { HIDDEN_TEXT, isSecretName } from './fields.ts';
+import { isSecretName } from './fields.ts';
 import type { NetworkEntry } from './guard.ts';
 import { renderObservation } from './observe.ts';
 import type { RawObservation } from './page-library.ts';
@@ -35,11 +36,8 @@ interface Decision {
   tokensOut: number;
   /** No usable action came out: the step is recorded as failed and nothing is done on the page. */
   problem?: string;
-  /**
-   * With `problem`, for an action that types: false when its text may be recorded although no
-   * field was looked at. Left out, the text is not recorded.
-   */
-  secret?: boolean;
+  /** For an action that types: its text is not recorded, whatever the field turns out to be. */
+  secret?: true;
   /** End the run without acting. */
   end?: Ending;
 }
@@ -106,10 +104,8 @@ abstract class BrowserAdapter implements Adapter {
     } else {
       decision = await this.decide(seen, index);
       const { action } = decision;
-      if (decision.problem !== undefined) {
-        result = { outcome: 'failed', note: decision.problem };
-        if (decision.secret !== undefined) result.secret = decision.secret;
-      } else result = await session.act(action);
+      if (decision.problem !== undefined) result = { outcome: 'failed', note: decision.problem };
+      else result = await session.act(action);
 
       if (decision.end) done = decision.end;
       else if (action.type === 'finish') {
@@ -130,12 +126,13 @@ abstract class BrowserAdapter implements Adapter {
       }
     }
 
-    // Typed text is recorded only when something said it is not a secret: the session looked at
-    // the field and found it is not a password, a one-time code or a card field, or a script
-    // looked for a field by a name that speaks of none of them. Otherwise the record, and with it
-    // the result, the trace and every line printed from them, leaves the text out.
+    // Typed text is recorded only when the session looked at the field and found that neither its
+    // markup nor its name speaks of a password, a one-time code or a card, and the script, if
+    // there is one, did not look for it by such a name. Otherwise the record, and with it the
+    // result, the trace and every line printed from them, leaves the text out. That covers a step
+    // that never reached a field: none of that name, a reply that could not be acted on.
     const recorded: AgentAction =
-      decision.action.type === 'type' && result.secret !== false
+      decision.action.type === 'type' && (decision.secret === true || result.secret !== false)
         ? { ...decision.action, text: HIDDEN_TEXT }
         : decision.action;
     const record: StepRecord = {
@@ -213,10 +210,12 @@ class ScriptedAdapter extends BrowserAdapter {
       const action: AgentAction = { type: 'type', ref: '', text };
       if (next.submit) action.submit = true;
       const found = await session.find({ name, want: 'field' });
-      // No field to look at. The text is the journey file's own, and the name the file gives the
-      // field is what says whether it is a secret.
-      if (!found) return { ...missing(action, name, 'text field'), secret: isSecretName(name) };
-      return { action: { ...action, ref: found.ref }, ...none };
+      // With no field to look at, the text is not recorded: the note names the field.
+      if (!found) return missing(action, name, 'text field');
+      // The name the file gives the field counts too, whatever the page calls the one it found.
+      const decision: Decision = { action: { ...action, ref: found.ref }, ...none };
+      if (isSecretName(name)) decision.secret = true;
+      return decision;
     }
     if ('select' in next) {
       const [name, value] = next.select;

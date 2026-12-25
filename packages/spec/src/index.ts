@@ -34,6 +34,7 @@ export {
   type Fidelity,
   type Finding,
   type Fix,
+  HIDDEN_TEXT,
   type Money,
   type Observation,
   type PageElement,
