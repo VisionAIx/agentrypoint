@@ -36,7 +36,7 @@ export interface ReportOptions {
 }
 
 export const CONTENT_SECURITY_POLICY =
-  "default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'none'";
+  "default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; base-uri 'none'";
 
 const DEFAULT_ACCENT = '#176B5B';
 
@@ -256,8 +256,12 @@ function stepTone(outcome: StepRecord['outcome']): Tone {
   return outcome === 'ok' ? 'pass' : outcome === 'blocked' ? 'warn' : 'fail';
 }
 
+/**
+ * A step's outcome as a chip. The report is also written from a `summary.json` that somebody else
+ * may have made, so the word is escaped like every other value read from it.
+ */
 function stepChip(outcome: StepRecord['outcome']): string {
-  return `<span class="chip ${stepTone(outcome)}">${outcome}</span>`;
+  return `<span class="chip ${stepTone(outcome)}">${esc(outcome)}</span>`;
 }
 
 function number(n: number): string {

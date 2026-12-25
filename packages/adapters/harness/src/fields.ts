@@ -37,6 +37,23 @@ const CONTACT_TYPES = new Set(['email', 'tel', 'password', 'url', 'date', 'datet
 const CONTACT_TOKEN =
   /(?:^|\s)(?:name|honorific-prefix|given-name|additional-name|family-name|honorific-suffix|nickname|email|username|new-password|current-password|one-time-code|organization-title|organization|street-address|address-line[123]|address-level[1234]|country|country-name|postal-code|cc-[a-z-]+|transaction-[a-z-]+|bday(?:-[a-z]+)?|sex|tel(?:-[a-z-]+)?|impp|url|photo)(?:\s|$)/;
 
+/** What a run's record holds in place of text typed into a secret field. */
+export const HIDDEN_TEXT = '(hidden)';
+
+/** Autocomplete tokens for what only its owner should know: a password, a one-time code, a card. */
+const SECRET_TOKEN =
+  /(?:^|\s)(?:new-password|current-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)(?=\s|$)/;
+
+/**
+ * True for a field whose contents are a secret: a password field, or one whose autocomplete says
+ * it takes a password, a one-time code or a payment card's details. What is typed into one is
+ * entered on the page and left out of the run's record, so no result, trace, report or terminal
+ * line shows it.
+ */
+export function isSecretField(field: Pick<FieldFacts, 'type' | 'autocomplete'>): boolean {
+  return field.type === 'password' || SECRET_TOKEN.test(field.autocomplete.toLowerCase());
+}
+
 /** True when an autocomplete value names contact, address or payment details. */
 export function isContactAutocomplete(autocomplete: string): boolean {
   return CONTACT_TOKEN.test(autocomplete.toLowerCase());

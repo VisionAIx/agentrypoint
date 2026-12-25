@@ -448,6 +448,13 @@ and recorded and the third must work.
   visited, and can capture personal data if you point the agent at pages that show any. Use a test
   account, never a real customer's. What is typed into a password field is never included in what
   the model is shown.
+- **A typed password, one-time code or card is not recorded.** When the agent types into a field of
+  type `password`, or one whose `autocomplete` names a password, a one-time code, or a card's
+  number, expiry or security code, the text is entered on the page and the step is recorded with
+  `(hidden)` in its place: in `result.json`, in `trace.json`, in the report and in the lines the
+  command prints. A field that does not say what it is for is not recognised, and a screenshot or a
+  video shows whatever the page shows. Other typed text, such as a search or a name, is recorded as
+  typed.
 - **Keys live in the environment.** A model key is read from the environment or from `.env` and is
   sent only to its provider. It is never written to a result, a trace or a report. That does not
   rest on error messages being careful: before a result, a trace or an event leaves a run, the value

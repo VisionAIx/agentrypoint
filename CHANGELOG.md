@@ -167,6 +167,22 @@ the journey file format or the command's options; this page will say so.
   built the same way, took up to a minute to read. Both now take time in proportion to their length.
 - **`&amp;lt;` in a product name was read as `<`.** It is now read as `&lt;`, which is what it says.
 
+### Security
+
+- **What is typed into a password, a one-time code or a card field is left out of the record.** The
+  text is entered on the page as before. The step in `result.json` and `trace.json`, the report and
+  the lines the command prints hold `(hidden)` in its place. A field counts when it is of type
+  `password`, or when its `autocomplete` names a password, a one-time code, or a card's number,
+  expiry or security code. Other typed text is recorded as it was.
+- **The report shows a step's outcome as text.** `agentrypoint report <dir>` reads a `summary.json`,
+  and one made by somebody else could put markup where the outcome of a step belongs. It is now
+  escaped like every other value, and the report's content security policy also refuses forms and
+  a base address.
+- **`--open` starts the system's own program.** On Windows and macOS the program that opens the
+  report is named by its full path, so a file of the same name in the folder a check is run from is
+  not started in its place. It starts in a system folder, and without the model keys and other
+  secrets of the environment the command was run in.
+
 ## 0.1.0 - 2026-12-23
 
 The first public release.

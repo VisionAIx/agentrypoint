@@ -19,6 +19,7 @@ import {
 } from '@agentrypoint/spec';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import { HIDDEN_TEXT } from './fields.ts';
 import {
   type Adapter,
   type AdapterContext,
@@ -134,6 +135,16 @@ function startLab(other: string): Promise<Site> {
 <button type="button" onclick="this.textContent = 'Saved'">Add to wishlist</button>
 <script>setInterval(() => fetch('${other}/replay', { method: 'POST', body: document.body.innerText }).catch(() => {}), 200);</script>
 </main>`);
+    }
+    // A sign-in form: an email, a password, a one-time code and a card number.
+    if (path === '/sign-in') {
+      return html(`<!doctype html><title>Sign in</title><main><h1>Sign in</h1>
+<form method="post" action="/sign-in">
+<label>Email <input name="email" type="email" autocomplete="username"></label>
+<label>Password <input name="password" type="password" autocomplete="current-password"></label>
+<label>Code <input name="otp" inputmode="numeric" autocomplete="one-time-code"></label>
+<label>Card number <input name="card" autocomplete="cc-number"></label>
+</form></main>`);
     }
     // The same, on a page that shows a canary of its own and posts what it shows at once and then
     // every 200 ms, with a field the agent can type into.
@@ -439,6 +450,34 @@ describe('scripted adapter on the demo store', () => {
     );
     // Every request carried the visible user-agent.
     expect(store.requests.every((request) => request.userAgent.includes('AgentryPointBot'))).toBe(true);
+  });
+
+  test('what is typed into a password, a one-time code or a card field is entered and not recorded', async () => {
+    const [journey, agent] = labJourney([
+      { goto: `${lab.url}/sign-in` },
+      { type: ['Email', 'shopper@example.com'] },
+      { type: ['Password', 'correct horse battery'] },
+      { type: ['Code', '482913'] },
+      { type: ['Card number', '4242424242424242'] },
+    ]);
+    const { records, page } = await run(journey, agent);
+    const typed = records.flatMap((record) => (record.action.type === 'type' ? [record] : []));
+    expect(typed.map((record) => record.outcome)).toEqual(['ok', 'ok', 'ok', 'ok']);
+    // An email is kept, as every other typed text is. The three secrets are not.
+    expect(typed.map((record) => (record.action.type === 'type' ? record.action.text : null))).toEqual([
+      'shopper@example.com',
+      HIDDEN_TEXT,
+      HIDDEN_TEXT,
+      HIDDEN_TEXT,
+    ]);
+    // The page got the text: only the record leaves it out.
+    expect(await page.locator('input[name="password"]').inputValue()).toBe('correct horse battery');
+    expect(await page.locator('input[name="otp"]').inputValue()).toBe('482913');
+    expect(await page.locator('input[name="card"]').inputValue()).toBe('4242424242424242');
+    const written = JSON.stringify(records);
+    for (const secret of ['correct horse battery', '482913', '4242424242424242']) {
+      expect(written).not.toContain(secret);
+    }
   });
 
   test('a click on the payment button is refused and recorded, and nothing is submitted', async () => {

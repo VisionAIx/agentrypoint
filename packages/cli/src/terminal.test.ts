@@ -6,7 +6,7 @@ import type { RunResult, StepRecord } from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
 import type { CliIo } from './io.ts';
 import { placeOf, runLine, stepLines, stepWords } from './live.ts';
-import { openerFor } from './open.ts';
+import { openerEnv, openerFolder, openerFor } from './open.ts';
 import {
   clip,
   commandName,
@@ -356,14 +356,44 @@ describe('small things', () => {
 
   test('a report is opened by the program this machine uses, with the path as one argument', () => {
     const path = 'C:\\checks\\a & b\\report.html';
-    expect(openerFor('win32', path)).toEqual({ command: 'explorer.exe', args: [path] });
+    expect(openerFor('win32', path, { SystemRoot: 'C:\\Windows' })).toEqual({
+      command: 'C:\\Windows\\explorer.exe',
+      args: [path],
+    });
     expect(openerFor('darwin', '/tmp/a b/report.html')).toEqual({
-      command: 'open',
+      command: '/usr/bin/open',
       args: ['/tmp/a b/report.html'],
     });
     expect(openerFor('linux', '/tmp/report.html')).toEqual({
       command: 'xdg-open',
       args: ['/tmp/report.html'],
     });
+  });
+
+  test('on Windows the program is named in full, so one of the same name in the folder is not run', () => {
+    // Windows looks in the folder a command was started from before it looks along PATH.
+    for (const env of [{ SystemRoot: 'D:\\WINNT' }, { windir: 'D:\\WINNT' }]) {
+      expect(openerFor('win32', 'report.html', env).command).toBe('D:\\WINNT\\explorer.exe');
+    }
+    expect(openerFor('win32', 'report.html', {}).command).toBe('C:\\Windows\\explorer.exe');
+    expect(openerFolder('win32', { SystemRoot: 'D:\\WINNT' })).toBe('D:\\WINNT');
+    expect(openerFolder('linux', {})).toBe('/');
+    expect(openerFolder('darwin', {})).toBe('/');
+  });
+
+  test('the program that opens a report is given no key, no token and none of the command’s settings', () => {
+    const env = {
+      PATH: '/usr/bin',
+      HOME: '/home/someone',
+      DISPLAY: ':0',
+      ANTHROPIC_API_KEY: 'sk-ant-not-a-real-key',
+      OPENAI_API_KEY: 'sk-not-a-real-key',
+      GITHUB_TOKEN: 'ghp_not-a-real-token',
+      DB_PASSWORD: 'not-a-real-password',
+      AWS_SECRET_ACCESS_KEY: 'not-a-real-secret',
+      AGENTRYPOINT_MODEL: 'anthropic/some-model',
+      agentrypoint_base_url: 'https://proxy.example/v1',
+    };
+    expect(openerEnv(env)).toEqual({ PATH: '/usr/bin', HOME: '/home/someone', DISPLAY: ':0' });
   });
 });

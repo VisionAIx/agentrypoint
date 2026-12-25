@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { type FieldFacts, isContactAutocomplete, isQuantity, typingPurpose } from './fields.ts';
+import {
+  type FieldFacts,
+  isContactAutocomplete,
+  isQuantity,
+  isSecretField,
+  typingPurpose,
+} from './fields.ts';
 
 const field = (over: Partial<FieldFacts> = {}): FieldFacts => ({
   type: 'text',
@@ -100,6 +106,36 @@ describe('isContactAutocomplete', () => {
   test('says nothing about a field that only switches completion on or off', () => {
     for (const value of ['', 'on', 'off', 'nope', 'language', 'section-search']) {
       expect(isContactAutocomplete(value), value).toBe(false);
+    }
+  });
+});
+
+describe('isSecretField', () => {
+  test('a password, a one-time code and a card are secrets, whatever the field looks like', () => {
+    for (const facts of [
+      field({ type: 'password' }),
+      field({ autocomplete: 'current-password' }),
+      field({ autocomplete: 'NEW-PASSWORD' }),
+      field({ autocomplete: 'one-time-code', inputmode: 'numeric' }),
+      field({ autocomplete: 'cc-number' }),
+      field({ autocomplete: 'section-pay billing cc-csc' }),
+      field({ autocomplete: 'cc-exp' }),
+      field({ autocomplete: 'cc-exp-month' }),
+    ]) {
+      expect(isSecretField(facts), `${facts.type} ${facts.autocomplete}`).toBe(true);
+    }
+  });
+
+  test('a name, an address, an email and a search are not: the record keeps what was typed', () => {
+    for (const facts of [
+      field(),
+      field({ type: 'email', autocomplete: 'username' }),
+      field({ autocomplete: 'street-address' }),
+      field({ autocomplete: 'cc-name' }),
+      field({ type: 'search' }),
+      field({ autocomplete: 'off' }),
+    ]) {
+      expect(isSecretField(facts), `${facts.type} ${facts.autocomplete}`).toBe(false);
     }
   });
 });

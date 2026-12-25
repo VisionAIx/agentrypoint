@@ -28,7 +28,7 @@ describe('renderReport', () => {
     expect(html).not.toMatch(/<script/i);
     expect(html).toContain('&lt;script');
     expect(html).toContain(
-      '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src data:; media-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;none&#39;">',
+      '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src data:; media-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;none&#39;; form-action &#39;none&#39;; base-uri &#39;none&#39;">',
     );
     expect(html).not.toMatch(/<link|@import|url\(|(src|href)="https?:/i);
   });
@@ -50,6 +50,39 @@ describe('renderReport', () => {
     expect(html).not.toContain(evil);
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).not.toMatch(/<img src=x/);
+  });
+
+  it('shows markup as text where a summary made elsewhere holds it in place of a fixed word or a number', async () => {
+    // `agentrypoint report <dir>` reads a summary.json from a folder, and the folder may be
+    // somebody else's. A value the types call a number or one of three words can then be anything.
+    const evil = '<img src=x onerror=alert(1)>';
+    const anything = evil as never;
+    const summary = JSON.parse(JSON.stringify(summarise(journey, [makeRun(), makeRun()]))) as CheckSummary;
+    summary.generated_at = evil;
+    for (const entry of summary.per_agent) {
+      entry.agent.model = evil;
+      entry.agent.fidelity = anything;
+      entry.not_completed = anything;
+      entry.median_effort = { steps: anything, seconds: anything, tokens: anything };
+    }
+    for (const run of summary.runs) {
+      run.run_id = evil;
+      run.ended_by = anything;
+      run.origin = anything;
+      run.agent.model = evil;
+      run.agent.fidelity = anything;
+      run.effort = { steps: anything, seconds: anything, tokens: anything };
+      for (const step of run.steps) {
+        step.outcome = anything;
+        step.index = anything;
+        step.ms = anything;
+      }
+    }
+    const html = await renderReport(summary, { evidenceDir: dir });
+    expect(html).not.toContain(evil);
+    expect(html).not.toMatch(/<img src=x/);
+    // The outcome of a step is one of the values that used to be written as it came.
+    expect(html).toContain('<span class="chip fail">&lt;img src=x onerror=alert(1)&gt;</span>');
   });
 
   it('shows "4 of 5 passed" with label, model, fidelity and origin beside the agent, and flags a false success', async () => {

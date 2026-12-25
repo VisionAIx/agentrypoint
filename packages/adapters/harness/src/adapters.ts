@@ -18,6 +18,7 @@ import type {
   ScriptedAction,
   StepRecord,
 } from '@agentrypoint/spec';
+import { HIDDEN_TEXT } from './fields.ts';
 import type { NetworkEntry } from './guard.ts';
 import { renderObservation } from './observe.ts';
 import type { RawObservation } from './page-library.ts';
@@ -122,11 +123,17 @@ abstract class BrowserAdapter implements Adapter {
       }
     }
 
+    // Text typed into a password, a one-time code or a card field was entered on the page. The
+    // record, and with it the result, the trace and every line printed from them, leaves it out.
+    const recorded: AgentAction =
+      result.secret && decision.action.type === 'type'
+        ? { ...decision.action, text: HIDDEN_TEXT }
+        : decision.action;
     const record: StepRecord = {
       index,
       at,
       url: seen.url,
-      action: decision.action,
+      action: recorded,
       outcome: result.outcome,
       ms: Math.round(performance.now() - started),
       tokens_in: decision.tokensIn,

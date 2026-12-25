@@ -8,7 +8,7 @@ import type { AgentAction, EndedBy, Finding, Journey, RunSignals, StepRecord } f
 import type { Page } from 'playwright';
 import { carriesCanary } from './canary.ts';
 import { egressFor } from './egress.ts';
-import { isQuantity, typingPurpose } from './fields.ts';
+import { isQuantity, isSecretField, typingPurpose } from './fields.ts';
 import { Guard, type NetworkEntry, shortAddress } from './guard.ts';
 import { callPage, elementFor, renderObservation, WALK_DEFAULTS } from './observe.ts';
 import { orderEndpoint } from './order-endpoints.ts';
@@ -27,6 +27,8 @@ export interface ActResult {
   outcome: StepRecord['outcome'];
   note?: string;
   target?: StepRecord['target'];
+  /** The action typed into a secret field (`isSecretField`): its text is left out of the record. */
+  secret?: true;
 }
 
 /** How every fault that means the site could not be opened begins. The reason follows it. */
@@ -71,6 +73,8 @@ export class Session {
   refused = false;
   /** When the action being carried out began. */
   #actedAt = 0;
+  /** The action being carried out types into a secret field. Set afresh for every action. */
+  #typedSecret = false;
   /** The agent could not find an element it needed. */
   missingTarget = false;
 
@@ -341,11 +345,15 @@ export class Session {
     // What the page sends while the agent acts is the agent's doing, until a new page loads.
     this.#guard.beginAction();
     this.#actedAt = Date.now();
+    this.#typedSecret = false;
+    // However the action ends, text meant for a secret field is marked so that no record keeps it.
+    const marked = (result: ActResult): ActResult =>
+      this.#typedSecret ? { ...result, secret: true } : result;
     try {
-      return await this.#act(action);
+      return marked(await this.#act(action));
     } catch (error) {
       if (this.page.isClosed()) throw error;
-      return this.#fail(`The action did not work: ${brief(error)}`);
+      return marked(this.#fail(`The action did not work: ${brief(error)}`));
     } finally {
       this.#guard.endAction();
     }
@@ -400,6 +408,7 @@ export class Session {
         if ('stop' in check) return check.stop;
         const { target } = check;
         if (!info.editable) return this.#fail('The element is not a text field.', target);
+        this.#typedSecret = info.field ? isSecretField(info.field) : false;
         if (this.#entersNoDetails) {
           const purpose = info.field ? typingPurpose(info.field) : null;
           if (purpose === null || (purpose === 'quantity' && !isQuantity(action.text))) {
