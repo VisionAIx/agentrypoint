@@ -119,7 +119,7 @@ the journey file format or the command's options; this page will say so.
   a strip of screenshots, and a screenshot is enlarged when you choose it. The report follows a light
   or dark system setting, and it still prints. It also shows the basket at the end of a run, and
   the screen a run was made on, when the result has them. It is still one HTML file with no scripts
-  and the same content security policy, every value from a run is escaped as before, and
+  and a content security policy that allows none, every value from a run is escaped as before, and
   `--brand-name`, `--brand-logo` and `--brand-accent` do what they did. `summary.json` and the
   evidence files are unchanged.
 - **`run` ends with what stopped the run.** For an agent's most common cause it now gives the step
