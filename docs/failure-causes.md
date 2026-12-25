@@ -72,6 +72,32 @@ Three things are true of every fix:
 A fix is a starting point, not a guarantee. Apply it, then run the journey again and compare the
 pass rates.
 
+### Two versions of a fix
+
+The person who reads a result is often not the person who changes the store. So each fix can be
+read two ways, and `@agentrypoint/fixer` gives both:
+
+- **For the owner.** What happened and what to ask for, in plain words, with no file names.
+- **For whoever makes the change.** Who usually makes it, where it is made (a file, a setting or a
+  screen, by name), the change itself, and what to look at afterwards.
+
+```ts
+import { handoverFor, handoverText } from '@agentrypoint/fixer';
+
+handoverFor('element_not_found', 'shopify').where;
+// ['Add to basket button: snippets/buy-buttons.liquid.', ...]
+
+handoverText(run.fix); // the fix and its handover as plain text, to paste into a ticket
+```
+
+The handover is decided by the cause and the platform alone, so the three things above are true of
+it too: it comes from a fixed template, and nothing in it is taken from the tested page.
+
+Where it names a vendor's files it says where they were read and when. The Shopify file names are
+from Dawn, Shopify's reference theme, and another theme may name its files differently. The
+WooCommerce file names are from WooCommerce's own templates, which classic themes use. A store on a
+block theme, or on the Cart and Checkout blocks, may not use them. Both were read on 25 December 2026.
+
 ## Results that are not failures of the store
 
 **Agent refused.** When a model declines the task, the store did nothing wrong. The run is counted,

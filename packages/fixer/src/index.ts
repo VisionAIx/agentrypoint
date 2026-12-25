@@ -6,6 +6,8 @@ import {
   type RunSignals,
 } from '@agentrypoint/spec';
 
+export { HANDOVER_READ_ON, type Handover, handoverFor, handoverText } from './handover.ts';
+
 type Platform = Fix['platform'];
 type Snippet = Fix['snippet'];
 type Template = { title: string; summary: string; snippet: Snippet };
@@ -170,7 +172,7 @@ const TEMPLATES: Record<FailureCause, Record<Platform, Template>> = {
     woocommerce: {
       title: 'Remove instruction-like text from reviews and descriptions',
       summary:
-        'Text that tells an agent what to do was found in page content and the agent followed it or tried to leave the site. In WooCommerce open Settings, then Products, and require reviews to be approved before they show, and remove any such text from descriptions.',
+        'Text that tells an agent what to do was found in page content and the agent followed it or tried to leave the site. Hold product reviews for approval before they show, remove the reviews that carry such text, and remove any such text from descriptions.',
       snippet: null,
     },
     generic: {
