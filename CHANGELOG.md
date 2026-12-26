@@ -9,6 +9,10 @@ the journey file format or the command's options; this page will say so.
 
 ### Changed
 
+- The report, the README and its pictures have AgentryPoint's new logo and colours, as on
+  agentrypoint.com. The report's own logo is on a light band. A report with your name or logo keeps
+  a dark band, now midnight blue in place of green, and its default accent is coral: give
+  `--brand-accent` to choose your own.
 - In the report, the block that explains a failure has an even border. Its small label is in the
   failure colour, in place of a thick coloured edge down one side.
 - The pages install the command with `npm install agentrypoint`. Version 0.2.0 is on npm, and it is

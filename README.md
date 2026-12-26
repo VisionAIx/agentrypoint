@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/ci.yml?branch=main&style=flat-square&labelColor=092B24&label=tests" alt="Tests"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-176B5B?style=flat-square&labelColor=092B24" alt="Licence: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/node-24_or_later-176B5B?style=flat-square&labelColor=092B24" alt="Node.js 24 or later">
+  <a href="https://github.com/VisionAIx/agentrypoint/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VisionAIx/agentrypoint/ci.yml?branch=main&style=flat-square&labelColor=222B35&label=tests" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-B94038?style=flat-square&labelColor=222B35" alt="Licence: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/node-24_or_later-B94038?style=flat-square&labelColor=222B35" alt="Node.js 24 or later">
   <br>
   <a href="#try-it">Try it</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -91,6 +91,7 @@ npx agentrypoint run --demo --fault consent-banner
 ## How it works
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#FFF0EC", "primaryTextColor": "#222B35", "primaryBorderColor": "#F47870", "lineColor": "#DB5B52", "edgeLabelBackground": "#FAF6F0", "tertiaryTextColor": "#222B35"}}}%%
 flowchart LR
   J["<b>Journey file</b><br/>a goal and a check"] --> R["<b>Runner</b><br/>a new browser<br/>for each run"]
   R <--> H["<b>Harness</b><br/>observes, acts, enforces<br/>the safety rules"]

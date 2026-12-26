@@ -327,7 +327,7 @@ a version with the videos inside, or one with your own name on it.
 | `--embed-video`           | Put each run's video inside the report.                        |
 | `--brand-name <name>`     | A name to show in place of AgentryPoint.                       |
 | `--brand-logo <file>`     | An SVG logo to show in place of the AgentryPoint logo.         |
-| `--brand-accent <colour>` | An accent colour, as a hex value such as `#176B5B`.            |
+| `--brand-accent <colour>` | An accent colour, as a hex value such as `#F47870`.            |
 
 The folder must hold the `summary.json` that `run` wrote.
 

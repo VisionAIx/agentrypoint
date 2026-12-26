@@ -22,6 +22,7 @@ import {
   summarise,
 } from '@agentrypoint/spec';
 import { esc } from './html.ts';
+import { NAME_IMAGE, SYMBOL_IMAGE } from './logo.ts';
 import { stylesheet } from './style.ts';
 
 export interface ReportOptions {
@@ -39,13 +40,14 @@ export interface ReportOptions {
 export const CONTENT_SECURITY_POLICY =
   "default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; base-uri 'none'";
 
-const DEFAULT_ACCENT = '#176B5B';
+const DEFAULT_NAME = 'AgentryPoint';
+const DEFAULT_ACCENT = '#F47870';
 
-const DEFAULT_LOGO =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" role="img" aria-label="AgentryPoint logo">' +
-  '<path d="M16 190 L88 31 Q101 5 120 5 Q139 5 152 31 L224 190 L176 190 L120 67 L64 190 Z" fill="#176B5B"/>' +
-  '<path d="M24 165 C76 149 111 127 146 98 C167 81 184 61 194 39" fill="none" stroke="#A8792F" stroke-width="15" stroke-linecap="round"/>' +
-  '<circle cx="197" cy="32" r="18" fill="#A8792F"/><circle cx="197" cy="32" r="7" fill="#F8F6F0"/></svg>';
+/** The symbol alone: beside a caller's own name, where the AgentryPoint name would be wrong. */
+const DEFAULT_LOGO = `<img class="logo" src="${SYMBOL_IMAGE}" alt="AgentryPoint logo">`;
+
+/** The whole logo. The name is part of the artwork, so it is not written out beside it. */
+const FULL_LOGO = `${DEFAULT_LOGO}<img class="wordmark" src="${NAME_IMAGE}" alt="AgentryPoint">`;
 
 const MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -83,7 +85,7 @@ interface Numbered {
 
 /**
  * A caller's logo is never inlined. It goes in an <img> as a data: address, where an SVG cannot run script or
- * fetch anything. Not starting with <svg, or over 200 KB, falls back to the built-in logo (which stays inline).
+ * fetch anything. Not starting with <svg, or over 200 KB, falls back to the built-in symbol.
  */
 function logoHtml(svg: string | undefined): string {
   if (!svg || !/^\s*<svg[\s>]/i.test(svg) || Buffer.byteLength(svg, 'utf8') > MAX_LOGO_BYTES)
@@ -725,9 +727,13 @@ function generatedHtml(iso: string): string {
  * each with a strip of its screenshots, its steps, its checks, its findings and its effort.
  */
 export async function renderReport(summary: CheckSummary, opts: ReportOptions): Promise<string> {
-  const name = opts.brand?.name ?? 'AgentryPoint';
+  const name = opts.brand?.name ?? DEFAULT_NAME;
   const accent = safeAccent(opts.brand?.accent);
-  const logo = logoHtml(opts.brand?.logoSvg);
+  // Our own logo sits on a light band. A caller's name or logo keeps the dark band it was made for.
+  const own = name === DEFAULT_NAME && !opts.brand?.logoSvg;
+  const masthead = own
+    ? FULL_LOGO
+    : `${logoHtml(opts.brand?.logoSvg)}<span class="brand">${esc(name)}</span>`;
   const page: Page = {
     evidenceDir: opts.evidenceDir,
     reportDir: opts.reportDir ?? opts.evidenceDir,
@@ -796,7 +802,7 @@ export async function renderReport(summary: CheckSummary, opts: ReportOptions): 
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="color-scheme" content="light dark"><title>${esc(title)}</title>` +
     `<style>${stylesheet(accent)}</style></head><body>` +
-    `<header class="top"><div class="inner">${logo}<span class="brand">${esc(name)}</span><span class="kind">Check report</span></div></header>` +
+    `<header class="top${own ? ' own' : ''}"><div class="inner">${masthead}<span class="kind">Check report</span></div></header>` +
     `<main class="page">` +
     `<input class="zoom" type="radio" name="zoom" id="${ZOOM_NONE}" checked aria-label="No screenshot enlarged">` +
     `<div class="intro"><p class="eyebrow">Journey</p><h1>${esc(summary.journey)}</h1>` +

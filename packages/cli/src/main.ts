@@ -150,7 +150,7 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--embed-video', "put each run's video inside the report, which makes the file large")
     .option('--brand-name <name>', 'a name to show in place of AgentryPoint')
     .option('--brand-logo <file>', 'an SVG logo to show in place of the AgentryPoint logo')
-    .option('--brand-accent <colour>', 'an accent colour, as a hex value such as #176B5B')
+    .option('--brand-accent <colour>', 'an accent colour, as a hex value such as #F47870')
     .action(async (dir: string, flags: ReportFlags) => {
       code = await reportCommand(io, dir, flags);
     });
