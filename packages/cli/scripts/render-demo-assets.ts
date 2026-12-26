@@ -217,12 +217,12 @@ function renderSvg(lines: Line[]): string {
 <title id="demo-title">agentrypoint demo, as it prints in a terminal</title>
 <desc id="demo-desc">${xml(description)}</desc>
 <style>
-text{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-size:${FONT_SIZE}px;fill:#DCE5E0;white-space:pre}
-.win{fill:#0B1F1A}.edge{fill:none;stroke:#26352F}.top{fill:#11302A}.dot{fill:#3B5A51}
-.name{fill:#9BB0A8;font-size:12px}
-.b{font-weight:700;fill:#FFFFFF}.d{fill:#8FA39B}.g{fill:#7AD9B8}.r{fill:#FF9E92}.y{fill:#EFC777}.c{fill:#8ED0F0}
-.d.b{fill:#8FA39B}.g.b{fill:#7AD9B8}.r.b{fill:#FF9E92}.y.b{fill:#EFC777}
-.p{fill:#7AD9B8}
+text{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-size:${FONT_SIZE}px;fill:#E9E4DE;white-space:pre}
+.win{fill:#222B35}.edge{fill:none;stroke:#44505D}.top{fill:#2F3A46}.dot{fill:#F47870}
+.name{fill:#CFD5DC;font-size:12px}
+.b{font-weight:700;fill:#FFFFFF}.d{fill:#A9B2BD}.g{fill:#6FD0CD}.r{fill:#FF9DB4}.y{fill:#F2C879}.c{fill:#CDBFF2}
+.d.b{fill:#A9B2BD}.g.b{fill:#6FD0CD}.r.b{fill:#FF9DB4}.y.b{fill:#F2C879}
+.p{fill:#F47870}
 .l,.k,.scroll{animation-duration:${total.toFixed(2)}s;animation-iteration-count:infinite;animation-timing-function:step-end}
 .scroll{animation-name:scroll}
 @keyframes scroll{${steps.join('')}}

@@ -109,6 +109,18 @@ describe('renderReport', () => {
     expect(html).not.toMatch(/readiness score/i);
   });
 
+  it("shows its own logo on a light band, and a caller's name on the dark one", async () => {
+    const own = await renderReport(fiveRuns(), { evidenceDir: dir });
+    expect(own).toContain('<header class="top own">');
+    expect(own).toContain('<img class="wordmark"');
+    // The name is in the artwork, so it is not written out beside it.
+    expect(own).not.toContain('<span class="brand">');
+    const theirs = await renderReport(fiveRuns(), { evidenceDir: dir, brand: { name: 'Acme' } });
+    expect(theirs).toContain('<header class="top">');
+    expect(theirs).toContain('<span class="brand">Acme</span>');
+    expect(theirs).not.toContain('<img class="wordmark"');
+  });
+
   it('applies brand overrides and ignores an unsafe logo or accent', async () => {
     const html = await renderReport(fiveRuns(), {
       evidenceDir: dir,
@@ -136,7 +148,7 @@ describe('renderReport', () => {
     // The script text is only ever inside base64 in an img, so it cannot run.
     expect(scripty).not.toMatch(/<script/i);
     expect(scripty).toContain('data:image/svg+xml;base64,');
-    expect(scripty).toContain('--accent:#176B5B');
+    expect(scripty).toContain('--accent:#F47870');
 
     for (const logoSvg of ['<div>not an svg</div>', `<svg>${'x'.repeat(200 * 1024)}</svg>`]) {
       const fallback = await renderReport(fiveRuns(), { evidenceDir: dir, brand: { name: 'X', logoSvg } });
