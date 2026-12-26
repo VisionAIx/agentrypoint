@@ -3,7 +3,7 @@
 What a result from AgentryPoint measures, how it is reached, and what it does not measure. Anyone
 who is shown a result, a store's owner or an agency's client, can hold it against this page.
 
-Version 1 describes the engine at release 0.2.0. The [changelog](../CHANGELOG.md) lists what has
+Version 1 describes the engine at release 0.2.1. The [changelog](../CHANGELOG.md) lists what has
 changed since, and the pages this one links to give the detail.
 
 ## What is run

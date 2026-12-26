@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/models",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Model clients for AgentryPoint: any OpenAI-compatible endpoint, and Claude through the Anthropic SDK.",
   "license": "Apache-2.0",
   "type": "module",

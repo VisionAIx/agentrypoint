@@ -162,7 +162,7 @@ jobs:
         with:
           node-version: 24
       - run: npm init -y
-      - run: npm install agentrypoint@0.2.0
+      - run: npm install agentrypoint@0.2.1
       - run: npx playwright@1.65.2 install chromium
       - run: npx agentrypoint run journey.yaml --out agent-check
         env:
