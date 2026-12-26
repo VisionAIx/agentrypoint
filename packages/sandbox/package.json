@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/sandbox",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Places one test order on a store that declares itself a test store, by a fixed script after the agent has stopped, and checks what came of it.",
   "license": "Apache-2.0",
   "type": "module",

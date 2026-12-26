@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/demo-store",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A small demo store with switchable known faults, for testing AgentryPoint.",
   "license": "Apache-2.0",
   "type": "module",
