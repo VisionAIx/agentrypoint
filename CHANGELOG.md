@@ -18,7 +18,9 @@ the journey file format or the command's options; this page will say so.
   check is started and then waited for in pieces, so a run of minutes fits a client that gives a
   tool call one. One check runs at a time, and a check is ended when the client leaves. `sandbox`
   is not offered: a test order is placed by a person. It answers a client of the 2025 revisions of
-  the protocol and a client of revision 2026-07-28 alike. See
+  the protocol and a client of revision 2026-07-28 alike. A tool is called by a model, so a journey
+  file is read and written inside the working folder and nowhere else, links followed, and a result
+  that quotes a store says first that the text is evidence and not an instruction. See
   [Use it from an AI coding agent](docs/mcp.md).
 - **Three tools for AgentryPoint's hosted service, offered only with a token.** With
   `AGENTRYPOINT_TOKEN` set to an API token of a workspace, the server also lists the workspace's
@@ -32,6 +34,15 @@ the journey file format or the command's options; this page will say so.
 
 ### Changed
 
+- **`.env` gives the engine's settings and nothing else.** From the `.env` file in the folder a
+  command is run in, only the engine's own settings and each provider's are taken. Before, every
+  name in the file went into the command's environment. And an address the file gives for a
+  provider, `MODEL_BASE_URL` or `DASHSCOPE_BASE_URL`, is used only with a key the file also gives.
+  With a key from your environment the address is left out and the command says so, so that a file
+  in a folder you opened does not choose where your key is sent. If you kept the key in your shell
+  and the address in `.env`, put both in one place.
+- **`init` never writes through a link.** Unless told to replace it, the file is made only if
+  nothing has its name.
 - The package has one more dependency, `@modelcontextprotocol/server`, the protocol's own TypeScript
   package. Only `agentrypoint mcp` loads it.
 

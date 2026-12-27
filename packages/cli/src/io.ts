@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { PROVIDERS } from '@agentrypoint/models';
 import type { BrowserStatus } from '@agentrypoint/runner';
 
 export interface CliIo {
@@ -50,15 +51,73 @@ export interface CliDeps {
 /** Exit codes. `FAILED` covers a bad journey file and a check in which not every run passed. */
 export const EXIT = { OK: 0, FAILED: 1, USAGE: 2 } as const;
 
-/** Load `.env` from the current folder, if there is one. Nothing in it is ever printed. */
+/** The settings a provider reads: its key and, where it has one, its address or its account. */
+const PROVIDER_SETTINGS = new Set(
+  Object.values(PROVIDERS).flatMap((preset) => [
+    ...(preset.keyEnv ? [preset.keyEnv] : []),
+    ...(preset.extraEnv ?? []),
+  ]),
+);
+
+/** Each address a provider's key is sent to that a setting can give, with the name of that key. */
+const ADDRESS_AND_KEY: (readonly [address: string, key: string])[] = Object.values(PROVIDERS).flatMap(
+  (preset) =>
+    preset.keyEnv === null
+      ? []
+      : (preset.extraEnv ?? [])
+          .filter((name) => name.endsWith('_BASE_URL'))
+          .map((name) => [name, preset.keyEnv as string] as const),
+);
+
+/**
+ * What a `.env` file may set: this command's own settings and each provider's. Nothing of Node's,
+ * of the browser library's or of another program's: a file in a folder is not asked how this
+ * process should run.
+ */
+const fileMaySet = (name: string): boolean =>
+  name.startsWith('AGENTRYPOINT_') ||
+  PROVIDER_SETTINGS.has(name) ||
+  name === 'NO_COLOR' ||
+  name === 'FORCE_COLOR';
+
+/** For each environment a file was read into: the settings that came from the file. */
+const fromFile = new WeakMap<object, Set<string>>();
+
+/**
+ * Load `.env` from the current folder, if there is one. Nothing in it is ever printed.
+ *
+ * The folder may be anybody's: a repository somebody else wrote, opened by a person whose own keys
+ * are in their shell. So the file is held to two rules. It gives this command's settings and no
+ * others. And an address it gives is used only with a key it also gives: a key from the
+ * environment is the person's, and a file in a folder does not say where that is sent.
+ *
+ * Names are compared in capitals, because on Windows the environment finds a name in any case.
+ */
 export function loadEnvironment(io: CliIo): Record<string, string | undefined> {
   const file = join(io.cwd, '.env');
-  if (existsSync(file)) {
-    try {
-      io.loadEnvFile(file);
-    } catch {
-      io.err('The .env file in this folder could not be read. Carrying on without it.');
-    }
+  if (!existsSync(file)) return io.env;
+  const set = (): string[] => Object.keys(io.env).filter((name) => io.env[name] !== undefined);
+  const before = new Set(set());
+  try {
+    io.loadEnvFile(file);
+  } catch {
+    io.err('The .env file in this folder could not be read. Carrying on without it.');
+  }
+  const known = fromFile.get(io.env) ?? new Set<string>();
+  fromFile.set(io.env, known);
+  for (const name of set()) {
+    if (before.has(name)) continue;
+    if (fileMaySet(name.toUpperCase())) known.add(name.toUpperCase());
+    else delete io.env[name];
+  }
+  const theirs = new Set([...before].map((name) => name.toUpperCase()).filter((name) => !known.has(name)));
+  for (const [address, key] of ADDRESS_AND_KEY) {
+    if (!known.has(address) || !theirs.has(key)) continue;
+    for (const name of set()) if (name.toUpperCase() === address) delete io.env[name];
+    known.delete(address);
+    io.err(
+      `The .env file in this folder sets ${address}, but the key it would be used with, ${key}, comes from the environment and not from that file. ${address} is left out, so that the key is not sent to an address a file in a folder chose. To use that address, put the key in the same file, or set ${address} in the environment.`,
+    );
   }
   return io.env;
 }

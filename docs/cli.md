@@ -234,6 +234,12 @@ with 1 as well.
 Before it starts, `run` reads a file called `.env` in the current folder, if there is one. Settings
 already in the environment are kept. See [Agents and models](agents-and-models.md) for the settings.
 
+The folder may hold somebody else's work, so the file is held to two rules. Only the engine's own
+settings and the ones a provider reads are taken from it: anything else in it is left alone. And an
+address it gives for a provider, `MODEL_BASE_URL` or `DASHSCOPE_BASE_URL`, is used only with a key
+it also gives. With a key from your environment the address is left out and the command says so: a
+file in a folder does not choose where your key is sent.
+
 | Option                     | What it does                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `--runs <n>`               | How many times each agent runs, from 1 to 20. The default is what the file says.                                          |
@@ -464,10 +470,9 @@ When the machine is ready, its last lines name the two commands to try next.
 agentrypoint mcp
 ```
 
-Runs the engine as a [Model Context Protocol](https://modelcontextprotocol.io) server, so that an AI
-coding agent can call the commands on this page as tools. The agent's own program starts it and
-speaks the protocol to it on standard input and output. Typed at a terminal, it waits for a client
-and says so on the error stream.
+Runs the engine as a Model Context Protocol server, so that an AI coding agent can call the commands
+on this page as tools. The agent's own program starts it and speaks the protocol to it on standard
+input and output. Typed at a terminal, it waits for a client and says so on the error stream.
 
 [Use it from an AI coding agent](mcp.md) shows how to add it to an agent, and describes each tool.
 In short:

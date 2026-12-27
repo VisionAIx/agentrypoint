@@ -458,7 +458,10 @@ and recorded and the third must work.
   recognised, and a screenshot or a video shows whatever the page shows. Text typed into any other
   field, such as a search or a name, is recorded as typed.
 - **Keys live in the environment.** A model key is read from the environment or from `.env` and is
-  sent only to its provider. It is never written to a result, a trace or a report. That does not
+  sent only to its provider. A `.env` file gives the engine's settings and nothing else, and an
+  address it gives for a provider is never used with a key from your environment, so a folder you
+  opened does not choose where your key is sent. A key is never written to a result, a trace or a
+  report. That does not
   rest on error messages being careful: before a result, a trace or an event leaves a run, the value
   of every configured key is cut out of it and replaced with `[removed]`, along with the token and
   address of a model proxy if one is used. `doctor` prints the names of the settings that hold keys,

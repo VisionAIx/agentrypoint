@@ -198,9 +198,9 @@ turned away. The file is read on your machine and nothing is sent anywhere.
 
 ## Use it from your coding agent
 
-`agentrypoint mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI
-coding agent can run the demo, write and check a journey file, run it on your store and read the
-result for you. Its program starts the server with one line:
+`agentrypoint mcp` is a Model Context Protocol server, so an AI coding agent can run the demo, write
+and check a journey file, run it on your store and read the result for you. Its program starts the
+server with one line:
 
 ```
 npx -y agentrypoint mcp
@@ -214,8 +214,8 @@ to write a journey that tests what you meant, and how to read a result without o
 /plugin install agentrypoint@agentrypoint
 ```
 
-For any other agent that reads [Agent Skills](https://agentskills.io),
-`npx skills add VisionAIx/agentrypoint` installs the skill alone.
+For any other agent that reads the Agent Skills format, `npx skills add VisionAIx/agentrypoint`
+installs the skill alone.
 [Use it from an AI coding agent](docs/mcp.md) gives the lines for other clients, lists the tools,
 and says what the server reads and writes. A test order is not among the tools: that stays a
 command a person types.

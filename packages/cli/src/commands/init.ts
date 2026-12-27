@@ -72,8 +72,14 @@ export async function initCommand(io: CliIo, file: string | undefined, flags: In
     return EXIT.FAILED;
   }
   try {
-    await writeFile(path, text, 'utf8');
+    // Unless told to replace it, the file is made only if nothing has its name: not a file that
+    // appeared a moment ago, and not a link, through which the write would land somewhere else.
+    await writeFile(path, text, { encoding: 'utf8', flag: flags.force ? 'w' : 'wx' });
   } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'EEXIST') {
+      io.err(`${name} already exists. Use --force to replace it, or give another file name.`);
+      return EXIT.FAILED;
+    }
     io.err(`${name} could not be written: ${brief(error)}`);
     return EXIT.FAILED;
   }

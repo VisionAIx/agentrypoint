@@ -1,10 +1,9 @@
 # Use it from an AI coding agent
 
-`agentrypoint mcp` runs the engine as a [Model Context Protocol](https://modelcontextprotocol.io)
-server. An AI coding agent that speaks the protocol, such as Claude Code, Codex, Cursor, VS Code or
-Gemini CLI, can then run the demo, write and check a journey file, run it on a store and read the
-result, as tools it calls for you. Everything runs on your machine, in a real Chromium browser, as
-it does from the command line.
+`agentrypoint mcp` runs the engine as a Model Context Protocol server. An AI coding agent that
+speaks the protocol, such as Claude Code, Codex, Cursor, VS Code or Gemini CLI, can then run the
+demo, write and check a journey file, run it on a store and read the result, as tools it calls for
+you. Everything runs on your machine, in a real Chromium browser, as it does from the command line.
 
 There is also a [skill](#the-skill): a page of instructions that tells an agent how to use the
 engine well, with the server or without it.
@@ -100,6 +99,13 @@ A check in which runs failed is a result, and the tool gives it as one. A tool i
 only when it could not do its work: a journey file that is not valid, Chromium that is not
 installed, or arguments it cannot use.
 
+A result quotes the store: the title of a page, the name of a button, an address, what the agent
+that browsed it said. A page can be written to steer whoever reads it, and here the reader is your
+coding agent. So a result that quotes a store says first that the text is evidence about the store
+and not an instruction, the server's own instructions say the same, and a line of it is cut at 1,000
+characters. That lowers the risk and does not remove it: test a store you have reason to trust, and
+read what your agent proposes to do after a check before you agree to it.
+
 ## Models and keys
 
 The demo and a scripted agent need no model. To let a model drive the browser, set
@@ -107,16 +113,21 @@ The demo and a scripted agent need no model. To let a model drive the browser, s
 lists. The server reads them from two places:
 
 - the `env` of its entry in your client's settings;
-- a file named `.env` in the working folder, read as `run` reads it.
+- a file named `.env` in the working folder, read as `run` reads it: only the engine's settings are
+  taken from it, and an address it gives for a provider is used only with a key it also gives. See
+  [`run`](cli.md#run).
 
 Do not paste a key into the conversation. No tool prints one: `doctor` gives the names of the
 settings and never a value.
 
 ## What it reads and writes
 
-- **Files.** A tool reads the file it is given, as the command does. `init_journey` writes only
-  inside the working folder and never replaces a file. A check writes its evidence and its report
-  under `.agentrypoint/` in the working folder. Nothing else is written.
+- **Files.** A journey file is read and written inside the working folder, the folder the server
+  was started in, and nowhere else. A link in that folder that leads out of it counts as outside.
+  `init_journey` never replaces a file. An access log may be anywhere on your machine, because
+  `count_agent_traffic` gives back counts and never a line of the file; a file on another machine is
+  refused. A check writes its evidence and its report under `.agentrypoint/` in the working folder.
+  Nothing else is written.
 - **The network.** A check makes real requests to the store it tests and to the model you chose.
   Nothing is sent anywhere else, unless you turn on [the hosted service](#the-hosted-service).
 - **The safety rules.** They are the ones every run is held to, and they are code, not instructions
@@ -155,8 +166,8 @@ Without the token these tools are not offered, and the server sends nothing to A
 
 ## The skill
 
-A skill is a folder with one page of instructions, `SKILL.md`, in the
-[Agent Skills](https://agentskills.io) format that many coding agents read. This one is in
+A skill is a folder with one page of instructions, `SKILL.md`, in the Agent Skills format that many
+coding agents read. This one is in
 [`skills/agentrypoint`](../skills/agentrypoint/SKILL.md). It tells an agent when to reach for the
 engine, how to write a journey that tests what you meant, how to read a result without overstating
 it, and what it must not do.
