@@ -15,7 +15,15 @@ export type Placed = { ok: true } | { ok: false; refusal: string };
  * To look at one is already to ask that machine for it, so it is refused as written, before the
  * file system is asked anything.
  */
-const elsewhere = (path: string): boolean => /^[\\/]{2}/.test(path);
+const elsewhere = (path: string): boolean => /^[\\/]{2}/.test(path) || /^[\\/]\?\?[\\/]/.test(path);
+
+/**
+ * Whether a link's own words keep it on this machine. On Windows only a target beside the link or
+ * on a lettered drive does: every other form is a name in the system's own namespace, and a share
+ * can be reached through one.
+ */
+const staysHere = (target: string): boolean =>
+  !elsewhere(target) && (process.platform !== 'win32' || !/^[\\/]/.test(target));
 
 /**
  * What is at a path, without following it: a link's target, null for a file or a folder, and
@@ -26,8 +34,11 @@ export type Look = (path: string) => string | null | undefined;
 const onDisk: Look = (path) => {
   try {
     return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null;
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Only these two say that nothing is there. Anything else is a part that could not be looked at.
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw error;
   }
 };
 
@@ -44,7 +55,8 @@ const partsOf = (path: string, root: string): string[] =>
  * Whether a path leads to another machine or a device through a link. On Windows a link may name
  * a share on another machine, and to follow it is already to ask that machine for it. So the path
  * is walked a part at a time and each part is looked at without being followed: a link's target is
- * read as words, and if those words name another machine, nothing more is looked at.
+ * read as words, and if those words name another machine, nothing more is looked at. A part that
+ * cannot be looked at is not followed either: not being allowed to look is not nothing being there.
  */
 export function leadsElsewhere(path: string, look: Look = onDisk): boolean {
   let links = 0;
@@ -52,7 +64,12 @@ export function leadsElsewhere(path: string, look: Look = onDisk): boolean {
   const rest = partsOf(path, at);
   while (rest.length > 0) {
     const next = join(at, rest.shift() as string);
-    const link = look(next);
+    let link: string | null | undefined;
+    try {
+      link = look(next);
+    } catch {
+      return true;
+    }
     // Nothing is there, so there is nothing further to follow.
     if (link === undefined) return false;
     if (link === null) {
@@ -61,7 +78,7 @@ export function leadsElsewhere(path: string, look: Look = onDisk): boolean {
     }
     links += 1;
     // The link's own words decide it: a share or a device is named in full, never relative to here.
-    if (links > MAX_LINKS || elsewhere(link)) return true;
+    if (links > MAX_LINKS || !staysHere(link)) return true;
     const target = resolve(at, link);
     // The walk goes on from where the link leads, which may hold a link of its own.
     at = parse(target).root;
@@ -114,7 +131,7 @@ export function journeyFile(cwd: string, file: string): Placed {
  * not a thing that is no file: a folder, a device, a pipe.
  */
 export function logFile(cwd: string, file: string): Placed {
-  const far = `${file} is on another machine or is a device. An access log is read from a file on this machine: copy it here first.`;
+  const far = `${file} is on another machine, is a device, or could not be looked at. An access log is read from a file on this machine: copy it here first.`;
   if (elsewhere(file)) return { ok: false, refusal: far };
   const path = resolve(cwd, file);
   if (elsewhere(path) || leadsElsewhere(path)) return { ok: false, refusal: far };

@@ -126,8 +126,9 @@ settings and never a value.
   was started in, and nowhere else. A link in that folder that leads out of it counts as outside.
   `init_journey` never replaces a file. An access log may be anywhere on your machine, because
   `count_agent_traffic` gives back counts and never a line of the file; a file on another machine is
-  refused. A check writes its evidence and its report under `.agentrypoint/` in the working folder.
-  Nothing else is written.
+  refused. A link is read as words before it is followed, so one that names another machine is never
+  followed. These are checks on paths, not a sandbox. A check writes its evidence and its report
+  under `.agentrypoint/` in the working folder. Nothing else is written.
 - **The network.** A check makes real requests to the store it tests and to the model you chose.
   Nothing is sent anywhere else, unless you turn on [the hosted service](#the-hosted-service).
 - **The safety rules.** They are the ones every run is held to, and they are code, not instructions

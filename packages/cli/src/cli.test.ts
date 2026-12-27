@@ -409,16 +409,16 @@ describe('init', () => {
     expect(await readFile(join(cwd, 'shop.yaml'), 'utf8')).toContain('name: add-to-basket');
   });
 
-  test('never writes through a link that is waiting at the file’s name', async ({ skip }) => {
+  test('never writes through a link that is waiting at the file’s name', async () => {
     const cwd = await folder('init-link');
     const target = join(work, 'init-link-target.yaml');
+    // Nothing is at the other end yet: a write that followed the link would make the file there.
     try {
-      // Nothing is at the other end yet: a write that followed the link would make the file there.
       await symlink(target, join(cwd, 'journey.yaml'), 'file');
     } catch {
-      // Windows, for an account that may not make links to files.
-      skip();
-      return;
+      // Windows, for an account that may not make links to files: the kind of link it may make,
+      // to a folder, stands in. The name is taken either way.
+      await symlink(target, join(cwd, 'journey.yaml'), 'junction');
     }
     const result = await cli(['init'], { cwd });
     expect(result.code).toBe(1);

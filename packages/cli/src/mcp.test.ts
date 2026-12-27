@@ -508,6 +508,27 @@ describe('mcp: a link that names another machine', () => {
     }
   });
 
+  test('a target in the system’s own namespace, and a part that cannot be looked at, are not followed', () => {
+    // How Windows itself writes a path to a share: no two slashes at its start, and a share all the same.
+    const named = disk({ '/w/odd': '\\??\\GLOBALROOT\\Device\\Mup\\files.example\\share' }, ['/w']);
+    expect(leadsElsewhere(resolve('/w/odd/private.yaml'), named.look)).toBe(true);
+    expect(named.seen.filter((seen) => /files\.example/.test(seen))).toEqual([]);
+    if (process.platform === 'win32') {
+      // There, only a target beside the link or on a lettered drive is a place on this machine.
+      const rooted = disk({ '/w/odd': '\\Device\\Mup\\files.example\\share' }, ['/w']);
+      expect(leadsElsewhere(resolve('/w/odd/private.yaml'), rooted.look)).toBe(true);
+      const lettered = disk({ '/w/way': 'C:\\other' }, ['/w']);
+      expect(leadsElsewhere(resolve('/w/way/shop.yaml'), lettered.look)).toBe(false);
+    }
+    // Not being allowed to look is not the same as nothing being there.
+    const shut = disk({}, ['/w']);
+    const refusing = (path: string): string | null | undefined => {
+      if (path === resolve('/w/shut')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return shut.look(path);
+    };
+    expect(leadsElsewhere(resolve('/w/shut/shop.yaml'), refusing)).toBe(true);
+  });
+
   test('links that lead round in a circle are refused, not followed for ever', () => {
     const circle = disk({ '/w/a': 'b', '/w/b': 'a' }, ['/w']);
     expect(leadsElsewhere(resolve('/w/a/shop.yaml'), circle.look)).toBe(true);
