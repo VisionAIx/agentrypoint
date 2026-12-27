@@ -28,6 +28,8 @@ export interface CliIo {
    * the repository, `node packages/cli/src/bin.ts`. A line that suggests the next command uses them.
    */
   command?: string;
+  /** Standard input, for the one command that reads it: `mcp`. */
+  input?: NodeJS.ReadableStream;
 }
 
 /** The parts of the engine a command starts, replaceable in tests. */
@@ -38,6 +40,11 @@ export interface CliDeps {
    * ever called for `--open`. Where it is left out, as in a test, nothing can be opened.
    */
   openFile?: (path: string) => Promise<void>;
+  /**
+   * How the hosted tools of `mcp` reach AgentryPoint's own service. Left out, it is the platform's
+   * `fetch`. The address asked is fixed in the code and is never taken from here.
+   */
+  fetch?: typeof fetch;
 }
 
 /** Exit codes. `FAILED` covers a bad journey file and a check in which not every run passed. */

@@ -1,0 +1,251 @@
+/**
+ * The tools `agentrypoint mcp` offers: the command's own commands, each called the way the command
+ * line calls it, with what it prints collected and given back as the tool's answer. A tool says
+ * what the terminal would say, because the same code says it.
+ *
+ * `sandbox` is not here on purpose. It places a test order, and that stays something a person
+ * types.
+ */
+import { existsSync } from 'node:fs';
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { FAULT_IDS } from '@agentrypoint/demo-store';
+import { z } from 'zod';
+import { doctorCommand } from '../commands/doctor.ts';
+import { initCommand } from '../commands/init.ts';
+import { runCommand } from '../commands/run.ts';
+import { trafficCommand } from '../commands/traffic.ts';
+import { validateCommand } from '../commands/validate.ts';
+import { type CliDeps, type CliIo, stamp } from '../io.ts';
+import { type Check, type Desk, describeCheck, waitFor } from './desk.ts';
+import { define, type Tool, type ToolResult } from './protocol.ts';
+
+export interface ToolsContext {
+  io: CliIo;
+  deps: CliDeps;
+  desk: Desk;
+  /** The version of Node this is running on, as `process.version` gives it. */
+  nodeVersion: string;
+}
+
+/** How long a tool waits for a check before it says the check is still running, unless told otherwise. */
+export const DEFAULT_WAIT_SECONDS = 45;
+/** The longest a tool can be asked to wait in one call. */
+export const MAX_WAIT_SECONDS = 600;
+
+const waitSeconds = z
+  .int()
+  .min(0)
+  .max(MAX_WAIT_SECONDS)
+  .optional()
+  .describe(
+    `How many seconds to wait for the check to end before answering with what it has printed so far. From 0 to ${MAX_WAIT_SECONDS}; ${DEFAULT_WAIT_SECONDS} when left out. Keep it below the time your client gives a tool call.`,
+  );
+
+/** Run one of the command's commands with its output collected, and give that output as the answer. */
+async function collected(io: CliIo, run: (own: CliIo) => Promise<number>): Promise<ToolResult> {
+  const lines: string[] = [];
+  const own: CliIo = {
+    cwd: io.cwd,
+    env: io.env,
+    out: (line) => lines.push(line),
+    err: (line) => lines.push(line),
+    loadEnvFile: io.loadEnvFile,
+  };
+  const code = await run(own);
+  return { text: lines.join('\n'), isError: code !== 0 };
+}
+
+/** A folder for a check's evidence that is not there yet: `<name>-<time>`, as `run` names its own. */
+function evidenceFolder(io: CliIo, name: string): string {
+  const base = join(io.cwd, '.agentrypoint', `${name}-${stamp(new Date())}`);
+  let folder = base;
+  for (let n = 2; existsSync(folder); n++) folder = `${base}-${n}`;
+  return folder;
+}
+
+function busy(check: Check): ToolResult {
+  return {
+    isError: true,
+    text: `A check is already running: ${check.what}, with its evidence in ${check.folder}. One runs at a time. Wait for it with check_status, or end it with stop_check.`,
+  };
+}
+
+export function localTools(context: ToolsContext): Tool[] {
+  const { io, deps, desk } = context;
+
+  return [
+    define({
+      name: 'doctor',
+      title: 'Check this machine',
+      description:
+        'Check that this machine can run a test: Node.js, Chromium, and each model provider with the names of the settings it reads. A key is never printed. Call it when a run cannot start, and before the first run on a real store.',
+      input: z.strictObject({}),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: () => collected(io, (own) => doctorCommand(own, deps, context.nodeVersion)),
+    }),
+
+    define({
+      name: 'run_demo',
+      title: 'Run the demo shop',
+      description:
+        'Run one check of the demo shop that is built into this tool and served from this machine: a scripted agent adds a blue t-shirt in size M to the basket and reaches the payment page. It needs no store, no model and no key, so it is the first thing to call. Give `fault` to break the shop in a known way and see how a failed run is reported: the step it stopped at, the cause, the reason and the fix. It writes a report under .agentrypoint/ in the working folder. Nothing is ever paid for.',
+      input: z.strictObject({
+        fault: z
+          .enum(FAULT_IDS)
+          .optional()
+          .describe('The fault the demo shop should have. Left out, or "none": the shop as it should be.'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      run: async ({ fault = 'none' }, call) => {
+        const running = desk.running();
+        if (running) return busy(running);
+        const folder = evidenceFolder(io, `demo-store-${fault}`);
+        const check = desk.start('the demo shop', folder, (own) =>
+          runCommand(own, deps, undefined, { demo: true, fault, out: folder }),
+        );
+        // A script on a shop on this machine: seconds, so it is waited for to the end.
+        await waitFor(check, MAX_WAIT_SECONDS, call.signal);
+        return describeCheck(check);
+      },
+    }),
+
+    define({
+      name: 'init_journey',
+      title: 'Write a starter journey file',
+      description:
+        'Write a starter journey file: one task an AI agent should be able to finish on a store, as a short YAML file with a goal and the checks that decide success. Then set its goal and its success checks for the store, and check it with validate_journey. It never replaces a file that is there.',
+      input: z.strictObject({
+        file: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('The file to write, inside the working folder. Left out: journey.yaml.'),
+        site: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('The https address of the store to test, such as https://your-store.example.'),
+      }),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      run: async ({ file = 'journey.yaml', site }) => {
+        const inside = relative(io.cwd, resolve(io.cwd, file));
+        if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) {
+          return {
+            isError: true,
+            text: `${file} is not a file inside the working folder, ${io.cwd}. A journey file is written there or nowhere.`,
+          };
+        }
+        return collected(io, (own) => initCommand(own, file, site === undefined ? {} : { site }));
+      },
+    }),
+
+    define({
+      name: 'validate_journey',
+      title: 'Check a journey file',
+      description:
+        'Check a journey file, and list every problem with the path of the value at fault, such as agents.0.harness. A field the format does not have is a problem too. Call it after each change to a journey file and before run_journey.',
+      input: z.strictObject({
+        file: z.string().min(1).describe('The journey file, as a path from the working folder.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: ({ file }) => collected(io, (own) => validateCommand(own, file)),
+    }),
+
+    define({
+      name: 'run_journey',
+      title: 'Run a journey on its store',
+      description:
+        'Run a journey file on its store. Each agent runs several times, each time in a new Chromium browser on this machine, and the answer is a pass rate for each agent and, for a failure, the step it stopped at, the cause, the reason and a suggested fix. It writes the evidence and report.html under .agentrypoint/ in the working folder. A run on a real store needs a model and its key (doctor names the settings) and takes minutes: if the check is still running after wait_seconds, the answer says so and check_status waits for the rest. The engine refuses every action it recognises that would pay or place an order. Each run makes real requests to the store, so only test a store whose owner has agreed to it.',
+      input: z.strictObject({
+        file: z.string().min(1).describe('The journey file, as a path from the working folder.'),
+        runs: z
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe('How many times each agent runs, from 1 to 20. Left out: what the file says.'),
+        concurrency: z
+          .int()
+          .min(1)
+          .max(8)
+          .optional()
+          .describe('How many runs at once, from 1 to 8. Left out: 1.'),
+        allow_localhost: z
+          .boolean()
+          .optional()
+          .describe('Allow a site on this machine (localhost and 127.0.0.1), as --allow-localhost does.'),
+        wait_seconds: waitSeconds,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      run: async ({ file, runs, concurrency, allow_localhost, wait_seconds }, call) => {
+        const running = desk.running();
+        if (running) return busy(running);
+        const name = basename(file, extname(file)) || 'journey';
+        const folder = evidenceFolder(io, name);
+        const check = desk.start(file, folder, (own) =>
+          runCommand(own, deps, file, {
+            out: folder,
+            ...(runs === undefined ? {} : { runs: String(runs) }),
+            ...(concurrency === undefined ? {} : { concurrency: String(concurrency) }),
+            ...(allow_localhost === true ? { allowLocalhost: true } : {}),
+          }),
+        );
+        await waitFor(check, wait_seconds ?? DEFAULT_WAIT_SECONDS, call.signal);
+        return describeCheck(check);
+      },
+    }),
+
+    define({
+      name: 'check_status',
+      title: 'Read the check that was started last',
+      description:
+        'The check this server started last: its whole result if it has ended, or what it has printed so far if it is still running. It waits up to wait_seconds for a running check to end. Call it after run_journey has said that a check is still running.',
+      input: z.strictObject({ wait_seconds: waitSeconds }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: async ({ wait_seconds }, call) => {
+        const check = desk.last();
+        if (!check) return { text: 'No check has been started by this server.', isError: false };
+        await waitFor(check, wait_seconds ?? DEFAULT_WAIT_SECONDS, call.signal);
+        return describeCheck(check);
+      },
+    }),
+
+    define({
+      name: 'stop_check',
+      title: 'End the running check',
+      description:
+        'End the check that is running. The run in progress is closed, its browser with it, and the runs that had finished are still reported.',
+      input: z.strictObject({}),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      run: async () => {
+        const check = desk.running();
+        if (!check) return { text: 'No check is running.', isError: false };
+        check.stop();
+        await check.ended;
+        return describeCheck(check);
+      },
+    }),
+
+    define({
+      name: 'count_agent_traffic',
+      title: 'Count the AI agents in an access log',
+      description:
+        "Count the requests in a web server's access log that name an AI agent, for each agent, and how many of them the store turned away. The file is read on this machine and nothing is sent anywhere. A gzip file is unpacked as it is read. It answers whether agents are visiting a store already.",
+      input: z.strictObject({
+        file: z.string().min(1).describe('The access log, as a path from the working folder.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: ({ file }) => collected(io, (own) => trafficCommand(own, file, {})),
+    }),
+  ];
+}

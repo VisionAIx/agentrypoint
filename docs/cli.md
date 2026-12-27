@@ -14,6 +14,7 @@ agentrypoint <command> [options]
 | [`traffic`](#traffic)   | Counts the AI agents in a web server's access log.                     |
 | [`sandbox`](#sandbox)   | Places one test order on a store that declares itself a test store.    |
 | [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
+| [`mcp`](#mcp)           | Serves these commands to an AI coding agent, as tools it can call.     |
 
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
 options, and `agentrypoint --version` prints the engine version. `agentrypoint` with nothing after
@@ -457,6 +458,34 @@ the command that installs the build this version of the engine starts:
 `npx playwright@<version> install chromium`, with the version of Playwright the engine runs on.
 When the machine is ready, its last lines name the two commands to try next.
 
+## mcp
+
+```
+agentrypoint mcp
+```
+
+Runs the engine as a [Model Context Protocol](https://modelcontextprotocol.io) server, so that an AI
+coding agent can call the commands on this page as tools. The agent's own program starts it and
+speaks the protocol to it on standard input and output. Typed at a terminal, it waits for a client
+and says so on the error stream.
+
+[Use it from an AI coding agent](mcp.md) shows how to add it to an agent, and describes each tool.
+In short:
+
+| Tool                                                              | The command it is                                             |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| `doctor`                                                          | [`doctor`](#doctor)                                           |
+| `run_demo`                                                        | [`run`](#the-demo) on the demo store                          |
+| `init_journey`                                                    | [`init`](#init), which here never replaces a file             |
+| `validate_journey`                                                | [`validate`](#validate)                                       |
+| `run_journey`, `check_status`, `stop_check`                       | [`run`](#run), started, waited for and stopped                |
+| `count_agent_traffic`                                             | [`traffic`](#traffic)                                         |
+| `hosted_list_journeys`, `hosted_start_check`, `hosted_read_check` | AgentryPoint's hosted service, with a token and not otherwise |
+
+[`sandbox`](#sandbox) is not offered: a test order is placed by a person. The command takes no
+options. It ends, with 0, when the agent's program closes the connection, and a check that is
+running then is ended with it.
+
 ## Settings
 
 | Setting                                | What it does                                                                                             |
@@ -466,6 +495,7 @@ When the machine is ready, its last lines name the two commands to try next.
 | `AGENTRYPOINT_GEMINI_MODEL`            | The Gemini model the `gemini-approximation` profile uses.                                                |
 | `AGENTRYPOINT_STEP_TIMEOUT_SECONDS`    | How long one step may take, from 5 to 600 seconds. The default is 30.                                    |
 | `AGENTRYPOINT_MODEL_ASK_AGAIN_SECONDS` | After how long a model that has not answered is asked again, from 1 to 60 seconds. The default is never. |
+| `AGENTRYPOINT_TOKEN`                   | An API token of an AgentryPoint workspace. Only [`mcp`](#mcp) reads it, to offer the hosted tools.       |
 | `NO_COLOR`                             | Set to anything, it turns colour off. Colour is only ever used when the output is a terminal.            |
 
 Each model provider reads its own key. They are listed in

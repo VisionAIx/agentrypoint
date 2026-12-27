@@ -1,5 +1,5 @@
 /**
- * The `agentrypoint` command: demo, init, validate, run, report, traffic, sandbox, doctor.
+ * The `agentrypoint` command: demo, init, validate, run, report, traffic, sandbox, doctor, mcp.
  *
  * `main` takes its arguments and everything it may touch as parameters and returns an exit code,
  * so the whole command can be run inside a test. `bin.ts` is the thin entry that passes the
@@ -10,6 +10,7 @@ import { Command, CommanderError } from 'commander';
 import { type DemoFlags, demoCommand } from './commands/demo.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import { type InitFlags, initCommand } from './commands/init.ts';
+import { mcpCommand } from './commands/mcp.ts';
 import { type ReportFlags, reportCommand } from './commands/report.ts';
 import { type RunFlags, runCommand } from './commands/run.ts';
 import { type SandboxFlags, sandboxCommand } from './commands/sandbox.ts';
@@ -49,6 +50,13 @@ should be, and one on the same shop with a fault. It prints each step, then what
 run, why, and what to fix, and it writes a report for each run.
 
 Exit codes: 0 the tour went as it should, 1 it did not or Chromium is missing, 2 wrong usage.`;
+
+const MCP_HELP = `
+An AI coding agent starts this command and speaks the Model Context Protocol to it on standard input
+and output. It offers the demo, init, validate, run, doctor and traffic as tools the agent can call.
+"sandbox" is not among them: a test order is placed by a person. See docs/mcp.md.
+
+Exit codes: 0 the agent's program closed the connection, 1 there was no standard input, 2 wrong usage.`;
 
 /**
  * What the command says when it is given nothing: what it is for, and the three commands to start
@@ -185,6 +193,14 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .description('check Node, Chromium and each model provider, without ever printing a key')
     .action(async () => {
       code = await doctorCommand(io, deps, process.version);
+    });
+
+  program
+    .command('mcp')
+    .description('serve these commands to an AI coding agent, as a Model Context Protocol server')
+    .addHelpText('after', MCP_HELP)
+    .action(async () => {
+      code = await mcpCommand(io, deps, process.version);
     });
 
   try {

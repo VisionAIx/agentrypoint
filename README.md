@@ -17,6 +17,7 @@
   <a href="#try-it">Try it</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#test-your-own-store">Test your store</a> ·
+  <a href="#use-it-from-your-coding-agent">From your coding agent</a> ·
   <a href="#break-it-on-purpose">Break it on purpose</a> ·
   <a href="#what-a-run-will-not-do">Safety</a> ·
   <a href="#documentation">Docs</a> ·
@@ -162,7 +163,7 @@ jobs:
         with:
           node-version: 24
       - run: npm init -y
-      - run: npm install agentrypoint@0.2.1
+      - run: npm install agentrypoint@0.3.0
       - run: npx playwright@1.65.2 install chromium
       - run: npx agentrypoint run journey.yaml --out agent-check
         env:
@@ -194,6 +195,30 @@ npx agentrypoint traffic access.log
 
 This counts the requests in a web server's access log that name an AI agent, and how many the store
 turned away. The file is read on your machine and nothing is sent anywhere.
+
+## Use it from your coding agent
+
+`agentrypoint mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI
+coding agent can run the demo, write and check a journey file, run it on your store and read the
+result for you. Its program starts the server with one line:
+
+```
+npx -y agentrypoint mcp
+```
+
+In Claude Code, the plugin brings the server together with a skill: a page that tells the agent how
+to write a journey that tests what you meant, and how to read a result without overstating it.
+
+```
+/plugin marketplace add VisionAIx/agentrypoint
+/plugin install agentrypoint@agentrypoint
+```
+
+For any other agent that reads [Agent Skills](https://agentskills.io),
+`npx skills add VisionAIx/agentrypoint` installs the skill alone.
+[Use it from an AI coding agent](docs/mcp.md) gives the lines for other clients, lists the tools,
+and says what the server reads and writes. A test order is not among the tools: that stays a
+command a person types.
 
 ## Break it on purpose
 
@@ -258,6 +283,7 @@ are. Found a way round one? Please [tell us privately](SECURITY.md).
 - [Agent identity](docs/agent-identity.md): telling which agent sent a request, and signing your own
 - [Method](docs/method.md): what a result measures, how it is judged and counted, and what is not tested
 - [Command reference](docs/cli.md): every command and option
+- [Use it from an AI coding agent](docs/mcp.md): the MCP server, its tools, and the skill
 - [Model notes](docs/model-notes.md): which open models did best on the demo shop
 - [Changelog](CHANGELOG.md) and [where to get help](SUPPORT.md)
 
