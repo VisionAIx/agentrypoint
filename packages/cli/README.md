@@ -49,6 +49,14 @@ reports are. `run --demo` makes one such run, and `--fault consent-banner` gives
 To test your own store, start with `npx agentrypoint init`, and see the
 [quickstart](https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md).
 
+## From an AI coding agent
+
+`agentrypoint mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server: an AI
+coding agent can run the demo, write and check a journey file, run it and read the result for you.
+Its program starts the server with `npx -y agentrypoint mcp`. See
+[Use it from an AI coding agent](https://github.com/VisionAIx/agentrypoint/blob/main/docs/mcp.md)
+for the line each client takes, the tools, and the skill that goes with them.
+
 ## What a run will not do
 
 The safety rules are code, not instructions to a model. The harness refuses every action it
@@ -62,6 +70,7 @@ model has browser actions only. Only test a store you own or have permission to 
 
 - [Quickstart](https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md)
 - [Command reference](https://github.com/VisionAIx/agentrypoint/blob/main/docs/cli.md)
+- [Use it from an AI coding agent](https://github.com/VisionAIx/agentrypoint/blob/main/docs/mcp.md)
 - [Journey file format](https://github.com/VisionAIx/agentrypoint/blob/main/docs/journey-format.md)
 - [Agents and models](https://github.com/VisionAIx/agentrypoint/blob/main/docs/agents-and-models.md)
 - [Security model](https://github.com/VisionAIx/agentrypoint/blob/main/docs/security.md)

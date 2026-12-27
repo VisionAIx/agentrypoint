@@ -70,7 +70,8 @@ documented default is `workers-ai/@cf/openai/gpt-oss-120b`, the model that did b
 own runs on its demo store: see [Model notes](model-notes.md).
 
 Settings are read from the environment, and `agentrypoint run` also reads a `.env` file in the
-folder it is run from. Never commit that file.
+folder it is run from. Never commit that file. Only these settings are taken from it, and an address
+it gives is used only with a key it also gives: see [`run`](cli.md#run).
 
 ### Providers
 

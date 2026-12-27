@@ -58,8 +58,12 @@ import {
 } from '@agentrypoint/spec';
 import { describe, expect, test } from 'vitest';
 import { starterJourney } from './commands/init.ts';
+import { MCP_INSTRUCTIONS } from './commands/mcp.ts';
 import type { CliIo } from './io.ts';
 import { main } from './main.ts';
+import { createDesk } from './mcp/desk.ts';
+import { HOSTED_ORIGIN, hostedTools, TOKEN_NAME } from './mcp/hosted.ts';
+import { DEFAULT_WAIT_SECONDS, localTools, MAX_WAIT_SECONDS } from './mcp/tools.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const DOCS = join(ROOT, 'docs');
@@ -101,6 +105,7 @@ const NAMES = [
   'method.md',
   'sandbox.md',
   'agent-identity.md',
+  'mcp.md',
 ];
 /** The two front pages, as paths from `docs/`: the repository's, and the npm package's. */
 const READMES = ['../README.md', '../packages/cli/README.md'];
@@ -225,7 +230,7 @@ describe('the documents', () => {
 
   test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    const commands = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor'];
+    const commands = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor', 'mcp'];
     for (const command of commands) {
       const part = section(text, `## ${command}`, '## ');
       expect(part, command).not.toBe('');
@@ -257,6 +262,59 @@ describe('the documents', () => {
     ]) {
       expect(text).toContain(`\`${name}\``);
     }
+  });
+
+  test('mcp: the page lists exactly the tools the server offers, with the waits, the setting and the address the code has', () => {
+    const io: CliIo = {
+      cwd: ROOT,
+      env: {},
+      out: () => undefined,
+      err: () => undefined,
+      loadEnvFile: () => undefined,
+    };
+    const local = localTools({
+      io,
+      deps: { browserStatus: async () => ({ ok: true, version: '1.2.3', detail: 'Chromium 1.2.3 starts.' }) },
+      desk: createDesk(io),
+      nodeVersion: process.version,
+    }).map((tool) => tool.name);
+    const hosted = hostedTools({ token: '', fetch }).map((tool) => tool.name);
+
+    const page = doc('mcp.md');
+    const rows = (heading: string): string[] =>
+      [...section(page, heading, '## ').matchAll(/^\| `([a-z_]+)` \|/gm)].map((match) => match[1] ?? '');
+    expect(rows('## The tools')).toEqual(local);
+    expect(rows('## The hosted service')).toEqual(hosted);
+    // The command reference names each tool once, and no tool that is not there.
+    const reference = section(doc('cli.md'), '## mcp', '## ');
+    const named = [...reference.matchAll(/`((?:hosted_)?[a-z]+_[a-z_]+)`/g)].map((match) => match[1] ?? '');
+    expect([...new Set(named)].sort()).toEqual(
+      [...local, ...hosted].filter((name) => name.includes('_')).sort(),
+    );
+
+    const flat = page.replace(/\s+/g, ' ');
+    expect(flat).toContain(`waits ${DEFAULT_WAIT_SECONDS} seconds`);
+    expect(flat).toContain(`up to ${MAX_WAIT_SECONDS} seconds`);
+    expect(flat).toContain(`\`${TOKEN_NAME}\``);
+    expect(flat).toContain(HOSTED_ORIGIN);
+    // A test order stays a command a person types.
+    expect(flat).toContain('`sandbox` is not offered');
+    expect(local.join(' ')).not.toMatch(/sandbox/);
+
+    // What the page and the server's own words promise of the order rule is what every page promises.
+    for (const [name, text] of [
+      ['mcp.md', flat],
+      ['what the server tells a model', MCP_INSTRUCTIONS.replace(/\s+/g, ' ')],
+    ] as const) {
+      expect(text, name).toContain('refuses every action it recognises that would pay or place an order');
+      expect(text, name).toMatch(/security\.md#limits-you-should-know-about/);
+      expect(text, name).not.toMatch(
+        /never pays|never places an order|refuses to place an order|does not pay/,
+      );
+    }
+    // The model is told of every tool it starts with, by name.
+    for (const tool of local) expect(MCP_INSTRUCTIONS, tool).toContain(tool);
+    for (const tool of hosted) expect(MCP_INSTRUCTIONS, tool).toContain(tool);
   });
 
   test('command reference: doctor prints the name of the default model and no key, token or address', async () => {
@@ -1033,7 +1091,7 @@ describe('the documents', () => {
       expect(first, name).toBeGreaterThan(text.indexOf('npm install agentrypoint'));
       // Where a page pins a version (a CI job should), it is the released one, and no page installs
       // from a release file: the package is on npm.
-      for (const match of text.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1], name).toBe('0.2.1');
+      for (const match of text.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1], name).toBe('0.3.0');
       expect(text, name).not.toMatch(/releases\/download\//);
     }
     // The release in the block has every command these pages show, so none is marked as missing

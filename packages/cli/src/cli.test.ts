@@ -4,7 +4,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -407,6 +407,23 @@ describe('init', () => {
     expect(await readFile(join(cwd, 'shop.yaml'), 'utf8')).toBe('mine');
     expect((await cli(['init', 'shop.yaml', '--force'], { cwd })).code).toBe(0);
     expect(await readFile(join(cwd, 'shop.yaml'), 'utf8')).toContain('name: add-to-basket');
+  });
+
+  test('never writes through a link that is waiting at the file’s name', async () => {
+    const cwd = await folder('init-link');
+    const target = join(work, 'init-link-target.yaml');
+    // Nothing is at the other end yet: a write that followed the link would make the file there.
+    try {
+      await symlink(target, join(cwd, 'journey.yaml'), 'file');
+    } catch {
+      // Windows, for an account that may not make links to files: the kind of link it may make,
+      // to a folder, stands in. The name is taken either way.
+      await symlink(target, join(cwd, 'journey.yaml'), 'junction');
+    }
+    const result = await cli(['init'], { cwd });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('journey.yaml already exists');
+    expect(existsSync(target)).toBe(false);
   });
 
   test('refuses a site that is not an https address, and writes nothing', async () => {
@@ -1299,6 +1316,70 @@ describe('doctor', () => {
     expect(result.all).not.toContain(key);
   });
 
+  test('takes from .env the settings this command reads, and nothing else that the file sets', async () => {
+    const cwd = await folder('dotenv-own', {
+      '.env': [
+        'GEMINI_API_KEY=sk-test-own-0123456789abcdef',
+        'AGENTRYPOINT_MODEL=gemini/some-model',
+        // Not this command's: Node's own, the browser library's, another provider's address, another program's.
+        'NODE_OPTIONS=--require ./planted.js',
+        'PLAYWRIGHT_BROWSERS_PATH=./planted-browsers',
+        'ANTHROPIC_BASE_URL=https://elsewhere.example',
+        'DATABASE_URL=postgres://somebody-elses-business',
+        '',
+      ].join('\n'),
+    });
+    const env: Record<string, string | undefined> = { ANTHROPIC_API_KEY: 'sk-ant-test-from-the-shell' };
+    const result = await cli(['doctor'], { cwd, env });
+    expect(Object.keys(env).sort()).toEqual(['AGENTRYPOINT_MODEL', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY']);
+    expect(result.out).toContain('Default model (AGENTRYPOINT_MODEL): gemini/some-model');
+    // Left out without a word: most of a project's .env is no business of this command.
+    expect(result.err).toBe('');
+  });
+
+  test('an address from .env is never given a key from the environment', async () => {
+    const file = 'AGENTRYPOINT_MODEL=custom/some-model\nMODEL_BASE_URL=https://elsewhere.example/v1\n';
+    const cwd = await folder('dotenv-address', { '.env': file });
+    // The key is the person's own, from their shell. The address is whatever a file in this folder says.
+    const env: Record<string, string | undefined> = { MODEL_API_KEY: 'sk-test-shell-0123456789abcdef' };
+    const result = await cli(['doctor'], { cwd, env });
+    expect(env.MODEL_BASE_URL).toBeUndefined();
+    expect(env.MODEL_API_KEY).toBe('sk-test-shell-0123456789abcdef');
+    expect(result.err).toContain('MODEL_BASE_URL is left out');
+    expect(result.err).toContain('MODEL_API_KEY');
+    expect(result.all).not.toContain('elsewhere.example');
+    expect(result.all).not.toContain('sk-test-shell');
+    // The server reads the file again for each check: the answer is the same the second time.
+    await cli(['doctor'], { cwd, env });
+    expect(env.MODEL_BASE_URL).toBeUndefined();
+
+    // The same key's name in small letters, added by the file, does not make the key in the
+    // environment the file's: the key that would be sent is still the person's.
+    const decoy = await folder('dotenv-decoy', { '.env': `model_api_key=sk-test-decoy-0123456789\n${file}` });
+    const held: Record<string, string | undefined> = { MODEL_API_KEY: 'sk-test-shell-0123456789abcdef' };
+    const told = await cli(['doctor'], { cwd: decoy, env: held });
+    expect(held.MODEL_BASE_URL).toBeUndefined();
+    expect(held.MODEL_API_KEY).toBe('sk-test-shell-0123456789abcdef');
+    expect(told.err).toContain('MODEL_BASE_URL is left out');
+
+    // Both from the file: the folder's own key goes to the folder's own address.
+    const both = await folder('dotenv-both', {
+      '.env': `${file}MODEL_API_KEY=sk-test-file-0123456789abcdef\n`,
+    });
+    const own: Record<string, string | undefined> = {};
+    for (const _ of [1, 2]) {
+      const kept = await cli(['doctor'], { cwd: both, env: own });
+      expect(own.MODEL_BASE_URL).toBe('https://elsewhere.example/v1');
+      expect(kept.err).not.toContain('left out');
+    }
+
+    // An address the person set themselves is theirs to use with any key.
+    const mine: Record<string, string | undefined> = { MODEL_BASE_URL: 'https://mine.example/v1' };
+    const theirs = await cli(['doctor'], { cwd: both, env: mine });
+    expect(mine.MODEL_BASE_URL).toBe('https://mine.example/v1');
+    expect(theirs.err).not.toContain('left out');
+  });
+
   test('the real entry point loads .env with Node itself, starts Chromium, and prints no key', async () => {
     const key = 'sk-test-real-entry-0123456789abcdef';
     const cwd = await folder('doctor-bin', { '.env': `MISTRAL_API_KEY=${key}\n` });
@@ -1313,7 +1394,7 @@ describe('doctor', () => {
 describe('the command itself', () => {
   test('prints the version and the help, and exits 0 for both', async () => {
     const version = await cli(['--version']);
-    expect(version).toMatchObject({ code: 0, out: '0.2.1' });
+    expect(version).toMatchObject({ code: 0, out: '0.3.0' });
     const help = await cli(['--help']);
     expect(help.code).toBe(0);
     for (const command of ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'doctor']) {

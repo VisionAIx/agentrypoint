@@ -25,12 +25,14 @@ const DOCUMENTS = [
   'docs/cli.md',
   'docs/failure-causes.md',
   'docs/journey-format.md',
+  'docs/mcp.md',
   'docs/method.md',
   'docs/model-notes.md',
   'docs/quickstart.md',
   'docs/sandbox.md',
   'docs/security.md',
   'packages/cli/README.md',
+  'skills/agentrypoint/SKILL.md',
 ];
 
 /** A folder that belongs to a person, on Windows, macOS or Linux. */

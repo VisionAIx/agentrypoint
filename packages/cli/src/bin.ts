@@ -43,6 +43,7 @@ process.exitCode = await main(process.argv.slice(2), {
   err: (line) => process.stderr.write(`${line}\n`),
   loadEnvFile: (path) => process.loadEnvFile(path),
   signal: controller.signal,
+  input: process.stdin,
   isTerminal: process.stdout.isTTY === true,
   ...(typeof process.stdout.columns === 'number' ? { columns: process.stdout.columns } : {}),
   ...(command ? { command } : {}),

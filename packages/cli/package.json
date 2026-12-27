@@ -1,6 +1,7 @@
 {
   "name": "agentrypoint",
-  "version": "0.2.1",
+  "version": "0.3.0",
+  "mcpName": "io.github.VisionAIx/agentrypoint",
   "description": "Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops.",
   "keywords": [
     "ai-agents",
@@ -11,7 +12,10 @@
     "browser-testing",
     "playwright",
     "llm",
-    "cli"
+    "cli",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol"
   ],
   "homepage": "https://agentrypoint.com/open-source/",
   "bugs": {
@@ -43,6 +47,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "commander": "15.1.0",
     "playwright": "1.65.2",
     "tldts": "7.6.6",
@@ -58,6 +63,7 @@
     "@agentrypoint/sandbox": "workspace:*",
     "@agentrypoint/spec": "workspace:*",
     "@agentrypoint/traffic": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^24.0.0",
     "esbuild": "0.28.2",
     "typescript": "6.0.3",

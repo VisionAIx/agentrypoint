@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/report",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Single-file HTML report for an AgentryPoint check.",
   "license": "Apache-2.0",
   "type": "module",

@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { lstat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { JourneyValidationError, parseJourney } from '@agentrypoint/spec';
 import { brief, type CliIo, EXIT } from '../io.ts';
@@ -67,13 +66,25 @@ export async function initCommand(io: CliIo, file: string | undefined, flags: In
     io.err(`"${site}" cannot be used as the site: it ${reason}.`);
     return EXIT.FAILED;
   }
-  if (existsSync(path) && !flags.force) {
+  // Whether anything has the name, the name itself looked at and not followed: a link whose other
+  // end is not there yet has it too, and a write would go through it and make the file elsewhere.
+  const taken = await lstat(path).then(
+    () => true,
+    () => false,
+  );
+  if (taken && !flags.force) {
     io.err(`${name} already exists. Use --force to replace it, or give another file name.`);
     return EXIT.FAILED;
   }
   try {
-    await writeFile(path, text, 'utf8');
+    // Unless told to replace it, the file is made only if nothing has its name, so a file that
+    // appeared since the look above is kept too.
+    await writeFile(path, text, { encoding: 'utf8', flag: flags.force ? 'w' : 'wx' });
   } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'EEXIST') {
+      io.err(`${name} already exists. Use --force to replace it, or give another file name.`);
+      return EXIT.FAILED;
+    }
     io.err(`${name} could not be written: ${brief(error)}`);
     return EXIT.FAILED;
   }
