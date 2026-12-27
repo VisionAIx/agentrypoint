@@ -4,8 +4,8 @@
  * a file in the folder. So a file a tool reads or writes is held to where the person started the
  * server, and that is decided on the path as the file system resolves it, not only as it is written.
  */
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 
 /** A file a tool may use, or the words that refuse it. */
 export type Placed = { ok: true } | { ok: false; refusal: string };
@@ -16,6 +16,59 @@ export type Placed = { ok: true } | { ok: false; refusal: string };
  * file system is asked anything.
  */
 const elsewhere = (path: string): boolean => /^[\\/]{2}/.test(path);
+
+/**
+ * What is at a path, without following it: a link's target, null for a file or a folder, and
+ * nothing for what is not there.
+ */
+export type Look = (path: string) => string | null | undefined;
+
+const onDisk: Look = (path) => {
+  try {
+    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null;
+  } catch {
+    return undefined;
+  }
+};
+
+/** More links than this in one path is a circle. */
+const MAX_LINKS = 40;
+
+const partsOf = (path: string, root: string): string[] =>
+  path
+    .slice(root.length)
+    .split(/[\\/]+/)
+    .filter(Boolean);
+
+/**
+ * Whether a path leads to another machine or a device through a link. On Windows a link may name
+ * a share on another machine, and to follow it is already to ask that machine for it. So the path
+ * is walked a part at a time and each part is looked at without being followed: a link's target is
+ * read as words, and if those words name another machine, nothing more is looked at.
+ */
+export function leadsElsewhere(path: string, look: Look = onDisk): boolean {
+  let links = 0;
+  let at = parse(path).root;
+  const rest = partsOf(path, at);
+  while (rest.length > 0) {
+    const next = join(at, rest.shift() as string);
+    const link = look(next);
+    // Nothing is there, so there is nothing further to follow.
+    if (link === undefined) return false;
+    if (link === null) {
+      at = next;
+      continue;
+    }
+    links += 1;
+    // The link's own words decide it: a share or a device is named in full, never relative to here.
+    if (links > MAX_LINKS || elsewhere(link)) return true;
+    const target = resolve(at, link);
+    // The walk goes on from where the link leads, which may hold a link of its own.
+    at = parse(target).root;
+    rest.unshift(...partsOf(target, at));
+  }
+  return false;
+}
 
 /** Whether `path` is below `folder`, both as they are written. */
 function below(folder: string, path: string): boolean {
@@ -43,6 +96,8 @@ export function journeyFile(cwd: string, file: string): Placed {
   if (elsewhere(file)) return { ok: false, refusal };
   const path = resolve(cwd, file);
   if (elsewhere(path) || !below(cwd, path)) return { ok: false, refusal };
+  // Before anything follows a link: one that names another machine is never followed.
+  if (leadsElsewhere(path)) return { ok: false, refusal };
   try {
     const home = realpathSync(cwd);
     const real = resolved(path);
@@ -62,7 +117,7 @@ export function logFile(cwd: string, file: string): Placed {
   const far = `${file} is on another machine or is a device. An access log is read from a file on this machine: copy it here first.`;
   if (elsewhere(file)) return { ok: false, refusal: far };
   const path = resolve(cwd, file);
-  if (elsewhere(path)) return { ok: false, refusal: far };
+  if (elsewhere(path) || leadsElsewhere(path)) return { ok: false, refusal: far };
   try {
     if (!statSync(path).isFile()) return { ok: false, refusal: `${file} is not a file.` };
   } catch {

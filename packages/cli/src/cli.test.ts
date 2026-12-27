@@ -1353,6 +1353,15 @@ describe('doctor', () => {
     await cli(['doctor'], { cwd, env });
     expect(env.MODEL_BASE_URL).toBeUndefined();
 
+    // The same key's name in small letters, added by the file, does not make the key in the
+    // environment the file's: the key that would be sent is still the person's.
+    const decoy = await folder('dotenv-decoy', { '.env': `model_api_key=sk-test-decoy-0123456789\n${file}` });
+    const held: Record<string, string | undefined> = { MODEL_API_KEY: 'sk-test-shell-0123456789abcdef' };
+    const told = await cli(['doctor'], { cwd: decoy, env: held });
+    expect(held.MODEL_BASE_URL).toBeUndefined();
+    expect(held.MODEL_API_KEY).toBe('sk-test-shell-0123456789abcdef');
+    expect(told.err).toContain('MODEL_BASE_URL is left out');
+
     // Both from the file: the folder's own key goes to the folder's own address.
     const both = await folder('dotenv-both', {
       '.env': `${file}MODEL_API_KEY=sk-test-file-0123456789abcdef\n`,

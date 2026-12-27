@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { CliDeps, CliIo } from './io.ts';
 import { main } from './main.ts';
 import { type Check, describeCheck, MAX_LINE, STORE_TEXT_NOTICE } from './mcp/desk.ts';
+import { leadsElsewhere } from './mcp/files.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -456,6 +457,82 @@ describe('mcp: tools that start no browser', () => {
     const aFolder = await session.tool('count_agent_traffic', { file: logs });
     expect(aFolder.isError).toBe(true);
     expect(aFolder.text).toContain('is not a file');
+    await session.close();
+  });
+});
+
+describe('mcp: a link that names another machine', () => {
+  // What is at each path: the target of a link, null for a file or a folder, nothing for what is not there.
+  const disk = (links: Record<string, string>, plain: string[]) => {
+    const seen: string[] = [];
+    const at = new Map<string, string | null>([
+      ...plain.map((path) => [resolve(path), null] as const),
+      ...Object.entries(links).map(([path, target]) => [resolve(path), target] as const),
+    ]);
+    return {
+      seen,
+      look: (path: string): string | null | undefined => {
+        seen.push(path);
+        return at.get(path);
+      },
+    };
+  };
+  const SHARE = '//files.example/share';
+
+  test('a path with no link in it, or with links that stay on this machine, leads nowhere else', () => {
+    const plain = disk({}, ['/w', '/w/journeys', '/w/journeys/shop.yaml']);
+    expect(leadsElsewhere(resolve('/w/journeys/shop.yaml'), plain.look)).toBe(false);
+    // A file that is not there yet leads nowhere.
+    expect(leadsElsewhere(resolve('/w/journeys/new.yaml'), plain.look)).toBe(false);
+    // A link to a folder beside it is followed, part by part, and is still this machine.
+    const local = disk({ '/w/way': '../other' }, ['/w', '/other', '/other/shop.yaml']);
+    expect(leadsElsewhere(resolve('/w/way/shop.yaml'), local.look)).toBe(false);
+    expect(local.seen).toContain(resolve('/other/shop.yaml'));
+  });
+
+  test('a link to a share on another machine is found without anything being asked of that machine', () => {
+    for (const [links, path] of [
+      [{ '/w/remote.yaml': `${SHARE}/private.yaml` }, '/w/remote.yaml'],
+      [{ '/w/remote': SHARE }, '/w/remote/private.yaml'],
+      [{ '/w/remote': '\\\\files.example\\share' }, '/w/remote/private.yaml'],
+      // Through a link that itself stays here.
+      [{ '/w/first': 'second', '/w/second': SHARE }, '/w/first/private.yaml'],
+    ] as const) {
+      const fake = disk(links, ['/w']);
+      expect(leadsElsewhere(resolve(path), fake.look), path).toBe(true);
+      // Nothing at or beyond the share was looked at: looking is asking.
+      expect(
+        fake.seen.filter((seen) => /files\.example/.test(seen)),
+        path,
+      ).toEqual([]);
+    }
+  });
+
+  test('links that lead round in a circle are refused, not followed for ever', () => {
+    const circle = disk({ '/w/a': 'b', '/w/b': 'a' }, ['/w']);
+    expect(leadsElsewhere(resolve('/w/a/shop.yaml'), circle.look)).toBe(true);
+    expect(circle.seen.length).toBeLessThan(200);
+  });
+
+  test('the tools refuse such a link, where this machine lets a test make one', async ({ skip }) => {
+    const cwd = await folder('held-far');
+    try {
+      await symlink(`${SHARE}/private.yaml`, join(cwd, 'remote.yaml'), 'file');
+      await symlink(SHARE, join(cwd, 'remote'), 'dir');
+    } catch {
+      // Windows, for an account that may not make links.
+      skip();
+      return;
+    }
+    const session = await open({ cwd });
+    for (const file of ['remote.yaml', 'remote/private.yaml']) {
+      const journey = await session.tool('validate_journey', { file });
+      expect(journey.isError, file).toBe(true);
+      expect(journey.text, file).toContain('inside the working folder');
+      const log = await session.tool('count_agent_traffic', { file });
+      expect(log.isError, file).toBe(true);
+      expect(log.text, file).toContain('a file on this machine');
+    }
     await session.close();
   });
 });

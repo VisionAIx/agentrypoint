@@ -80,7 +80,16 @@ const fileMaySet = (name: string): boolean =>
   name === 'NO_COLOR' ||
   name === 'FORCE_COLOR';
 
-/** For each environment a file was read into: the settings that came from the file. */
+/**
+ * Names are compared as the platform reads them. On Windows the environment finds a name in any
+ * case, so `model_base_url` is `MODEL_BASE_URL` there. Everywhere else they are two names, and only
+ * the one in capitals is a setting.
+ */
+const ANY_CASE = process.platform === 'win32';
+const asRead = (name: string): string => (ANY_CASE ? name.toUpperCase() : name);
+const sameName = (one: string, other: string): boolean => asRead(one) === asRead(other);
+
+/** For each environment a file was read into: the names that came from the file, as it wrote them. */
 const fromFile = new WeakMap<object, Set<string>>();
 
 /**
@@ -89,9 +98,9 @@ const fromFile = new WeakMap<object, Set<string>>();
  * The folder may be anybody's: a repository somebody else wrote, opened by a person whose own keys
  * are in their shell. So the file is held to two rules. It gives this command's settings and no
  * others. And an address it gives is used only with a key it also gives: a key from the
- * environment is the person's, and a file in a folder does not say where that is sent.
- *
- * Names are compared in capitals, because on Windows the environment finds a name in any case.
+ * environment is the person's, and a file in a folder does not say where that is sent. Whose a key
+ * is goes by the name it is read under: a second name beside it that differs only in case changes
+ * nothing about a key the person set.
  */
 export function loadEnvironment(io: CliIo): Record<string, string | undefined> {
   const file = join(io.cwd, '.env');
@@ -107,14 +116,18 @@ export function loadEnvironment(io: CliIo): Record<string, string | undefined> {
   fromFile.set(io.env, known);
   for (const name of set()) {
     if (before.has(name)) continue;
-    if (fileMaySet(name.toUpperCase())) known.add(name.toUpperCase());
+    if (fileMaySet(asRead(name))) known.add(name);
     else delete io.env[name];
   }
-  const theirs = new Set([...before].map((name) => name.toUpperCase()).filter((name) => !known.has(name)));
+  // The person's own: there before this file was read, and not put there by an earlier reading of it.
+  const theirs = [...before].filter((name) => !known.has(name));
   for (const [address, key] of ADDRESS_AND_KEY) {
-    if (!known.has(address) || !theirs.has(key)) continue;
-    for (const name of set()) if (name.toUpperCase() === address) delete io.env[name];
-    known.delete(address);
+    const given = set().filter((name) => known.has(name) && sameName(name, address));
+    if (given.length === 0 || !theirs.some((name) => sameName(name, key))) continue;
+    for (const name of given) {
+      delete io.env[name];
+      known.delete(name);
+    }
     io.err(
       `The .env file in this folder sets ${address}, but the key it would be used with, ${key}, comes from the environment and not from that file. ${address} is left out, so that the key is not sent to an address a file in a folder chose. To use that address, put the key in the same file, or set ${address} in the environment.`,
     );
