@@ -7,6 +7,8 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-28
+
 ### Added
 
 - **A folder for a directory of plugins that takes no program: `plugins/agentrypoint`.** It holds
@@ -16,6 +18,22 @@ the journey file format or the command's options; this page will say so.
   give the person the install page. Everything else in it is the skill as given out, word for word,
   and a test holds the two together. The plugin at the top of the repository, which brings the MCP
   server, is as it was.
+
+### Fixed
+
+- **A sign-in page that asks who you are first is a login wall.** Many shops ask for an email
+  address or a phone number on one page, and for the password or a code on the next. Such a page has
+  no password field, so a run that was sent to it and could go no further was filed under "Step
+  limit or timeout reached". It is now a login wall when the page's own address says it is the
+  sign-in page (`/login`, `/account/sign-in/`, `/login.html`) and the page asks for something. An
+  email field on any other page, such as an offer, is not one.
+- **The slider page of Alibaba's shops is bot protection.** A visitor the shop doubts is sent to a
+  page with a slider to drag. The page answers 200 and carries none of the marks the engine knew, so
+  a run that never got past it was filed under "Step limit or timeout reached" too. The page is now
+  known by its own address and its own container, and the run's cause is "Blocked by bot
+  protection", with the mark `alibaba-challenge`. A page that only uses the same words is not one.
+
+Both were found by running the engine on shops that are open to everyone, on 28 December 2026.
 
 ## 0.3.0 - 2026-12-27
 

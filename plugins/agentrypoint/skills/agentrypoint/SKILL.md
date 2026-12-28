@@ -15,7 +15,7 @@ compatibility: >-
   and Chromium installed through Playwright), or the agentrypoint MCP server already connected. This
   copy of the skill installs nothing and fetches nothing.
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
   homepage: https://agentrypoint.com
   repository: https://github.com/VisionAIx/agentrypoint
 ---

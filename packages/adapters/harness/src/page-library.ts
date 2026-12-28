@@ -614,6 +614,12 @@ export function pageLibrary() {
     ) {
       found.push('akamai-block');
     }
+    // Alibaba's shops send a visitor they doubt to a page with a slider to drag, at an address of
+    // its own, and draw the slider in a container of its own. Both are as AliExpress served them on
+    // 28 December 2026. The page answers 200, so no status gives it away.
+    if (/\/_____tmd_____\/punish/.test(location.pathname) || has('#baxia-punish')) {
+      found.push('alibaba-challenge');
+    }
     // Imperva answers in place of a page with one frame from its own resource path, and the frame's
     // address carries the error code (`edet`). The same frame is its page for a store that did not
     // answer, so only the codes its documentation gives a block or a challenge count: 12 is a

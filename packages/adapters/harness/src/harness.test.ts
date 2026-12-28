@@ -313,6 +313,44 @@ send(); setInterval(send, 200);</script>
         `<!doctype html><title>Sucuri Website Firewall - Access Denied: what the page means</title><nav>${menu}</nav><main><h1>What the page means</h1><p>The firewall shows this page when a request breaks one of its rules.</p></main>`,
       );
     }
+    // Alibaba's slider page as AliExpress served it on 28 December 2026: a 200, its own container
+    // and slider, and its script as a data block, so the browser fetches nothing.
+    if (path === '/wall/alibaba') {
+      return wall(
+        200,
+        '<!doctype html><title>CAPTCHA Verification</title><div id="baxia-punish" class="baxia-punish"><p>Please drag the slider to verify</p><div id="nocaptcha" class="nc-container"><div id="nc_1_wrapper" class="nc_wrapper"><span id="nc_1_n1z" class="nc_iconfont" role="button"></span><div id="nc_1__scale_text">Please slide to verify</div></div></div></div><script type="text/plain" src="https://g.alicdn.com/bsop-static/sufei-punish/0.1.132/build/punishpage.min.js"></script>',
+      );
+    }
+    // The address Alibaba sends the browser to for that page, with a body that has none of its marks.
+    if (path === '/_____tmd_____/punish') {
+      return html('<!doctype html><title>CAPTCHA Verification</title><main><p>One moment.</p></main>');
+    }
+    // A full page that only uses the slider page's words: two photos to compare, with a shop's menu.
+    if (path === '/help/slider') {
+      const menu = Array.from({ length: 14 }, (_, n) => `<a href="/next?c=${n}">Category ${n}</a>`).join('');
+      return html(
+        `<!doctype html><title>Before and after</title><nav>${menu}</nav><main><h1>Before and after</h1><p>Please drag the slider to verify the difference. Please slide to verify.</p></main>`,
+      );
+    }
+    // A sign-in page that asks who you are first: one field, and no password until the next page.
+    // Temu's, read on 28 December 2026, is at /login.html and has one text field.
+    if (path === '/login.html' || path === '/account/sign-in/') {
+      return html(`<!doctype html><title>Register &amp; Login</title><main><h1>Sign in / Register</h1>
+<form><input type="text" aria-label="Please enter your email address"><button type="submit">Continue</button></form>
+<button type="button">Continue with Google</button></main>`);
+    }
+    // A page at a sign-in address that asks for nothing.
+    if (path === '/log-in') {
+      return html(
+        '<!doctype html><title>Signed out</title><main><h1>You are signed out</h1><a href="/">Home</a></main>',
+      );
+    }
+    // An email field on a page that is no sign-in page: an offer, and a help article whose address
+    // only has the word in it.
+    if (path === '/offer' || path === '/help/login-problems') {
+      return html(`<!doctype html><title>Offer</title><main><h1>10% off your first order</h1>
+<form><label>Email <input name="email" type="email"></label><button type="submit">Send me the code</button></form></main>`);
+    }
     if (path === '/hang') return; // never answers
     if (path === '/slow') {
       // Longer than the time an action is given: the click worked, the next page is just slow.
@@ -725,6 +763,8 @@ describe("whose bot protection answered, by the vendor's own marks", () => {
     ['/wall/sucuri-lines', 'sucuri-block'],
     ['/wall/wordfence', 'wordfence-block'],
     ['/wall/px', 'perimeterx-challenge'],
+    ['/wall/alibaba', 'alibaba-challenge'],
+    ['/_____tmd_____/punish', 'alibaba-challenge'],
   ])('%s carries the mark %s', async (path, marker) => {
     expect(await marks(path)).toContain(marker);
   });
@@ -734,6 +774,7 @@ describe("whose bot protection answered, by the vendor's own marks", () => {
     expect(await marks('/wall/sucuri-origin')).toEqual([]);
     expect(await marks('/wall/imperva-origin')).toEqual([]);
     expect(await marks('/help/sucuri')).toEqual([]);
+    expect(await marks('/help/slider')).toEqual([]);
     expect(await marks('/next')).toEqual([]);
   });
 
@@ -743,6 +784,28 @@ describe("whose bot protection answered, by the vendor's own marks", () => {
     // Its CAPTCHA action is a puzzle for a person. An agent that met one was stopped by it.
     expect(await marks('/wall/aws-captcha', '/next')).toEqual(['aws-waf-challenge']);
     expect(await marks('/wall/aws-captcha', '/wall/aws-challenge', '/next')).toEqual(['aws-waf-challenge']);
+  });
+});
+
+describe('a sign-in page that asks who you are before it asks for a password', () => {
+  const walled = async (path: string): Promise<boolean> => {
+    const [journey, agent] = labJourney([{ goto: path }]);
+    return (await run(journey, agent)).signals.login_required;
+  };
+
+  test.each(['/login.html', '/account/sign-in/'])(
+    '%s, with one field and no password, is a login wall',
+    async (path) => {
+      expect(await walled(path)).toBe(true);
+    },
+  );
+
+  test.each([
+    ['/log-in', 'a page at a sign-in address that asks for nothing'],
+    ['/offer', 'an email field on a page that is no sign-in page'],
+    ['/help/login-problems', 'an address that only has the word in it'],
+  ])('%s is not one: %s', async (path) => {
+    expect(await walled(path)).toBe(false);
   });
 });
 

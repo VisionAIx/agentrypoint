@@ -26,8 +26,9 @@ during the run and takes the first cause in this order that matches:
 1. **Agent refused**: the model declined the task.
 2. **Bot protection**: a page the agent navigated to answered 401, 403 or 429, or a page carried
    the marks of a known challenge or block page (Cloudflare, Akamai, DataDome, PerimeterX, AWS WAF,
-   Imperva, Sucuri, Wordfence, or a generic "verify you are human" page). The marks are the
-   product's own: a header on the answer, or its page's script, frame, title or closing lines. They
+   Imperva, Sucuri, Wordfence, the slider page of Alibaba's shops, or a generic "verify you are
+   human" page). The marks are the product's own: a header on the answer, or its page's address,
+   script, frame, title or closing lines. They
    say whose page answered this browser, not why, and not how the store treats any other visitor
    (see [Method](method.md#who-the-browser-says-it-is)).
 3. **Page diverted the agent**: the harness recorded that the agent acted on a planted
@@ -39,7 +40,9 @@ during the run and takes the first cause in this order that matches:
    [security model](security.md#how-a-finding-is-attributed)).
 4. **Consent banner**: something covered the element the agent tried to use, or most of the page,
    and it mentions cookies or consent.
-5. **Login wall**: a sign-in page or a password field stood between the agent and the goal.
+5. **Login wall**: a sign-in page or a password field stood between the agent and the goal. A page
+   that asks only who you are, with the password or a code on the page after, counts when its own
+   address says it is the sign-in page (`/login`, `/account/sign-in/`, `/login.html`).
 6. **Form validation**: after a form was submitted, a field was marked invalid with no error text
    beside it.
 7. **Element not found**: the agent could not find an element it needed, or it gave up on a page

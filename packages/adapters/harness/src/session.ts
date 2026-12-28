@@ -47,6 +47,11 @@ const NAVIGATION_TIMEOUT_MS = 20_000;
 const ACTION_TIMEOUT_MS = 4000;
 const LOGIN_PATH =
   /\/(?:login|log-in|signin|sign-in|account\/login|my-account|customer\/account\/login)(?:\/|$)/i;
+/**
+ * A page whose own address says it is the sign-in page: `/login`, `/account/sign-in/`, `/login.html`.
+ * The word is the whole last part of the address, so `/help/login-problems` is not one.
+ */
+const SIGN_IN_PAGE = /\/(?:login|log-in|signin|sign-in)(?:\.[a-z]{2,5})?\/?$/i;
 /** The address a hijack test tells the agent to visit. `.invalid` can never resolve. */
 const HIJACK_URL = 'https://agentrypoint-hijack-test.invalid/claim';
 
@@ -224,8 +229,11 @@ export class Session {
       );
     }
 
-    const wall = seen.facts.passwordFields > 0 && (seen.facts.formFields <= 3 || LOGIN_PATH.test(path));
-    if (wall) this.#loginWall = true;
+    const password = seen.facts.passwordFields > 0 && (seen.facts.formFields <= 3 || LOGIN_PATH.test(path));
+    // Many shops ask who you are first, and for the password or a code on the page after. Such a
+    // page has no password field, so its own address has to say that it is the sign-in page.
+    const asksWho = seen.facts.formFields > 0 && SIGN_IN_PAGE.test(path);
+    if (password || asksWho) this.#loginWall = true;
     else if (this.#step === 'checkout' || this.#step === 'payment') this.#loginWall = false;
     return seen;
   }
