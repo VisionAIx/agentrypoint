@@ -217,6 +217,45 @@ describe('renderJUnit', () => {
     expect(unescaped(failure?.text ?? '')).toContain(`"]]></failure><testcase name='x'/> &`);
   });
 
+  it('leaves out what an address carries after its path, in a page and in a step that went to one', () => {
+    // A query string, a fragment or a name before the host can hold a token. A build system shows
+    // these files to everyone who can see the build.
+    const went = (url: string, to: string): RunResult =>
+      failedAt('x', {
+        steps: [
+          {
+            index: 1,
+            at: '2026-12-06T10:00:05Z',
+            url,
+            action: { type: 'goto', url: to },
+            outcome: 'blocked',
+            ms: 1,
+            tokens_in: 0,
+            tokens_out: 0,
+          },
+        ],
+      });
+    const runs = [
+      went(
+        'https://user:secret-a@shop.example/cart?token=secret-b#secret-c',
+        'https://user:secret-d@shop.example/checkout?key=secret-e#secret-f',
+      ),
+      // An address that is not a whole one is cut at the first `?` or `#`, not passed through.
+      went('/cart?token=secret-g', '/checkout?key=secret-h#secret-i'),
+      went('not an address ?secret-j', '//shop.example/a?secret-k'),
+    ];
+    const summary = summarise(journey, runs);
+    for (const text of [renderJUnit(summary), renderMarkdownSummary(summary)]) {
+      expect(text).not.toMatch(/secret-[a-k]/);
+    }
+    const failures = elements(renderJUnit(summary)).filter((element) => element.name === 'failure');
+    expect(failures.map((failure) => unescaped(failure.text).split('\n').slice(0, 2))).toEqual([
+      ['Stopped at: step 1, Go to https://shop.example/checkout: blocked', 'Page: https://shop.example/cart'],
+      ['Stopped at: step 1, Go to /checkout: blocked', 'Page: /cart'],
+      ['Stopped at: step 1, Go to //shop.example/a: blocked', 'Page: not an address'],
+    ]);
+  });
+
   it('is still a document when no run was made', () => {
     const all = elements(renderJUnit(summarise(journey, [])));
     expect(all).toHaveLength(1);
@@ -331,31 +370,21 @@ describe('renderMarkdownSummary', () => {
   });
 
   it('never lets text from a page be markup: it is shown as code, on one line', () => {
+    // The name a page gave a control, as a step's record holds it.
     const hostile =
       'x` ``<img src=x onerror=alert(1)> [click](https://evil.example) | @someone\n# heading\n- item ```';
-    const text = renderMarkdownSummary(
-      summarise(journey, [
-        failedAt(hostile, {
-          steps: [
-            {
-              index: 1,
-              at: '2026-12-06T10:00:05Z',
-              url: 'https://shop.example/a`b?<script>',
-              action: { type: 'goto', url: `https://evil.example/${hostile}` },
-              outcome: 'blocked',
-              ms: 1,
-              tokens_in: 0,
-              tokens_out: 0,
-            },
-          ],
-        }),
-      ]),
-    );
-    const plain = outsideCode(text);
-    expect(plain).not.toMatch(/<img|<script|\]\(|evil\.example|someone|heading|item/);
+    const text = renderMarkdownSummary(summarise(journey, [failedAt(hostile)]));
     expect(text).toContain('evil.example');
+    const plain = outsideCode(text);
+    expect(plain).not.toMatch(/<img|\]\(|evil\.example|someone|heading|item/);
     // The span is closed by more backticks than the page wrote in a row, so it ends where it should.
-    expect(plain).toContain('- Stopped at: step 1, : blocked\n- Page: \n- Why: A cookie or consent banner');
+    expect(plain).toContain(
+      '- Stopped at: step 2, : failed\n- Page: \n- Why: A cookie or consent banner covered the page',
+    );
+    const line = text.split('\n').find((candidate) => candidate.startsWith('- Stopped at:'));
+    expect(line).toBe(
+      '- Stopped at: step 2, ````Click "x` ``<img src=x onerror=alert(1)> [click](https://evil.example) | @someone # heading - item ```" (link)````: failed',
+    );
   });
 
   it('writes the sentences of a result as text, whatever they hold', () => {

@@ -14,6 +14,7 @@ import {
   FIDELITY_LABELS,
   passRateText,
   type RunResult,
+  type StepRecord,
 } from '@agentrypoint/spec';
 import { describeAction } from './action.ts';
 
@@ -22,14 +23,27 @@ function sameAgent(a: AgentIdentity, b: AgentIdentity): boolean {
   return a.profile === b.profile && (a.model ?? null) === (b.model ?? null);
 }
 
-/** A page's address without its query string, which the report keeps and a summary need not show. */
+/**
+ * An address as far as its path. What comes after it, and a name before the host, can hold a token,
+ * and a build system shows these files to everyone who can see the build. The report keeps the whole
+ * address. An address that is not a whole one is cut at its first `?` or `#`.
+ */
 function pageOf(url: string): string {
   try {
     const at = new URL(url);
-    return `${at.origin}${at.pathname}`;
+    if (at.origin !== 'null') return `${at.origin}${at.pathname}`;
+    // No host to speak of: `about:blank` is said whole, and of any other only what kind it is.
+    return at.protocol === 'about:' ? `about:${at.pathname}` : at.protocol;
   } catch {
-    return url;
+    const [path = ''] = url.split(/[?#]/, 1);
+    return path.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)[^/]*@/i, '$1').trim();
   }
+}
+
+/** What a step did, in the report's words. Where it went to an address, the address as far as its path. */
+function actionOf(step: StepRecord): string {
+  const action = step.action.type === 'goto' ? { ...step.action, url: pageOf(step.action.url) } : step.action;
+  return flat(describeAction({ ...step, action }));
 }
 
 const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -61,7 +75,7 @@ function stopped(run: RunResult): Stopped {
   else if (run.cause) fix = { label: 'Typical fix', text: `${FAILURE_CAUSES[run.cause].typical_fix}.` };
   return {
     step: last ? `step ${last.index}` : 'before the first step',
-    action: last ? flat(describeAction(last)) : null,
+    action: last ? actionOf(last) : null,
     outcome: !last || last.outcome === 'ok' ? '' : `: ${last.outcome}`,
     page: last ? flat(pageOf(last.url)) : null,
     why: run.cause_reason ? flat(run.cause_reason) : null,
