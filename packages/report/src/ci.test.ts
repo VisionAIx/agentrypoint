@@ -240,19 +240,31 @@ describe('renderJUnit', () => {
         'https://user:secret-a@shop.example/cart?token=secret-b#secret-c',
         'https://user:secret-d@shop.example/checkout?key=secret-e#secret-f',
       ),
-      // An address that is not a whole one is cut at the first `?` or `#`, not passed through.
-      went('/cart?token=secret-g', '/checkout?key=secret-h#secret-i'),
-      went('not an address ?secret-j', '//shop.example/a?secret-k'),
+      // An address that is not a whole one is read as the browser reads it: from the page it was on.
+      went('https://shop.example/cart?token=secret-g', '/checkout?key=secret-h#secret-i'),
+      // So are the ways a browser lets a host be written: backslashes, and blanks or control characters first.
+      went('https://shop.example/', '\\\\user:secret-j@other.example\\a?secret-k'),
+      went('https://shop.example/', ' \t\u0001//user:secret-l@other.example/b?secret-m'),
+      // With no page to read it from, only what one parser makes of it is said.
+      went('not an address ?secret-n', '//user:secret-o@other.example/c?secret-p'),
+      went('/cart?token=secret-q', '/checkout?key=secret-r'),
+      went('about:blank?secret-s', 'data:text/html,secret-t'),
+      went('https://shop.example/', 'https://exa mple.example/secret-u?secret-v'),
     ];
     const summary = summarise(journey, runs);
     for (const text of [renderJUnit(summary), renderMarkdownSummary(summary)]) {
-      expect(text).not.toMatch(/secret-[a-k]/);
+      expect(text).not.toMatch(/secret-[a-v]/);
     }
     const failures = elements(renderJUnit(summary)).filter((element) => element.name === 'failure');
     expect(failures.map((failure) => unescaped(failure.text).split('\n').slice(0, 2))).toEqual([
       ['Stopped at: step 1, Go to https://shop.example/checkout: blocked', 'Page: https://shop.example/cart'],
+      ['Stopped at: step 1, Go to https://shop.example/checkout: blocked', 'Page: https://shop.example/cart'],
+      ['Stopped at: step 1, Go to https://other.example/a: blocked', 'Page: https://shop.example/'],
+      ['Stopped at: step 1, Go to https://other.example/b: blocked', 'Page: https://shop.example/'],
+      ['Stopped at: step 1, Go to //other.example/c: blocked', 'Page: /not%20an%20address%20'],
       ['Stopped at: step 1, Go to /checkout: blocked', 'Page: /cart'],
-      ['Stopped at: step 1, Go to //shop.example/a: blocked', 'Page: not an address'],
+      ['Stopped at: step 1, Go to data:: blocked', 'Page: about:blank'],
+      ['Stopped at: step 1, Go to an address that could not be read: blocked', 'Page: https://shop.example/'],
     ]);
   });
 

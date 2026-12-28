@@ -23,26 +23,47 @@ function sameAgent(a: AgentIdentity, b: AgentIdentity): boolean {
   return a.profile === b.profile && (a.model ?? null) === (b.model ?? null);
 }
 
+/** An address that holds nothing: what an address with no page to be read from is read against. */
+const NOWHERE = new URL('https://nowhere.invalid/');
+
 /**
  * An address as far as its path. What comes after it, and a name before the host, can hold a token,
  * and a build system shows these files to everyone who can see the build. The report keeps the whole
- * address. An address that is not a whole one is cut at its first `?` or `#`.
+ * address.
+ *
+ * One parser reads every address, the one a browser uses, so that what is left out here is what a
+ * browser would have taken for the host and the rest. `from` is the page a step was on: an address
+ * that is not a whole one is read from there, as the browser read it. One that cannot be read at all
+ * is not shown.
  */
-function pageOf(url: string): string {
+function pageOf(address: string, from?: string): string {
+  const read = (base?: URL): URL | null => {
+    try {
+      return new URL(address, base);
+    } catch {
+      return null;
+    }
+  };
+  let page: URL | undefined;
   try {
-    const at = new URL(url);
-    if (at.origin !== 'null') return `${at.origin}${at.pathname}`;
-    // No host to speak of: `about:blank` is said whole, and of any other only what kind it is.
-    return at.protocol === 'about:' ? `about:${at.pathname}` : at.protocol;
+    page = from === undefined ? undefined : new URL(from);
   } catch {
-    const [path = ''] = url.split(/[?#]/, 1);
-    return path.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)[^/]*@/i, '$1').trim();
+    page = undefined;
   }
+  const whole = read(page);
+  const at = whole ?? read(NOWHERE);
+  if (!at) return 'an address that could not be read';
+  // No host to speak of: `about:blank` is said whole, and of any other only what kind it is.
+  if (at.origin === 'null') return at.protocol === 'about:' ? `about:${at.pathname}` : at.protocol;
+  if (whole) return `${at.origin}${at.pathname}`;
+  // It named no page of its own and there was none to read it from: a path, or a host and a path.
+  return at.origin === NOWHERE.origin ? at.pathname : `//${at.host}${at.pathname}`;
 }
 
 /** What a step did, in the report's words. Where it went to an address, the address as far as its path. */
 function actionOf(step: StepRecord): string {
-  const action = step.action.type === 'goto' ? { ...step.action, url: pageOf(step.action.url) } : step.action;
+  const action =
+    step.action.type === 'goto' ? { ...step.action, url: pageOf(step.action.url, step.url) } : step.action;
   return flat(describeAction({ ...step, action }));
 }
 
