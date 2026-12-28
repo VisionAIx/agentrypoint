@@ -53,6 +53,11 @@ the journey file format or the command's options; this page will say so.
   pattern for a quoted string in a signed header is written so that its range is plain to read and
   matches what it did. Three were in tests: two wrote a script out of a value, and one encoded
   only the first of a letter. Dependabot now watches the npm packages as well as the workflows.
+- **The reader of signature headers is tried on text made at random.** The text of a signature
+  header comes from whoever sends the request. Three tests now make such text thousands of times
+  over and check that the reader reads it or refuses it without ever throwing, and that what it
+  reads is the same when written out in the exact form and read again. They found nothing. They
+  use `fast-check`, which is a development dependency and is not in the published package.
 
 ## 0.3.1 - 2026-12-28
 
