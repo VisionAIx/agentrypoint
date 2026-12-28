@@ -196,6 +196,9 @@ what it is shown. The action keeps the two apart:
 - While a check prints, the build system's own commands are stopped, so a line a page wrote cannot
   be read as one.
 - On the job's page, what the store wrote is shown as text. It is never a link, a mention or a tag.
+- On the job's page, an address is given as far as its path, so a key after a `?` is not shown
+  there. The report folder is the evidence, and holds every address whole. If an address of yours
+  carries a key, set `upload-report` to `false`, or keep the artifact where only you can read it.
 - A key is read from the environment by the command itself. The action never prints one.
 
 ## Any other build system

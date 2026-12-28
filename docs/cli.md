@@ -500,8 +500,10 @@ finds each of those and nothing else. The demo store never reads the profile of 
 catalogue, so `--demo` gives it a placeholder address.
 
 `--out` writes two files. `protocols.json` holds what `--json` prints. `protocols.md` is the result
-in short as Markdown, which a build system can show on a job's page: in it every word a store wrote
-is shown as code, so none of it is read as a link, a mention or a tag.
+in short as Markdown, which a build system can show on a job's page. In it every word a store wrote
+is shown as code, so none of it is read as a link, a mention or a tag, and an address is given as
+far as its path, so a key after a `?` is not shown there. No row's words hold what follows a `?`
+either. `protocols.json` is the result in full, and keeps each address whole.
 
 `--json` prints one object: `site`, `product`, `reached` (false when the home page could not be
 read), `requests`, `problems`, `rows` and `differences`. Each row has an `id`, a `title`, a

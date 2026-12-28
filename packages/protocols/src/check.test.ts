@@ -302,6 +302,32 @@ describe('checkProtocols: robots.txt', () => {
     );
   });
 
+  it('says an address as far as its path: what follows a ? is in no row’s words', async () => {
+    // A copy of a store kept for testing is often opened with a key in its address, and a store can
+    // add one of its own when it redirects. Either is matched against robots.txt, as a crawler
+    // would, and neither is written down.
+    const { ask } = fakeAsk({
+      'GET /': { status: 302, headers: { location: '/?session=ADDED-BY-THE-STORE' } },
+      'GET /?session=ADDED-BY-THE-STORE': { body: 'home' },
+      'GET /robots.txt': { body: 'User-agent: Claude-User\nDisallow: /products/*?key=\n' },
+      'GET /products/mug?key=GIVEN-BY-THE-CALLER': { body: '<html></html>' },
+    });
+    const report = await checkProtocols({
+      site: 'https://shop.example/',
+      product: 'https://shop.example/products/mug?key=GIVEN-BY-THE-CALLER',
+      ask,
+    });
+    // The rule is matched against the whole of what was asked for, the key included.
+    expect(rowOf(report, 'robots').details[0]).toBe(
+      'Asked to stay out at /products/mug by "Disallow: /products/*?key=", in a group that names it: Claude-User (Anthropic, acts for a person).',
+    );
+    const words = report.rows.flatMap((entry) => [entry.summary, ...entry.details]).join('\n');
+    expect(words).not.toContain('GIVEN-BY-THE-CALLER');
+    expect(words).not.toContain('ADDED-BY-THE-STORE');
+    // The result itself still says which page was read, for a program that needs to know.
+    expect(report.product).toBe('https://shop.example/products/mug?key=GIVEN-BY-THE-CALLER');
+  });
+
   it('says that a file it could not reach is not known, and what a crawler makes of that', async () => {
     const { ask } = fakeAsk({ 'GET /': { body: 'home' }, 'GET /robots.txt': { status: 503 } });
     const row = rowOf(await checkProtocols({ site: 'https://shop.example/', ask }), 'robots');

@@ -37,7 +37,12 @@ export interface ReportOptions {
 }
 
 export { describeAction } from './action.ts';
-export { code as markdownCode, renderJUnit, renderMarkdownSummary } from './ci.ts';
+export {
+  code as markdownCode,
+  pageOf as addressToItsPath,
+  renderJUnit,
+  renderMarkdownSummary,
+} from './ci.ts';
 
 export const CONTENT_SECURITY_POLICY =
   "default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; base-uri 'none'";

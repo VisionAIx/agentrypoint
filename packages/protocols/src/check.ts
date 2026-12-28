@@ -170,7 +170,13 @@ const ROLE_WORDS: Record<(typeof TRAFFIC_AGENTS)[number]['role'], string> = {
   test: 'the name of this tool',
 };
 
-function robotsRow(read: Followed, paths: string[]): Row {
+/**
+ * A page as robots.txt is asked about it. A rule is matched against the path and what follows it,
+ * as a crawler matches it. Only the path is written down: what follows a `?` can be a key.
+ */
+const asked = (page: URL): string => `${page.pathname}${page.search}`;
+
+function robotsRow(read: Followed, pages: URL[]): Row {
   const noFile = 'Nothing is asked of any agent.';
   if (read.state === 'left')
     return row('robots', 'unknown', `Redirects to ${read.to}, another site, and was not read there.`);
@@ -198,8 +204,8 @@ function robotsRow(read: Followed, paths: string[]): Row {
   let otherRefused = 0;
   const people = TRAFFIC_AGENTS.filter((agent) => agent.role === 'shopper' || agent.role === 'search');
   for (const agent of TRAFFIC_AGENTS) {
-    const refused = paths
-      .map((path) => ({ path, verdict: robotsVerdict(robots, agent.token, path) }))
+    const refused = pages
+      .map((page) => ({ path: page.pathname, verdict: robotsVerdict(robots, agent.token, asked(page)) }))
       .find((entry) => !entry.verdict.allowed);
     if (!refused) {
       allowed.push(agent.token);
@@ -518,8 +524,7 @@ export async function checkProtocols(options: ProtocolOptions): Promise<Protocol
   const product = options.product === undefined ? null : new URL(options.product, site);
   const local = site.protocol === 'http:';
 
-  const paths = [`${site.pathname}${site.search}`];
-  if (product) paths.push(`${product.pathname}${product.search}`);
+  const pages = product ? [site, product] : [site];
 
   const [robots, page, profile, acp, llms] = await Promise.all([
     follow(ask, new URL('/robots.txt', origin), origin, 'text/plain,*/*;q=0.5'),
@@ -628,7 +633,7 @@ export async function checkProtocols(options: ProtocolOptions): Promise<Protocol
     product: productAt?.href ?? null,
     rows: [
       homeRow(home, given),
-      robotsRow(robots, paths),
+      robotsRow(robots, pages),
       onPage.row,
       fromPlatform.row,
       profileRow,

@@ -366,6 +366,24 @@ describe('agentrypoint protocols', () => {
     expect(markdown.split('\n').some((line) => /^#+ Heading|^- \[x\]/.test(line))).toBe(false);
   });
 
+  test('in the Markdown, an address is said as far as its path', async () => {
+    // The file is for a job's page, which more people can read than the address was given to. A key
+    // after a ? is left out of it. The JSON beside it is the result in full, and keeps the address.
+    const { url } = await store({
+      '/': 'home',
+      '/products/mug?key=A-KEY-FOR-THE-TEST-STORE': '<html></html>',
+    });
+    const product = '/products/mug?key=A-KEY-FOR-THE-TEST-STORE';
+    await cli(['protocols', url, '--product', product, '--allow-localhost', '--out', 'keyed']);
+    const markdown = await readFile(join(work, 'keyed', 'protocols.md'), 'utf8');
+    expect(markdown).toContain(`Product page: \`${url}/products/mug\``);
+    expect(markdown).not.toContain('A-KEY-FOR-THE-TEST-STORE');
+    const json = JSON.parse(await readFile(join(work, 'keyed', 'protocols.json'), 'utf8')) as {
+      product: string;
+    };
+    expect(json.product).toBe(`${url}${product}`);
+  });
+
   test('says so and exits with 1 when the result cannot be written', async () => {
     await writeFile(join(work, 'taken'), 'a file, where a folder is asked for');
     const { code, err } = await cli(['protocols', '--demo', '--out', 'taken']);

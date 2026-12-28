@@ -52,7 +52,7 @@ function withoutPassword(path: string): string {
  * address that is not whole is read from `from`, the page a step was on, as the browser read it.
  * One that cannot be read at all is not shown.
  */
-function pageOf(address: string, from?: string): string {
+export function pageOf(address: string, from?: string): string {
   const read = (source: string, base?: URL): URL | null => {
     try {
       return new URL(source, base);

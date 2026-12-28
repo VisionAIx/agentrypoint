@@ -4,7 +4,7 @@ import { INTERFACE_FAULT_IDS, type InterfaceFaultId } from '@agentrypoint/demo-s
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import { isOnSite, sitePolicy } from '@agentrypoint/harness';
 import { checkProtocols, guardedAsk, type ProtocolReport, type RowStatus } from '@agentrypoint/protocols';
-import { markdownCode } from '@agentrypoint/report';
+import { addressToItsPath, markdownCode } from '@agentrypoint/report';
 import { brief, type CliIo, EXIT } from '../io.ts';
 import { commandName, lineWidth, type Paint, painter, printable, wrap } from '../terminal.ts';
 
@@ -92,8 +92,10 @@ export function protocolsMarkdown(report: ProtocolReport, verdict: string): stri
       plain.length > LONGEST_IN_MARKDOWN ? `${plain.slice(0, LONGEST_IN_MARKDOWN - 1)}…` : plain,
     );
   };
-  const lines = [`## Protocol check: ${words(report.site)}`, ''];
-  if (report.product) lines.push(`Product page: ${words(report.product)}`, '');
+  // The file is for a page that more people can read than the address was given to, so an address
+  // is said as far as its path: what follows a `?` can be a key. The JSON holds the result in full.
+  const lines = [`## Protocol check: ${words(addressToItsPath(report.site))}`, ''];
+  if (report.product) lines.push(`Product page: ${words(addressToItsPath(report.product))}`, '');
   for (const row of report.reached ? report.rows : report.rows.slice(0, 1)) {
     lines.push(`- **${STATUS_WORDS[row.status]}** ${row.title}: ${words(row.summary)}`);
     for (const detail of row.details) lines.push(`  - ${words(detail)}`);
