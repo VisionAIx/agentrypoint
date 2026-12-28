@@ -92,7 +92,17 @@ describe.each([
     expect(meta.license).toBe('Apache-2.0');
     // Every value under metadata is text, as the format asks.
     for (const value of Object.values(meta.metadata as object)) expect(typeof value).toBe('string');
-    expect((meta.metadata as Record<string, string>).version).toBe(ENGINE_VERSION);
+    const { version } = meta.metadata as Record<string, string>;
+    if (at === SKILL) expect(version).toBe(ENGINE_VERSION);
+    else {
+      // The folder stays as it was given to a directory to review, so its copy names the release it
+      // was written at: this one, or an earlier one of the same minor version.
+      const [major, minor, patch] = ENGINE_VERSION.split('.').map(Number);
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      const [itsMajor, itsMinor, itsPatch] = String(version).split('.').map(Number);
+      expect([itsMajor, itsMinor]).toEqual([major, minor]);
+      expect(itsPatch).toBeLessThanOrEqual(patch as number);
+    }
     // Short enough to be read whole each time it is used.
     expect(text.split('\n').length).toBeLessThan(500);
     expect(body.split(/\s+/).length).toBeLessThan(3000);
@@ -310,7 +320,10 @@ describe('the folder a directory of plugins reads', () => {
   test('the rest of its skill is the skill as given out, word for word, but for what speaks of the server', () => {
     expect(here.meta.name).toBe(given.meta.name);
     expect(here.meta.description).toBe(given.meta.description);
-    expect(here.meta.metadata).toEqual(given.meta.metadata);
+    // All but the version, which the folder keeps from the release it was given to a directory at.
+    const { version: _its, ...rest } = here.meta.metadata as Record<string, string>;
+    const { version: _given, ...same } = given.meta.metadata as Record<string, string>;
+    expect(rest).toEqual(same);
     // What comes before the first section: the heading and what the engine is.
     expect(here.body.slice(0, here.body.indexOf('\n## '))).toBe(
       given.body.slice(0, given.body.indexOf('\n## ')),

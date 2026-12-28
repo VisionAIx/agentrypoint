@@ -1,6 +1,6 @@
 {
   "name": "agentrypoint",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "mcpName": "io.github.VisionAIx/agentrypoint",
   "description": "Command-line tool and MCP server that tests whether an AI agent can complete a purchase journey on your Shopify, WooCommerce or other online store, and shows where it stops, why, and what to fix.",
   "keywords": [

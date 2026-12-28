@@ -7,6 +7,8 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-28
+
 ### Changed
 
 - **The two front pages say what AgentryPoint is in their first lines.** The repository's README and
@@ -27,6 +29,9 @@ the journey file format or the command's options; this page will say so.
   `validate_journey`, `stop_check` and `count_agent_traffic` now say when to call another tool
   instead, what the answer holds, and what happens in the cases an agent meets, such as a file that
   is already there or no check to stop. What the tools do is unchanged.
+- **The copy of the skill in `plugins/agentrypoint` still names 0.3.1.** The folder is with a
+  directory for review and stays as it was given, to the byte. Its commands run whatever copy of
+  the command is installed, so nothing in it depends on the number.
 
 ### Fixed
 
