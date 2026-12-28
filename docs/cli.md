@@ -4,17 +4,18 @@
 agentrypoint <command> [options]
 ```
 
-| Command                 | What it does                                                           |
-| ----------------------- | ---------------------------------------------------------------------- |
-| [`demo`](#demo)         | A tour: one run on the demo store that passes, and one that fails.     |
-| [`init`](#init)         | Writes a starter journey file.                                         |
-| [`validate`](#validate) | Checks a journey file.                                                 |
-| [`run`](#run)           | Runs a journey, prints a pass rate for each agent and writes a report. |
-| [`report`](#report)     | Writes the report again from a folder that `run` wrote.                |
-| [`traffic`](#traffic)   | Counts the AI agents in a web server's access log.                     |
-| [`sandbox`](#sandbox)   | Places one test order on a store that declares itself a test store.    |
-| [`doctor`](#doctor)     | Checks that this machine can run a test.                               |
-| [`mcp`](#mcp)           | Serves these commands to an AI coding agent, as tools it can call.     |
+| Command                   | What it does                                                           |
+| ------------------------- | ---------------------------------------------------------------------- |
+| [`demo`](#demo)           | A tour: one run on the demo store that passes, and one that fails.     |
+| [`init`](#init)           | Writes a starter journey file.                                         |
+| [`validate`](#validate)   | Checks a journey file.                                                 |
+| [`run`](#run)             | Runs a journey, prints a pass rate for each agent and writes a report. |
+| [`report`](#report)       | Writes the report again from a folder that `run` wrote.                |
+| [`protocols`](#protocols) | Reads, without a browser, what a store offers an AI assistant.         |
+| [`traffic`](#traffic)     | Counts the AI agents in a web server's access log.                     |
+| [`sandbox`](#sandbox)     | Places one test order on a store that declares itself a test store.    |
+| [`doctor`](#doctor)       | Checks that this machine can run a test.                               |
+| [`mcp`](#mcp)             | Serves these commands to an AI coding agent, as tools it can call.     |
 
 `agentrypoint --help` lists the commands, `agentrypoint <command> --help` lists a command's
 options, and `agentrypoint --version` prints the engine version. `agentrypoint` with nothing after
@@ -30,11 +31,11 @@ copy of the repository. The examples on this page write `agentrypoint`.
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Done. For `run`: every run passed. For `demo`: the first run passed and the second failed, as they should.                                                                                                        |
-| `1`  | A problem with a file or with the result: a journey file that is not valid, a check in which not every run passed, a `doctor` that found something wrong, or a run that cannot start because Chromium is missing. |
-| `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                                                                                    |
+| Code | Meaning                                                                                                                                                                                                                                                                                              |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Done. For `run`: every run passed. For `demo`: the first run passed and the second failed, as they should. For `protocols`: no row is a problem.                                                                                                                                                     |
+| `1`  | A problem with a file or with the result: a journey file that is not valid, a check in which not every run passed, a `protocols` check with a row that is a problem or a site that could not be read, a `doctor` that found something wrong, or a run that cannot start because Chromium is missing. |
+| `2`  | Wrong usage: an unknown command or option, or options that do not go together.                                                                                                                                                                                                                       |
 
 Because `run` exits with 1 when any run does not pass, it can be used as a step in an automated
 check. A run the engine could not finish is not a pass, so `run` exits with 1 for it too, although
@@ -343,6 +344,163 @@ a version with the videos inside, or one with your own name on it.
 | `--brand-accent <colour>` | An accent colour, as a hex value such as `#F47870`.            |
 
 The folder must hold the `summary.json` that `run` wrote.
+
+## protocols
+
+```
+agentrypoint protocols <site> [--product <address>] [--agent-profile <address>] [--allow-localhost] [--json]
+agentrypoint protocols --demo [--fault <id>] [--json]
+```
+
+An AI assistant does not always open a store in a browser. It may fetch a page as text, read the
+product's data from the page or from the store's platform, or ask the store through a commerce
+protocol. `protocols` reads what a store serves for those, with plain web requests. It starts no
+browser and asks no model, so it needs neither Chromium nor a key, and it ends in seconds.
+
+Every request is sent under this tool's own name, `AgentryPointBot`. No other company's agent is
+ever named, so a row shows what the store serves to a request that says it is a bot. It does not
+show what the store would serve to any one assistant.
+
+This is the demo store's shop whose interfaces disagree on purpose,
+`agentrypoint protocols --demo --fault interface-mismatch`:
+
+```
+Demo store started on http://127.0.0.1:53707 with the shop whose interfaces disagree. It stops when this command ends.
+
+AgentryPoint protocols
+
+Site     http://127.0.0.1:53707/
+Product  http://127.0.0.1:53707/f/interface-mismatch/products/blue-cotton-t-shirt
+
+  ok           Home page
+               Answered 200 to a request that says it is a bot.
+  ok           robots.txt
+               No robots.txt (404). Nothing is asked of any agent.
+  ok           Product data on the page
+               "Blue cotton t-shirt": 3 offers, each with a price, a currency and whether it is in
+               stock.
+  ok           Product data from the platform
+               Shopify's product data gives 3 offers and WooCommerce's Store API gives 3 offers.
+  ok           UCP profile
+               Version 2026-08-25; over mcp; offers catalogue search and catalogue lookup; no
+               payment handler.
+               - It has no ETag or Last-Modified, so a platform cannot ask whether its copy is still
+                 current.
+  ok           UCP catalogue
+               Gives the product with 3 variants.
+  problem      Agreement between interfaces
+               4 differences in 3 offers across the structured data on the page, Shopify's product
+               data, WooCommerce's product data and the UCP catalogue.
+               - Price of Blue cotton t-shirt - S (BCT-S): 18.00 GBP in the structured data on the
+                 page, Shopify's product data and WooCommerce's product data; 15.00 GBP in the UCP
+                 catalogue.
+               - Price of Blue cotton t-shirt - M (BCT-M): 18.00 GBP in the structured data on the
+                 page, Shopify's product data and WooCommerce's product data; 15.00 GBP in the UCP
+                 catalogue.
+               - Stock of Blue cotton t-shirt - M (BCT-M): out of stock in the structured data on
+                 the page; in stock in Shopify's product data, WooCommerce's product data and the
+                 UCP catalogue.
+               - Price of Blue cotton t-shirt - L (BCT-L): 18.00 GBP in the structured data on the
+                 page, Shopify's product data and WooCommerce's product data; 15.00 GBP in the UCP
+                 catalogue.
+               - An assistant may read any one of these, so some shopper is told what the store does
+                 not mean.
+  not known    ACP
+               Cannot be told from outside.
+               - No discovery file is served. That file is still a proposal in the protocol, and a
+                 store takes part by arrangement with an assistant's maker, so nothing on the
+                 store's own site has to show it.
+  not offered  llms.txt
+               Not served.
+
+The demo store does not read the profile of who calls its catalogue, so a placeholder address was given.
+
+1 problem found. 12 requests were sent, each under this tool's own name, and no browser was used.
+```
+
+Each row starts with one of five words. There is no score: a store does not have to serve every one
+of these, and no assistant reads them all.
+
+| Word          | In `--json` | Meaning                                                                   |
+| ------------- | ----------- | ------------------------------------------------------------------------- |
+| `ok`          | `ok`        | It is there, and nothing was found wrong with it.                         |
+| `problem`     | `problem`   | It is there, or it is asked of agents, and something is wrong with it.    |
+| `not offered` | `absent`    | The store does not serve it. That is a fact about the store, not a fault. |
+| `not known`   | `unknown`   | It could not be told from outside.                                        |
+| `not checked` | `skipped`   | It was not looked at, and the row says what would let it be.              |
+
+The command exits with 1 when a row is a `problem`, and when the site could not be read at all. A
+store with no problem here can still stop an agent in a browser: that is what [`run`](#run) tests.
+
+### What each row reads
+
+| Row                            | What is read                                                                                      | A problem when                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Home page                      | The site's address.                                                                               | The request was refused: 401, 403, 429 or 503.                                             |
+| robots.txt                     | `/robots.txt`, for each agent [`traffic`](#traffic) counts, at the site's path and the product's. | An agent that shops or searches for a person is asked to stay out.                         |
+| Product data on the page       | The structured data (JSON-LD) of the product page.                                                | An offer has no price that is a number, no currency, or no word on whether it is in stock. |
+| Product data from the platform | Shopify's product data beside the page, and WooCommerce's Store API.                              | Never. On another platform it is `not offered`.                                            |
+| UCP profile                    | `/.well-known/ucp`, the store's profile for the Universal Commerce Protocol.                      | It is served in a way the protocol forbids, or lacks what the protocol requires.           |
+| UCP catalogue                  | One search of the store's UCP catalogue for the product.                                          | Never. A call that is refused is `not known`.                                              |
+| Agreement between interfaces   | The price, the currency and the stock of each offer, in every interface above that gave it.       | Two interfaces say different things of one offer.                                          |
+| ACP                            | `/.well-known/acp.json`, the discovery file of the Agentic Commerce Protocol.                     | Never. Without the file it is `not known`.                                                 |
+| llms.txt                       | `/llms.txt`.                                                                                      | Never. It is reported as a fact.                                                           |
+
+The four rows about a product need `--product`. Without it they are `not checked`.
+
+**robots.txt.** The file says what a store asks of each agent, and the row says what that is. A
+maker decides whether its agent follows the file, and some say that an agent fetching a page at a
+person's own request may not. Asking only training crawlers to stay out is not a problem: the row
+is `ok` and names them. A file that answers with a server error is `not known`, and the row says
+that a crawler which follows the standard takes that as a request to stay out of everything.
+
+**UCP profile.** The row is a problem when the profile is served by a redirect, when its
+`Cache-Control` lacks `public` or a `max-age` of 60 seconds or more, when it has no dated version,
+no `services` or no `payment_handlers`, or when a transport's endpoint is not an https address. A
+platform that follows the protocol would not read such a profile.
+
+**UCP catalogue.** The protocol asks whoever calls a store to give the address of a profile of its
+own, which the store may fetch. AgentryPoint serves no such profile, so the catalogue is called
+only when you give yours with `--agent-profile`. The call is one `search_catalog` over the profile's
+MCP transport, at an endpoint on the store's own site. A catalogue on another site, or offered over
+another transport only, is not called. Nothing is added to a basket and no checkout is started.
+
+**Agreement between interfaces.** An assistant may read any one interface, so where two disagree
+some shopper is told a price or a stock level the store does not mean. Offers are matched by SKU,
+or by name where there is none. The row says which interface says what. It never says which is
+right.
+
+**ACP.** A store takes part in the Agentic Commerce Protocol by arrangement with an assistant's
+maker, and nothing on its own site has to show that. The discovery file is still a proposal in the
+protocol. So a store without the file is `not known`, never `not offered`.
+
+### Options and limits
+
+| Option                      | What it does                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--product <address>`       | A product page on the site, as an address or as a path. Its data is read, and what each interface says of it is compared.       |
+| `--agent-profile <address>` | The https address of your own UCP profile. It is sent to the store's catalogue, and to nothing else.                            |
+| `--allow-localhost`         | Allow a site on this machine (`localhost`, `127.0.0.1`), over plain http. Without it only https on the public internet is read. |
+| `--demo`                    | Check the built-in demo store, which is started on this machine and stopped when the command ends.                              |
+| `--fault <id>`              | With `--demo`: `interface-mismatch`, a shop whose interfaces disagree on purpose. The default is `none`.                        |
+| `--json`                    | Print the result as JSON, and nothing else.                                                                                     |
+
+A site written without `https://` is read as an https address. The check sends at most 40 requests
+and waits 15 seconds for each. A redirect is followed up to 5 times and only within the site: a
+home page that leads to another site ends the check, and the command says which address to give.
+The addresses the engine refuses in a run are refused here too, so a store's file cannot point the
+check at a private network.
+
+With `--demo --fault interface-mismatch` the demo shop's UCP catalogue gives an old price for the
+blue cotton t-shirt, and the structured data on its page says size M is out of stock. The check
+finds each of those and nothing else. The demo store never reads the profile of who calls its
+catalogue, so `--demo` gives it a placeholder address.
+
+`--json` prints one object: `site`, `product`, `reached` (false when the home page could not be
+read), `requests`, `problems`, `rows` and `differences`. Each row has an `id`, a `title`, a
+`status`, a `summary` and `details`. Each difference has a `code` (`price_differs`,
+`currency_differs` or `availability_differs`), the `offer`, its `sku`, and what each interface
+`says`.
 
 ## traffic
 

@@ -179,6 +179,23 @@ The report and the evidence are written to the `agent-check` folder. Keep it as 
 the report of a check that failed can be read from there. Each run makes real requests to your store
 and to your model, so choose which changes start it.
 
+### Without a browser
+
+An AI assistant does not always open a store in a browser. It may fetch a page as text, read the
+product's data, or ask the store through a commerce protocol. One command reads what your store
+serves for those:
+
+```
+npx agentrypoint protocols https://your-store.example --product /products/blue-t-shirt
+```
+
+It reads `robots.txt` for each AI agent by name, the product's structured data, the product data
+that Shopify and WooCommerce publish, and the store's profile for the Universal Commerce Protocol.
+Then it says where two of them give a different price or stock level for the same product. It
+sends plain requests under its own name, needs no model and no Chromium, and ends in seconds. Each
+row says `ok`, `problem`, `not offered` or `not known`. There is no score. The
+[command reference](docs/cli.md#protocols) has every row and what it reads.
+
 ### Does the order come out right?
 
 A run stops at the payment page. On a test copy of your store, one more command places a test order
@@ -295,21 +312,22 @@ Journey templates for Shopify, WooCommerce and the demo store are in [`journeys/
 
 ## What is in this repository
 
-| Package                        | Folder                      | What it does                                                                         |
-| ------------------------------ | --------------------------- | ------------------------------------------------------------------------------------ |
-| `@agentrypoint/spec`           | `packages/spec`             | The journey file format and the shared types.                                        |
-| `@agentrypoint/harness`        | `packages/adapters/harness` | Drives the browser: observes a page, carries out actions, enforces the safety rules. |
-| `@agentrypoint/models`         | `packages/adapters/model`   | Clients for OpenAI-compatible model providers and for Claude.                        |
-| `@agentrypoint/runner`         | `packages/runner`           | Runs a journey: a new browser for each run, time limits, video, evidence.            |
-| `@agentrypoint/judge`          | `packages/judge`            | Decides whether a run passed, from the page and the store's cart data.               |
-| `@agentrypoint/diagnose`       | `packages/diagnose`         | Files a failed run under one cause.                                                  |
-| `@agentrypoint/fixer`          | `packages/fixer`            | Drafts a fix for a cause.                                                            |
-| `@agentrypoint/report`         | `packages/report`           | Writes the report: one HTML file with no scripts.                                    |
-| `@agentrypoint/agent-identity` | `packages/agent-identity`   | Checks and makes an agent's request signatures (Web Bot Auth).                       |
-| `@agentrypoint/traffic`        | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                          |
-| `@agentrypoint/sandbox`        | `packages/sandbox`          | Places one test order on a store that declares itself a test store.                  |
-| `agentrypoint`                 | `packages/cli`              | The command line: the npm package, with the packages above bundled in.               |
-| `@agentrypoint/demo-store`     | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                   |
+| Package                        | Folder                      | What it does                                                                          |
+| ------------------------------ | --------------------------- | ------------------------------------------------------------------------------------- |
+| `@agentrypoint/spec`           | `packages/spec`             | The journey file format and the shared types.                                         |
+| `@agentrypoint/harness`        | `packages/adapters/harness` | Drives the browser: observes a page, carries out actions, enforces the safety rules.  |
+| `@agentrypoint/models`         | `packages/adapters/model`   | Clients for OpenAI-compatible model providers and for Claude.                         |
+| `@agentrypoint/runner`         | `packages/runner`           | Runs a journey: a new browser for each run, time limits, video, evidence.             |
+| `@agentrypoint/judge`          | `packages/judge`            | Decides whether a run passed, from the page and the store's cart data.                |
+| `@agentrypoint/diagnose`       | `packages/diagnose`         | Files a failed run under one cause.                                                   |
+| `@agentrypoint/fixer`          | `packages/fixer`            | Drafts a fix for a cause.                                                             |
+| `@agentrypoint/report`         | `packages/report`           | Writes the report: one HTML file with no scripts, and the files a build system reads. |
+| `@agentrypoint/agent-identity` | `packages/agent-identity`   | Checks and makes an agent's request signatures (Web Bot Auth).                        |
+| `@agentrypoint/traffic`        | `packages/traffic`          | Counts the requests in an access log that name an AI agent.                           |
+| `@agentrypoint/protocols`      | `packages/protocols`        | Reads, without a browser, what a store offers an AI assistant.                        |
+| `@agentrypoint/sandbox`        | `packages/sandbox`          | Places one test order on a store that declares itself a test store.                   |
+| `agentrypoint`                 | `packages/cli`              | The command line: the npm package, with the packages above bundled in.                |
+| `@agentrypoint/demo-store`     | `packages/demo-store`       | A small shop with switchable known faults, for testing the engine.                    |
 
 ## Develop
 
@@ -390,10 +408,12 @@ endpoint. A result shows whether an agent can use the store, not what any one pr
 
 ### Is it an AI agent readiness checker?
 
-Not of the kind that reads robots.txt, llms.txt and product data and gives a score. Those read what
-a store publishes. This runs the journey in a browser and reports whether it was completed, with
-the evidence. One command here does read a file: `agentrypoint traffic` counts the AI agents in a
-web server's access log.
+Not of the kind that gives a score. Its main test runs the journey in a browser and reports whether
+it was completed, with the evidence. One command does read what a store publishes:
+[`agentrypoint protocols`](#without-a-browser) reads robots.txt, llms.txt, the product's data and
+the commerce protocols a store serves, without a browser. It says which of them work, which are not
+offered, and where two of them disagree, and it gives no score. `agentrypoint traffic` counts the
+AI agents in a web server's access log.
 
 ### What does it cost?
 

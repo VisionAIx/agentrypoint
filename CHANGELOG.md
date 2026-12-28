@@ -7,6 +7,28 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Added
+
+- **`agentrypoint protocols <site>` reads, without a browser, what a store offers an AI assistant.**
+  An assistant does not always open a store in a browser: it may fetch a page as text, read the
+  product's data, or ask the store through a commerce protocol. The new command reads what a store
+  serves for those with plain web requests, each sent under this tool's own name. It needs no
+  model and no Chromium. It reads `robots.txt` for each AI agent by name, the product's structured
+  data, the product data that Shopify and WooCommerce publish, the store's profile for the
+  Universal Commerce Protocol and, when you give the address of a profile of your own, its
+  catalogue. It says where two of those give a different price, currency or stock level for one
+  offer. Each row says `ok`, `problem`, `not offered`, `not known` or `not checked`, and there is
+  no score. `--json` prints the result for a program, and `--demo` checks the demo store, with
+  `--fault interface-mismatch` for a shop whose interfaces disagree on purpose. The command exits
+  with 1 when a row is a problem. It is in the command line only: the MCP server and the skill are
+  as they were.
+- **`run` writes its result for a build system as well.** Beside `report.html` and `summary.json`
+  there are now `summary.md`, the result in short as Markdown, and `junit.xml`, in which each agent
+  is a suite and each run is a test. A failed run is a failure filed under its cause, with where it
+  stopped, why, and the fix. A run that could not be completed is an error, because it is not a
+  result about the site. An address in either file is cut to its site and path, so nothing that
+  follows a `?` or sits before an `@` is carried into a page a build system shows.
+
 ### Changed
 
 - **Every MCP tool gives all four hints.** Eight of the eleven left out whether a call changes

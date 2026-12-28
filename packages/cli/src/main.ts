@@ -1,5 +1,5 @@
 /**
- * The `agentrypoint` command: demo, init, validate, run, report, traffic, sandbox, doctor, mcp.
+ * The `agentrypoint` command: demo, init, validate, run, report, protocols, traffic, sandbox, doctor, mcp.
  *
  * `main` takes its arguments and everything it may touch as parameters and returns an exit code,
  * so the whole command can be run inside a test. `bin.ts` is the thin entry that passes the
@@ -11,6 +11,7 @@ import { type DemoFlags, demoCommand } from './commands/demo.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import { type InitFlags, initCommand } from './commands/init.ts';
 import { mcpCommand } from './commands/mcp.ts';
+import { type ProtocolsFlags, protocolsCommand } from './commands/protocols.ts';
 import { type ReportFlags, reportCommand } from './commands/report.ts';
 import { type RunFlags, runCommand } from './commands/run.ts';
 import { type SandboxFlags, sandboxCommand } from './commands/sandbox.ts';
@@ -24,11 +25,12 @@ const DEFAULT_DEPS: CliDeps = { browserStatus, openFile };
 
 const AFTER_HELP = `
 Start here:
-  agentrypoint demo            a tour: an agent shops on the built-in demo store, then on a broken one
-  agentrypoint doctor          check this machine can run a test
-  agentrypoint run --demo      test the built-in demo store: no site and no model needed
-  agentrypoint init            write a starter journey file for your own store
-  agentrypoint traffic <log>   count the AI agents in your web server's access log
+  agentrypoint demo               a tour: an agent shops on the built-in demo store, then on a broken one
+  agentrypoint doctor             check this machine can run a test
+  agentrypoint run --demo         test the built-in demo store: no site and no model needed
+  agentrypoint init               write a starter journey file for your own store
+  agentrypoint protocols <site>   read what a store offers AI assistants, without a browser
+  agentrypoint traffic <log>      count the AI agents in your web server's access log
 
 Exit codes: 0 done (for "run": every run passed), 1 a problem with the file or the result, 2 wrong usage.
 Whatever a journey file says, the harness refuses every action it recognises that would pay or
@@ -43,6 +45,13 @@ serves /.well-known/agentrypoint-sandbox.json, and refused when a key for live p
 Run it only on a test copy of your own store. See docs/sandbox.md.
 
 Exit codes: 0 the order was placed and is what the file expects, 1 anything else, 2 wrong usage.`;
+
+const PROTOCOLS_HELP = `
+Plain web requests, each sent under this tool's own name. No browser is started and no model is asked.
+Each row is one thing the store serves, and says "ok", "problem", "not offered", "not known" or
+"not checked". There is no score. See docs/cli.md.
+
+Exit codes: 0 no row is a problem, 1 a row is a problem or the site could not be read, 2 wrong usage.`;
 
 const DEMO_HELP = `
 The tour makes two runs on the demo store, which is served from this machine: one on the shop as it
@@ -161,6 +170,32 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
     .option('--brand-accent <colour>', 'an accent colour, as a hex value such as #F47870')
     .action(async (dir: string, flags: ReportFlags) => {
       code = await reportCommand(io, dir, flags);
+    });
+
+  program
+    .command('protocols')
+    .description(
+      'read, without a browser, what a store offers an AI assistant: robots.txt, product data, protocols',
+    )
+    .argument('[site]', "the store's address (not needed with --demo)")
+    .option(
+      '--product <address>',
+      "a product page, to read the product's data and compare what each interface says",
+    )
+    .option(
+      '--agent-profile <address>',
+      "your own UCP profile's address, which a call to a UCP catalogue must give",
+    )
+    .option('--allow-localhost', 'allow a site on this machine (localhost and 127.0.0.1)')
+    .option('--demo', 'check the built-in demo store')
+    .option(
+      '--fault <id>',
+      'with --demo: interface-mismatch, a shop whose interfaces disagree (default: none)',
+    )
+    .option('--json', 'print the result as JSON')
+    .addHelpText('after', PROTOCOLS_HELP)
+    .action(async (site: string | undefined, flags: ProtocolsFlags) => {
+      code = await protocolsCommand(io, site, flags);
     });
 
   program

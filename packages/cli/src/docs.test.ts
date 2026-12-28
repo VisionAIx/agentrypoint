@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXPECTED_CAUSE, FAULT_IDS, FAULTS } from '@agentrypoint/demo-store';
+import { EXPECTED_CAUSE, FAULT_IDS, FAULTS, INTERFACE_FAULT_IDS } from '@agentrypoint/demo-store';
 import {
   ACTION_TOOLS,
   AGENT_PROFILES,
@@ -27,6 +27,14 @@ import {
   stopsBeforeCheckout,
 } from '@agentrypoint/harness';
 import { PROVIDERS } from '@agentrypoint/models';
+import {
+  type DifferenceCode,
+  MOST_REDIRECTS,
+  REQUEST_BUDGET,
+  REQUEST_TIMEOUT_MS,
+  ROW_IDS,
+  ROW_TITLES,
+} from '@agentrypoint/protocols';
 import {
   agentUserAgent,
   DEFAULT_TUNING,
@@ -59,6 +67,7 @@ import {
 import { describe, expect, test } from 'vitest';
 import { starterJourney } from './commands/init.ts';
 import { MCP_INSTRUCTIONS } from './commands/mcp.ts';
+import { STATUS_WORDS } from './commands/protocols.ts';
 import type { CliIo } from './io.ts';
 import { main } from './main.ts';
 import { createDesk } from './mcp/desk.ts';
@@ -230,7 +239,18 @@ describe('the documents', () => {
 
   test('command reference: each command lists exactly its own options, and every demo fault is listed', async () => {
     const text = doc('cli.md');
-    const commands = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor', 'mcp'];
+    const commands = [
+      'demo',
+      'init',
+      'validate',
+      'run',
+      'report',
+      'protocols',
+      'traffic',
+      'sandbox',
+      'doctor',
+      'mcp',
+    ];
     for (const command of commands) {
       const part = section(text, `## ${command}`, '## ');
       expect(part, command).not.toBe('');
@@ -262,6 +282,44 @@ describe('the documents', () => {
     ]) {
       expect(text).toContain(`\`${name}\``);
     }
+  });
+
+  test('command reference: protocols shows what the command prints, and names the rows, words and limits the code has', async () => {
+    const part = section(raw('cli.md'), '## protocols', '## ');
+    // The example is the command's own output on the demo shop whose interfaces disagree.
+    const [fault] = INTERFACE_FAULT_IDS;
+    const printed = (await help(['protocols', '--demo', '--fault', fault])).replace(
+      /127\.0\.0\.1:\d+/g,
+      '127.0.0.1:53707',
+    );
+    expect(part).toContain(
+      `\`agentrypoint protocols --demo --fault ${fault}\`:\n\n\`\`\`\n${printed}\n\`\`\``,
+    );
+
+    const text = part.replace(/[ \t]+/g, ' ');
+    // Every row the check has is a row of the table, in the order they are printed.
+    const table = section(text, '### What each row reads', '### ');
+    const rows = [...table.matchAll(/^\| ([^|-][^|]*?) \| /gm)].map((match) => match[1]).slice(1);
+    expect(rows).toEqual(ROW_IDS.map((id) => ROW_TITLES[id]));
+    // Every word a row can start with, beside what `--json` calls it.
+    const words = [...text.matchAll(/^\| `([a-z ]+)` \| `([a-z]+)` \| /gm)].map((match) => [
+      match[2],
+      match[1],
+    ]);
+    expect(Object.fromEntries(words)).toEqual(STATUS_WORDS);
+    const codes: Record<DifferenceCode, true> = {
+      price_differs: true,
+      currency_differs: true,
+      availability_differs: true,
+    };
+    for (const code of Object.keys(codes)) expect(text).toContain(`\`${code}\``);
+    for (const id of ['none', ...INTERFACE_FAULT_IDS]) expect(text).toContain(`\`${id}\``);
+    // A sentence may be wrapped over lines.
+    expect(part.replace(/\s+/g, ' ')).toContain(
+      `The check sends at most ${REQUEST_BUDGET} requests and waits ${REQUEST_TIMEOUT_MS / 1000} seconds for each. A redirect is followed up to ${MOST_REDIRECTS} times and only within the site`,
+    );
+    expect(text).toContain('`AgentryPointBot`');
+    expect(USER_AGENT.startsWith('AgentryPointBot/')).toBe(true);
   });
 
   test('mcp: the page lists exactly the tools the server offers, with the waits, the setting and the address the code has', () => {

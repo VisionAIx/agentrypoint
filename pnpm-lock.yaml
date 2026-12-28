@@ -125,6 +125,9 @@ importers:
       '@agentrypoint/models':
         specifier: workspace:*
         version: link:../adapters/model
+      '@agentrypoint/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@agentrypoint/report':
         specifier: workspace:*
         version: link:../report
@@ -212,6 +215,31 @@ importers:
       playwright:
         specifier: 1.65.2
         version: 1.65.2
+    devDependencies:
+      '@agentrypoint/demo-store':
+        specifier: workspace:*
+        version: link:../demo-store
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/protocols:
+    dependencies:
+      '@agentrypoint/harness':
+        specifier: workspace:*
+        version: link:../adapters/harness
+      '@agentrypoint/spec':
+        specifier: workspace:*
+        version: link:../spec
+      '@agentrypoint/traffic':
+        specifier: workspace:*
+        version: link:../traffic
     devDependencies:
       '@agentrypoint/demo-store':
         specifier: workspace:*

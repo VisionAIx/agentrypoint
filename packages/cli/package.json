@@ -62,6 +62,7 @@
     "@agentrypoint/demo-store": "workspace:*",
     "@agentrypoint/harness": "workspace:*",
     "@agentrypoint/models": "workspace:*",
+    "@agentrypoint/protocols": "workspace:*",
     "@agentrypoint/report": "workspace:*",
     "@agentrypoint/runner": "workspace:*",
     "@agentrypoint/sandbox": "workspace:*",
