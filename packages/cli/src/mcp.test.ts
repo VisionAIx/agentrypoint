@@ -364,6 +364,12 @@ describe('mcp: tools that start no browser', () => {
     expect((await session.tool('init_journey', { file: 'mine.yaml', force: true })).isError).toBe(true);
     expect(await readFile(join(cwd, 'mine.yaml'), 'utf8')).toBe('my own work\n');
 
+    // The folder a file goes in is not made for it: the tool says the folder must exist.
+    const nowhere = await session.tool('init_journey', { file: 'not-made/new.yaml' });
+    expect(nowhere.isError).toBe(true);
+    expect(nowhere.text).toContain('could not be written');
+    expect(existsSync(join(cwd, 'not-made'))).toBe(false);
+
     // The file a model names is written inside the folder the server was started in, or not at all.
     const outside = join(work, 'init-escaped.yaml');
     for (const file of ['../init-escaped.yaml', outside]) {
