@@ -1,4 +1,4 @@
-# AgentryPoint
+# AgentryPoint: test whether an AI agent can buy from your online store
 
 <p align="center">
   <a href="https://agentrypoint.com">
@@ -21,13 +21,15 @@
   <a href="#break-it-on-purpose">Break it on purpose</a> ·
   <a href="#what-a-run-will-not-do">Safety</a> ·
   <a href="#documentation">Docs</a> ·
+  <a href="#questions">Questions</a> ·
   <a href="#develop">Develop</a>
 </p>
 
-**Test whether an AI agent can complete a purchase journey on your store, and if not, where it
-stops, why, and what to fix.** AgentryPoint sends an agent through a real browser to do a task you
-describe, and judges the result from the page and the store's own cart data, never from the
-agent's word.
+**AgentryPoint is an open-source command-line tool and MCP server that tests whether an AI agent can
+complete a purchase journey on your online store, and if not, shows where it stops, why, and what
+to fix.** It works on a Shopify store, a WooCommerce store or any other store a browser can open.
+It sends an agent through a real browser to do a task you describe, and judges the result from the
+page and the store's own cart data, never from the agent's word.
 
 <p align="center">
   <img src="docs/assets/demo.svg" width="789" alt="The terminal during agentrypoint demo. An agent shops on the demo shop and reaches the payment page in ten steps, so the run passes. On the same shop with a cookie banner over the page, it fails at its first step. The command then gives the step the run stopped at, the cause, the reason and the fix, says where the two reports are, and lists the commands that test a store of your own.">
@@ -343,6 +345,64 @@ build first.
 Good places to start are the [open issues](https://github.com/VisionAIx/agentrypoint/issues), a
 journey template for a platform that has none, and a page the diagnosis gets wrong. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Questions
+
+### What is AgentryPoint?
+
+An open-source command-line tool, with an MCP server in it, that tests whether an AI shopping agent
+can use an online store. It opens the store in a real browser and has a model you choose do a task,
+such as adding a product to the basket and reaching the payment page. It says how many runs passed,
+and for a run that failed it gives the step it stopped at, one cause and a suggested fix.
+
+### Does it work with Shopify and WooCommerce?
+
+Yes, and with any other store a browser can open. It uses the storefront as a shopper does, so it
+needs no app, no plugin and no access to the store's admin. On Shopify and WooCommerce it reads the
+basket from the cart data those platforms publish, and anywhere else from the basket page. There
+are journey templates for both in [`journeys/`](journeys).
+
+### Is this the WordPress plugin?
+
+No. The plugin called AgentryPoint in the WordPress.org plugin directory comes from the same company
+and is a different thing. It works inside a WooCommerce store's admin screen: it checks what the
+store tells AI agents, such as its robots.txt and its product data, and it can start the tests of
+the hosted service at agentrypoint.com. This repository is the engine those tests run on: a command
+you install from npm and run on your own computer or in CI. Neither needs the other. The plugin
+under [Use it from your coding agent](#use-it-from-your-coding-agent) is a third thing, for Claude
+Code.
+
+### Does it pay for anything?
+
+It is built not to. A run stops at the payment page, and the engine refuses every action it
+recognises that would pay or place an order. Recognising a payment step has limits, and
+[What a run will not do](#what-a-run-will-not-do) gives the rules and where they end. A test order,
+on a test copy of a store, is a separate command.
+
+### Is it ChatGPT's, Gemini's or Claude's own shopping agent?
+
+No. It does not drive another company's assistant. It runs its own agent in a browser, on the model
+you name: OpenAI, Claude, Gemini, Mistral, Workers AI, a local Ollama model or any OpenAI-compatible
+endpoint. A result shows whether an agent can use the store, not what any one product would do.
+[Method](docs/method.md#what-a-result-stands-for) says what each result stands for.
+
+### Is it an AI agent readiness checker?
+
+Not of the kind that reads robots.txt, llms.txt and product data and gives a score. Those read what
+a store publishes. This runs the journey in a browser and reports whether it was completed, with
+the evidence. One command here does read a file: `agentrypoint traffic` counts the AI agents in a
+web server's access log.
+
+### What does it cost?
+
+The engine is free, under the Apache 2.0 licence. The demo needs no model and no key. A run on your
+own store needs a model: you pay its provider, or nothing with a model on your own machine.
+
+### Can it run in CI, or from an AI coding agent?
+
+Both. `run` exits with 1 unless every run passed, and [In your CI](#in-your-ci) has a workflow.
+`agentrypoint mcp` serves the same commands to Claude Code, Cursor, Codex and other MCP clients:
+see [Use it from your coding agent](#use-it-from-your-coding-agent).
 
 ## Without installing anything
 

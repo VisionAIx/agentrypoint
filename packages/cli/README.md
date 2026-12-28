@@ -1,4 +1,4 @@
-# agentrypoint
+# agentrypoint: test whether an AI agent can buy from your online store
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/VisionAIx/agentrypoint/main/docs/assets/banner-dark.png" width="1000" alt="AgentryPoint. Can an AI agent buy from your store?">
@@ -10,10 +10,11 @@
   <a href="https://github.com/VisionAIx/agentrypoint/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-B94038?style=flat-square&labelColor=222B35" alt="Licence: Apache 2.0"></a>
 </p>
 
-Test whether an AI agent can complete a purchase journey on your store, and if not, where it stops,
-why, and what to fix.
+AgentryPoint is an open-source command-line tool and MCP server that tests whether an AI agent can
+complete a purchase journey on your online store, and if not, shows where it stops, why, and what
+to fix. It works on a Shopify store, a WooCommerce store or any other store a browser can open.
 
-AgentryPoint sends an agent through a real browser to do a task you describe, such as "add a blue
+It sends an agent through a real browser to do a task you describe, such as "add a blue
 t-shirt in size M to the basket and reach the payment page". It judges the result from the page and
 the store's own cart data, never from the agent's word. Each agent runs several times, so the result
 is a pass rate. Every failed run comes with a video, a step-by-step trace, one diagnosed cause and a
@@ -65,6 +66,28 @@ step has
 [limits](https://github.com/VisionAIx/agentrypoint/blob/main/docs/security.md#limits-you-should-know-about).
 It stays on the tested site, it cannot reach private, loopback or cloud-metadata addresses, and the
 model has browser actions only. Only test a store you own or have permission to test.
+
+## Questions
+
+**Does it work with Shopify and WooCommerce?** Yes, and with any other store a browser can open. It
+uses the storefront as a shopper does, so it needs no app, no plugin and no access to the store's
+admin. On Shopify and WooCommerce it reads the basket from the cart data those platforms publish.
+
+**Is this the WordPress plugin?** No. The plugin called AgentryPoint in the WordPress.org plugin
+directory comes from the same company and is a different thing: it works inside a WooCommerce
+store's admin screen. This package is the engine, a command you run on your own computer or in CI.
+Neither needs the other.
+
+**Is it ChatGPT's, Gemini's or Claude's own shopping agent?** No. It runs its own agent in a
+browser, on the model you name. A result shows whether an agent can use the store, not what any one
+product would do.
+
+**What does it cost?** The engine is free, under the Apache 2.0 licence. The demo needs no model and
+no key. A run on your own store needs a model: you pay its provider, or nothing with a model on
+your own machine.
+
+More questions are answered in the
+[repository's README](https://github.com/VisionAIx/agentrypoint#questions).
 
 ## Documentation
 

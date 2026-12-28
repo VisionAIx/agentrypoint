@@ -7,6 +7,15 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Changed
+
+- **The two front pages say what AgentryPoint is in their first lines.** The repository's README and
+  the npm package's now open with what it is, an open-source command-line tool and MCP server, and
+  with the stores it works on: Shopify, WooCommerce and any other a browser can open. Each has a
+  section of questions people ask, among them whether this is the WordPress plugin (it is not) and
+  whether it is any vendor's own shopping agent (it is not). The npm package's description and
+  keywords name Shopify and WooCommerce. Nothing in the command changes.
+
 ## 0.3.1 - 2026-12-28
 
 ### Added
