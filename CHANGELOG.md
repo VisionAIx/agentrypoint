@@ -23,6 +23,13 @@ the journey file format or the command's options; this page will say so.
   `--fault interface-mismatch` for a shop whose interfaces disagree on purpose. The command exits
   with 1 when a row is a problem. It is in the command line only: the MCP server and the skill are
   as they were.
+- **The repository is a GitHub Action.** One step of a workflow, `uses: VisionAIx/agentrypoint`
+  at a release's tag, installs the command, runs a journey in a browser, reads without a browser
+  what a store offers AI assistants, writes both results to the job's page, keeps the report folder
+  as an artifact and fails unless every check passed. With `site` alone it needs no model and no
+  secret. No input is written into a script, and while a check prints, the build system's own
+  commands are stopped, so a line a tested page wrote cannot be read as one. `docs/ci.md` has every
+  input and output, and the same checks for GitLab CI and other build systems.
 - **`run` writes its result for a build system as well.** Beside `report.html` and `summary.json`
   there are now `summary.md`, the result in short as Markdown, and `junit.xml`, in which each agent
   is a suite and each run is a test. A failed run is a failure filed under its cause, with where it

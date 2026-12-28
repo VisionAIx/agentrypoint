@@ -40,6 +40,8 @@ copy of the repository. The examples on this page write `agentrypoint`.
 Because `run` exits with 1 when any run does not pass, it can be used as a step in an automated
 check. A run the engine could not finish is not a pass, so `run` exits with 1 for it too, although
 such a run is left out of the pass rate. A check that was stopped early also exits with 1.
+[Use it in CI](ci.md) has the GitHub Action that wraps `run` and `protocols`, and the same checks
+for other build systems.
 
 ## demo
 

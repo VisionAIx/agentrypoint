@@ -152,8 +152,9 @@ permission to test.
 
 ### In your CI
 
-`run` exits with 1 unless every run passed, so a change that stops the journey can fail a build.
-A GitHub Actions workflow, with `journey.yaml` at the root of your repository:
+This repository is a GitHub Action. One step runs your journey in a browser, reads without a
+browser what the store offers AI assistants, writes both results to the job's page and keeps the
+report. With `journey.yaml` at the root of your repository:
 
 ```yaml
 name: Agent check
@@ -163,21 +164,23 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: VisionAIx/agentrypoint@v0.3.2
         with:
-          node-version: 24
-      - run: npm init -y
-      - run: npm install agentrypoint@0.3.2
-      - run: npx playwright@1.65.2 install chromium
-      - run: npx agentrypoint run journey.yaml --out agent-check
+          journey: journey.yaml
+          site: https://your-store.example
+          product: /products/blue-t-shirt
         env:
           AGENTRYPOINT_MODEL: openai/<model name>
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-The report and the evidence are written to the `agent-check` folder. Keep it as a build artifact, and
-the report of a check that failed can be read from there. Each run makes real requests to your store
-and to your model, so choose which changes start it.
+The step fails unless every check passed, so a change that stops the journey can fail a build. The
+report and the evidence are kept as an artifact of the build, and the report of a check that failed
+can be read from there. Each run makes real requests to your store and to your model, so choose
+which changes start it. With `site` alone the step needs no model and no secret.
+
+[Use it in CI](docs/ci.md) has every input and output, and the same check for GitLab CI and any
+other build system.
 
 ### Without a browser
 
@@ -304,6 +307,7 @@ are. Found a way round one? Please [tell us privately](SECURITY.md).
 - [Agent identity](docs/agent-identity.md): telling which agent sent a request, and signing your own
 - [Method](docs/method.md): what a result measures, how it is judged and counted, and what is not tested
 - [Command reference](docs/cli.md): every command and option
+- [Use it in CI](docs/ci.md): the GitHub Action, and the same checks in any other build system
 - [Use it from an AI coding agent](docs/mcp.md): the MCP server, its tools, and the skill
 - [Model notes](docs/model-notes.md): which open models did best on the demo shop
 - [Changelog](CHANGELOG.md) and [where to get help](SUPPORT.md)
@@ -422,7 +426,8 @@ own store needs a model: you pay its provider, or nothing with a model on your o
 
 ### Can it run in CI, or from an AI coding agent?
 
-Both. `run` exits with 1 unless every run passed, and [In your CI](#in-your-ci) has a workflow.
+Both. The repository is a GitHub Action, and [In your CI](#in-your-ci) has a workflow that uses
+it. In any other build system, `run` and `protocols` exit with 1 when something is wrong.
 `agentrypoint mcp` serves the same commands to Claude Code, Cursor, Codex and other MCP clients:
 see [Use it from your coding agent](#use-it-from-your-coding-agent).
 

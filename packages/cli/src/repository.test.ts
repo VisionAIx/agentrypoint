@@ -22,6 +22,7 @@ const DOCUMENTS = [
   'TRADEMARKS.md',
   'docs/agent-identity.md',
   'docs/agents-and-models.md',
+  'docs/ci.md',
   'docs/cli.md',
   'docs/failure-causes.md',
   'docs/journey-format.md',

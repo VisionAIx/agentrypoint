@@ -115,6 +115,7 @@ const NAMES = [
   'sandbox.md',
   'agent-identity.md',
   'mcp.md',
+  'ci.md',
 ];
 /** The two front pages, as paths from `docs/`: the repository's, and the npm package's. */
 const READMES = ['../README.md', '../packages/cli/README.md'];

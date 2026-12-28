@@ -93,3 +93,123 @@ jobs:
           npx agentrypoint --version
           npx agentrypoint doctor
           npx agentrypoint run --demo
+
+  # The GitHub Action in action.yml, used as a workflow uses it. The packed file stands in for the
+  # package on npm, so the action is tested with the command as it is here.
+  action:
+    name: The GitHub Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pack
+        id: pack
+        working-directory: packages/cli
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          node -e '
+            const { readdirSync, appendFileSync } = require("node:fs");
+            const { join } = require("node:path");
+            const folder = process.env.RUNNER_TEMP;
+            const file = readdirSync(folder).find((name) => /^agentrypoint-.*\.tgz$/.test(name));
+            if (!file) throw new Error("No packed file was written.");
+            appendFileSync(process.env.GITHUB_OUTPUT, `file=${join(folder, file)}\n`);
+          '
+      - name: Start the demo store on this machine
+        run: |
+          node packages/demo-store/src/serve.ts > "$RUNNER_TEMP/demo-store.log" 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://127.0.0.1:4150/; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/demo-store.log"
+          echo "The demo store did not start." >&2
+          exit 1
+
+      # Both checks on a store that is as it should be. The model named here is never called: the
+      # journey's agent is a script. It is here so that the log shows whether a setting given with
+      # env on the step reaches the command.
+      - name: Both checks pass on the demo store
+        id: both
+        uses: ./
+        with:
+          journey: journeys/demo-store.yaml
+          site: http://localhost:4150
+          product: /f/none/products/blue-cotton-t-shirt
+          allow-localhost: true
+          artifact-name: agentrypoint-report-${{ matrix.os }}
+          package: ${{ steps.pack.outputs.file }}
+        env:
+          AGENTRYPOINT_MODEL: openai/a-model-that-is-never-called
+
+      - name: A journey that fails makes the step fail
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          demo: true
+          fault: consent-banner
+          out: failing-report
+          artifact-name: agentrypoint-report-failing-${{ matrix.os }}
+          package: ${{ steps.pack.outputs.file }}
+
+      - name: A store whose interfaces disagree makes the step fail
+        id: disagreeing
+        continue-on-error: true
+        uses: ./
+        with:
+          site: http://localhost:4150
+          product: /f/interface-mismatch/products/blue-cotton-t-shirt
+          allow-localhost: true
+          out: disagreeing-report
+          upload-report: false
+          package: ${{ steps.pack.outputs.file }}
+
+      - name: Nothing to check makes the step fail
+        id: nothing
+        continue-on-error: true
+        uses: ./
+        with:
+          upload-report: false
+          package: ${{ steps.pack.outputs.file }}
+
+      - name: Each use ended as it should
+        env:
+          BOTH: ${{ steps.both.outcome }} ${{ steps.both.outputs.result }} ${{ steps.both.outputs.journey-result }} ${{ steps.both.outputs.protocols-result }}
+          FAILING: ${{ steps.failing.outcome }} ${{ steps.failing.outputs.result }} ${{ steps.failing.outputs.journey-result }} ${{ steps.failing.outputs.protocols-result }}
+          DISAGREEING: ${{ steps.disagreeing.outcome }} ${{ steps.disagreeing.outputs.result }} ${{ steps.disagreeing.outputs.journey-result }} ${{ steps.disagreeing.outputs.protocols-result }}
+          NOTHING: ${{ steps.nothing.outcome }} ${{ steps.nothing.outputs.result }}
+          REPORT: ${{ steps.both.outputs.report }}
+        run: |
+          same() {
+            if [ "$2" != "$3" ]; then
+              echo "$1: expected \"$3\", got \"$2\"" >&2
+              exit 1
+            fi
+          }
+          same "both checks" "$BOTH" "success passed passed passed"
+          same "a journey that fails" "$FAILING" "failure failed failed skipped"
+          same "interfaces that disagree" "$DISAGREEING" "failure failed skipped failed"
+          same "nothing to check" "$NOTHING" "failure failed"
+          for file in report.html summary.json summary.md junit.xml protocols/protocols.md protocols/protocols.json; do
+            test -s "agentrypoint-report/$file" || { echo "agentrypoint-report/$file was not written" >&2; exit 1; }
+          done
+          node -e '
+            const { existsSync } = require("node:fs");
+            const { join } = require("node:path");
+            if (!existsSync(join(process.env.REPORT, "report.html"))) throw new Error("The report output does not lead to the report.");
+          '
+          grep -q "Cookie or consent banner covers the page" failing-report/summary.md
+          grep -q "problem.. Agreement between interfaces" disagreeing-report/protocols/protocols.md

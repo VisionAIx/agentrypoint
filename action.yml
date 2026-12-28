@@ -1,0 +1,303 @@
+# The AgentryPoint check as one step of a GitHub Actions workflow. docs/ci.md says how to use it.
+#
+# Two rules run through this file, and packages/cli/src/action.test.ts holds it to both:
+#
+# 1. An input is never written into a script. Each reaches a script as a variable of its own, so
+#    whatever it holds is a value and never a piece of the script.
+# 2. What the command prints can hold the words of the tested page, and a build system reads a line
+#    that starts with two colons as a command. So the commands are stopped while the command
+#    prints, with a token nobody can guess, and started again after it.
+name: AgentryPoint agent check
+description: >-
+  Tests whether an AI agent can complete a purchase journey on your online store, and reads,
+  without a browser, what the store offers AI assistants. Writes a summary to the job's page.
+author: VisionAIx
+branding:
+  icon: shopping-cart
+  color: red
+
+inputs:
+  journey:
+    description: >-
+      A journey file in your repository. An agent runs it in a real browser, and the step fails
+      unless every run passed. It needs a model: give its settings with env on the step.
+    required: false
+    default: ""
+  site:
+    description: >-
+      Your store's address. With it the action reads, without a browser and without a model, what
+      the store offers AI assistants: robots.txt, product data and commerce protocols.
+    required: false
+    default: ""
+  product:
+    description: >-
+      With site: a product page on the site, as an address or a path. Its data is read, and what
+      each interface says of the product is compared.
+    required: false
+    default: ""
+  agent-profile:
+    description: >-
+      With site: the https address of your own UCP profile, which a call to a store's UCP catalogue
+      must give. Without it the catalogue is not called.
+    required: false
+    default: ""
+  demo:
+    description: >-
+      Set to "true" to run the journey test on the built-in demo store with a scripted agent. No
+      journey file, no site and no model are needed. It shows that the action works.
+    required: false
+    default: "false"
+  fault:
+    description: >-
+      With demo: the fault the demo store should have, such as consent-banner. The default is none.
+    required: false
+    default: ""
+  runs:
+    description: >-
+      With journey or demo: how many times each agent runs, from 1 to 20. The default is what the
+      journey file says.
+    required: false
+    default: ""
+  allow-localhost:
+    description: >-
+      Set to "true" to allow a site on the build machine itself (localhost and 127.0.0.1), such as
+      a copy of the store that the workflow started.
+    required: false
+    default: "false"
+  out:
+    description: >-
+      The folder the report and the evidence are written to, inside the working directory.
+    required: false
+    default: agentrypoint-report
+  working-directory:
+    description: >-
+      The folder the journey file is read from and the report folder is written in.
+    required: false
+    default: "."
+  upload-report:
+    description: >-
+      Set to "false" to keep the report folder out of the build's artifacts. It holds a video and
+      a screenshot of every step.
+    required: false
+    default: "true"
+  artifact-name:
+    description: >-
+      The name of the artifact that holds the report folder. Two uses of the action in one workflow
+      run need a name each, and so does each job of a matrix.
+    required: false
+    default: agentrypoint-report
+  version:
+    description: >-
+      The version of the agentrypoint package on npm to run. The default is the version this action
+      was released with.
+    required: false
+    default: "0.3.2"
+  package:
+    description: >-
+      What to install in place of that version, such as the path of a packed copy of the package.
+      The project's own tests use it.
+    required: false
+    default: ""
+
+outputs:
+  result:
+    description: >-
+      "passed" when every check that ran passed, and "failed" otherwise.
+    value: ${{ steps.finish.outputs.result }}
+  journey-result:
+    description: >-
+      "passed", "failed", or "skipped" when no journey was asked for.
+    value: ${{ steps.finish.outputs.journey-result }}
+  protocols-result:
+    description: >-
+      "passed", "failed", or "skipped" when no site was given to read without a browser.
+    value: ${{ steps.finish.outputs.protocols-result }}
+  report:
+    description: >-
+      The report folder, as a path on the build machine.
+    value: ${{ steps.finish.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        # The caller's own npm cache is left alone.
+        package-manager-cache: false
+
+    - name: Install the command
+      id: install
+      shell: bash
+      env:
+        IN_JOURNEY: ${{ inputs.journey }}
+        IN_SITE: ${{ inputs.site }}
+        IN_DEMO: ${{ inputs.demo }}
+        IN_VERSION: ${{ inputs.version }}
+        IN_PACKAGE: ${{ inputs.package }}
+      run: |
+        if [ -z "$IN_JOURNEY" ] && [ "$IN_DEMO" != "true" ] && [ -z "$IN_SITE" ]; then
+          echo "Nothing to check. Give the action a journey, a site, or demo: true." >&2
+          exit 1
+        fi
+        if [ -n "$IN_JOURNEY" ] && [ "$IN_DEMO" = "true" ]; then
+          echo "Give the action a journey or demo: true, not both." >&2
+          exit 1
+        fi
+        case "$IN_VERSION" in
+          "" | *[!0-9A-Za-z.-]*)
+            echo "The version must be a version number, such as 0.3.4." >&2
+            exit 1
+            ;;
+        esac
+        # A folder of its own, outside the repository: nothing in the repository decides what is installed.
+        home="$RUNNER_TEMP/agentrypoint-action"
+        rm -rf "$home"
+        mkdir -p "$home"
+        cd "$home"
+        npm init -y > /dev/null
+        # No package's install script is run. The command needs none.
+        npm install --ignore-scripts --no-audit --no-fund -- "${IN_PACKAGE:-agentrypoint@$IN_VERSION}"
+        echo "bin=$home/node_modules/agentrypoint/dist/bin.js" >> "$GITHUB_OUTPUT"
+        node "$home/node_modules/agentrypoint/dist/bin.js" --version
+
+    - name: Install Chromium
+      if: inputs.journey != '' || inputs.demo == 'true'
+      shell: bash
+      run: |
+        # The version of Playwright the command was installed with, and its build of Chromium.
+        cd "$RUNNER_TEMP/agentrypoint-action"
+        npx --no-install playwright install chromium
+
+    - name: Say what this machine has
+      if: inputs.journey != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BIN: ${{ steps.install.outputs.bin }}
+      run: |
+        # Which model settings were found, by name, and the name of the default model. Never a key.
+        # It is here to be read when a run could not start, and what it finds does not fail the step.
+        token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
+        echo "::group::agentrypoint doctor"
+        echo "::stop-commands::$token"
+        node "$BIN" doctor || true
+        echo "::$token::"
+        echo "::endgroup::"
+
+    - name: Read what the store offers AI assistants, without a browser
+      id: protocols
+      if: inputs.site != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BIN: ${{ steps.install.outputs.bin }}
+        IN_SITE: ${{ inputs.site }}
+        IN_PRODUCT: ${{ inputs.product }}
+        IN_AGENT_PROFILE: ${{ inputs.agent-profile }}
+        IN_ALLOW_LOCALHOST: ${{ inputs.allow-localhost }}
+        IN_OUT: ${{ inputs.out }}
+        # On a Windows machine, bash rewrites an argument that starts with a slash into a file path.
+        # These two keep a value such as /products/mug as it was written.
+        MSYS_NO_PATHCONV: "1"
+        MSYS2_ARG_CONV_EXCL: "*"
+      run: |
+        args=(protocols --out "$IN_OUT/protocols")
+        if [ -n "$IN_PRODUCT" ]; then args+=(--product "$IN_PRODUCT"); fi
+        if [ -n "$IN_AGENT_PROFILE" ]; then args+=(--agent-profile "$IN_AGENT_PROFILE"); fi
+        if [ "$IN_ALLOW_LOCALHOST" = "true" ]; then args+=(--allow-localhost); fi
+        args+=(-- "$IN_SITE")
+        token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
+        code=0
+        echo "::stop-commands::$token"
+        node "$BIN" "${args[@]}" || code=$?
+        echo "::$token::"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$IN_OUT/protocols/protocols.md" ]; then
+          cat "$IN_OUT/protocols/protocols.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Run the journey in a browser
+      id: journey
+      if: inputs.journey != '' || inputs.demo == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BIN: ${{ steps.install.outputs.bin }}
+        IN_JOURNEY: ${{ inputs.journey }}
+        IN_DEMO: ${{ inputs.demo }}
+        IN_FAULT: ${{ inputs.fault }}
+        IN_RUNS: ${{ inputs.runs }}
+        IN_ALLOW_LOCALHOST: ${{ inputs.allow-localhost }}
+        IN_OUT: ${{ inputs.out }}
+        # On a Windows machine, bash rewrites an argument that starts with a slash into a file path.
+        # These two keep a value such as /products/mug as it was written.
+        MSYS_NO_PATHCONV: "1"
+        MSYS2_ARG_CONV_EXCL: "*"
+      run: |
+        args=(run --out "$IN_OUT")
+        if [ -n "$IN_RUNS" ]; then args+=(--runs "$IN_RUNS"); fi
+        if [ "$IN_ALLOW_LOCALHOST" = "true" ]; then args+=(--allow-localhost); fi
+        if [ "$IN_DEMO" = "true" ]; then
+          args+=(--demo)
+          if [ -n "$IN_FAULT" ]; then args+=(--fault "$IN_FAULT"); fi
+        else
+          args+=(-- "$IN_JOURNEY")
+        fi
+        token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
+        code=0
+        echo "::stop-commands::$token"
+        node "$BIN" "${args[@]}" || code=$?
+        echo "::$token::"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$IN_OUT/summary.md" ]; then
+          cat "$IN_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Keep the report folder as an artifact
+      if: always() && inputs.upload-report == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.working-directory }}/${{ inputs.out }}
+        if-no-files-found: ignore
+
+    - name: Say what came of it
+      id: finish
+      if: always()
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALLED: ${{ steps.install.outcome }}
+        ASKED_PROTOCOLS: ${{ inputs.site != '' }}
+        ASKED_JOURNEY: ${{ inputs.journey != '' || inputs.demo == 'true' }}
+        PROTOCOLS_CODE: ${{ steps.protocols.outputs.code }}
+        JOURNEY_CODE: ${{ steps.journey.outputs.code }}
+        IN_OUT: ${{ inputs.out }}
+      run: |
+        result=passed
+        protocols=skipped
+        journey=skipped
+        if [ "$INSTALLED" != "success" ]; then result=failed; fi
+        if [ "$ASKED_PROTOCOLS" = "true" ]; then
+          # A check that never said how it ended did not pass.
+          if [ "$PROTOCOLS_CODE" = "0" ]; then protocols=passed; else protocols=failed; result=failed; fi
+        fi
+        if [ "$ASKED_JOURNEY" = "true" ]; then
+          if [ "$JOURNEY_CODE" = "0" ]; then journey=passed; else journey=failed; result=failed; fi
+        fi
+        # The folder as this machine writes a path, whichever shell reads it next.
+        report="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' "$IN_OUT")"
+        {
+          echo "result=$result"
+          echo "protocols-result=$protocols"
+          echo "journey-result=$journey"
+          echo "report=$report"
+        } >> "$GITHUB_OUTPUT"
+        if [ "$result" = "failed" ]; then
+          echo "Not every check passed. The job's summary says what stopped, and the report folder holds the evidence." >&2
+          exit 1
+        fi
