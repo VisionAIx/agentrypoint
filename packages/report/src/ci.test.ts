@@ -250,10 +250,16 @@ describe('renderJUnit', () => {
       went('/cart?token=secret-q', '/checkout?key=secret-r'),
       went('about:blank?secret-s', 'data:text/html,secret-t'),
       went('https://shop.example/', 'https://exa mple.example/secret-u?secret-v'),
+      // A whole address is read as one before it is read from the page: with a page of the same
+      // kind, an address without its two slashes would otherwise be taken for a path.
+      went('https://shop.example/', 'https:user:secret-w@other.example/d'),
+      went('https://shop.example/', 'https:/user:secret-x@other.example/e'),
+      // What is written like a name and a password inside a path is left out as well.
+      went('https://shop.example/a/user:secret-y@b/c', '/user:secret-z@other.example/f'),
     ];
     const summary = summarise(journey, runs);
     for (const text of [renderJUnit(summary), renderMarkdownSummary(summary)]) {
-      expect(text).not.toMatch(/secret-[a-v]/);
+      expect(text).not.toMatch(/secret-[a-z]/);
     }
     const failures = elements(renderJUnit(summary)).filter((element) => element.name === 'failure');
     expect(failures.map((failure) => unescaped(failure.text).split('\n').slice(0, 2))).toEqual([
@@ -265,7 +271,31 @@ describe('renderJUnit', () => {
       ['Stopped at: step 1, Go to /checkout: blocked', 'Page: /cart'],
       ['Stopped at: step 1, Go to data:: blocked', 'Page: about:blank'],
       ['Stopped at: step 1, Go to an address that could not be read: blocked', 'Page: https://shop.example/'],
+      ['Stopped at: step 1, Go to https://other.example/d: blocked', 'Page: https://shop.example/'],
+      ['Stopped at: step 1, Go to https://other.example/e: blocked', 'Page: https://shop.example/'],
+      [
+        'Stopped at: step 1, Go to https://shop.example/other.example/f: blocked',
+        'Page: https://shop.example/a/b/c',
+      ],
     ]);
+    // A path may hold an `@` that is no password: it is kept.
+    const scoped = summarise(journey, [went('https://shop.example/@shop/a', '/package/@scope/name')]);
+    expect(renderJUnit(scoped)).toContain(
+      'Go to https://shop.example/package/@scope/name: blocked\nPage: https://shop.example/@shop/a',
+    );
+  });
+
+  it('cuts what a page wrote to a length a page of results can hold', () => {
+    // A job summary has a size limit, and one long name must not be what fills it.
+    const long = failedAt('n'.repeat(5000), { cause_reason: 'Why.' });
+    const last = long.steps.at(-1);
+    if (last) last.url = `https://shop.example/${'p'.repeat(5000)}`;
+    const summary = summarise(journey, [long]);
+    const [failure] = elements(renderJUnit(summary)).filter((element) => element.name === 'failure');
+    const lines = unescaped(failure?.text ?? '').split('\n');
+    expect(lines[0]).toBe(`Stopped at: step 2, Click "${'n'.repeat(292)}…: failed`);
+    expect(lines[1]).toBe(`Page: https://shop.example/${'p'.repeat(278)}…`);
+    for (const line of renderMarkdownSummary(summary).split('\n')) expect(line.length).toBeLessThan(400);
   });
 
   it('is still a document when no run was made', () => {

@@ -27,37 +27,49 @@ function sameAgent(a: AgentIdentity, b: AgentIdentity): boolean {
 const NOWHERE = new URL('https://nowhere.invalid/');
 
 /**
+ * A path without what is written in it like a name and a password, `name:password@`: an address
+ * that was taken for a path may have been meant as one with a host. An `@` with no colon before it
+ * in its part of the path is kept, as in `/@scope/name`.
+ */
+function withoutPassword(path: string): string {
+  return path
+    .split('/')
+    .map((part) => {
+      const colon = part.indexOf(':');
+      const at = part.lastIndexOf('@');
+      return colon !== -1 && at > colon ? part.slice(at + 1) : part;
+    })
+    .join('/');
+}
+
+/**
  * An address as far as its path. What comes after it, and a name before the host, can hold a token,
  * and a build system shows these files to everyone who can see the build. The report keeps the whole
  * address.
  *
  * One parser reads every address, the one a browser uses, so that what is left out here is what a
- * browser would have taken for the host and the rest. `from` is the page a step was on: an address
- * that is not a whole one is read from there, as the browser read it. One that cannot be read at all
- * is not shown.
+ * browser would have taken for the host and the rest. A whole address is read as one. Only an
+ * address that is not whole is read from `from`, the page a step was on, as the browser read it.
+ * One that cannot be read at all is not shown.
  */
 function pageOf(address: string, from?: string): string {
-  const read = (base?: URL): URL | null => {
+  const read = (source: string, base?: URL): URL | null => {
     try {
-      return new URL(address, base);
+      return new URL(source, base);
     } catch {
       return null;
     }
   };
-  let page: URL | undefined;
-  try {
-    page = from === undefined ? undefined : new URL(from);
-  } catch {
-    page = undefined;
-  }
-  const whole = read(page);
-  const at = whole ?? read(NOWHERE);
+  const page = from === undefined ? null : read(from);
+  const whole = read(address) ?? (page ? read(address, page) : null);
+  const at = whole ?? read(address, NOWHERE);
   if (!at) return 'an address that could not be read';
   // No host to speak of: `about:blank` is said whole, and of any other only what kind it is.
   if (at.origin === 'null') return at.protocol === 'about:' ? `about:${at.pathname}` : at.protocol;
-  if (whole) return `${at.origin}${at.pathname}`;
+  const path = withoutPassword(at.pathname);
+  if (whole) return `${at.origin}${path}`;
   // It named no page of its own and there was none to read it from: a path, or a host and a path.
-  return at.origin === NOWHERE.origin ? at.pathname : `//${at.host}${at.pathname}`;
+  return at.origin === NOWHERE.origin ? path : `//${at.host}${path}`;
 }
 
 /** What a step did, in the report's words. Where it went to an address, the address as far as its path. */
@@ -78,6 +90,10 @@ function flat(value: string): string {
     .trim();
 }
 
+/** The most of a page's own words that one line holds. A summary has a size limit. */
+const LONGEST = 300;
+const short = (words: string): string => (words.length > LONGEST ? `${words.slice(0, LONGEST - 1)}…` : words);
+
 /** What stopped a failed run, a label and its words at a time. `action` is the page's own words. */
 interface Stopped {
   step: string;
@@ -96,9 +112,9 @@ function stopped(run: RunResult): Stopped {
   else if (run.cause) fix = { label: 'Typical fix', text: `${FAILURE_CAUSES[run.cause].typical_fix}.` };
   return {
     step: last ? `step ${last.index}` : 'before the first step',
-    action: last ? actionOf(last) : null,
+    action: last ? short(actionOf(last)) : null,
     outcome: !last || last.outcome === 'ok' ? '' : `: ${last.outcome}`,
-    page: last ? flat(pageOf(last.url)) : null,
+    page: last ? short(flat(pageOf(last.url))) : null,
     why: run.cause_reason ? flat(run.cause_reason) : null,
     fix,
   };
