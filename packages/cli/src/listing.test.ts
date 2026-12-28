@@ -1,10 +1,11 @@
 /**
  * What an AI coding agent is handed besides the command: the skill, the plugin that carries the
- * skill and the server, and the entry in the registry of servers. Each is held to the code here, so
- * that a tool, a cause, a command or a version cannot change without these saying so.
+ * skill and the server, the folder a directory of plugins reads, and the entry in the registry of
+ * servers. Each is held to the code here, so that a tool, a cause, a command or a version cannot
+ * change without these saying so.
  */
-import { readFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_VERSION } from '@agentrypoint/runner';
 import { FAILURE_CAUSES, JOURNEY_DEFAULTS, parseJourney } from '@agentrypoint/spec';
@@ -37,12 +38,35 @@ const HOSTED = hostedTools({ token: '', fetch }).map((tool) => tool.name);
 const COMMANDS = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor', 'mcp'];
 const NAME = 'io.github.VisionAIx/agentrypoint';
 
-describe('the skill', () => {
-  const path = join(ROOT, 'skills', 'agentrypoint', 'SKILL.md');
-  const text = read('skills', 'agentrypoint', 'SKILL.md');
+/** The skill as it is given out. */
+const SKILL = ['skills', 'agentrypoint', 'SKILL.md'];
+/** The folder a directory of plugins is pointed at. It takes words and pictures, and no program. */
+const FOLDER = ['plugins', 'agentrypoint'];
+/** A line that fetches a program and runs it, or installs one. `npx --no-install` does neither. */
+const FETCHES =
+  /\bnpx (?!--no-install )|\b(?:bunx|uvx|pipx)\b|\b(?:pnpm|yarn) dlx\b|\bnpm (?:install|i|ci|exec)\b|\b(?:curl|wget)\b|\bgit clone\b|\b(?:brew|pip) install\b/;
+
+function skill(...at: string[]) {
+  const text = read(...at);
   const [, front = '', body = ''] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? [];
   const meta = parse(front) as Record<string, unknown>;
-  const flat = body.replace(/\s+/g, ' ');
+  return { path: join(ROOT, ...at), text, front, body, meta, flat: body.replace(/\s+/g, ' ') };
+}
+
+/** The part of a page under one heading, up to the next heading that is as deep or less deep. */
+function section(body: string, heading: string): string {
+  const start = body.indexOf(`\n${heading}\n`);
+  if (start < 0) return '';
+  const rest = body.slice(start + 1);
+  const next = rest.slice(heading.length).search(new RegExp(`\\n#{1,${heading.indexOf(' ')}} `));
+  return next < 0 ? rest : rest.slice(0, heading.length + next);
+}
+
+describe.each([
+  ['the skill', SKILL],
+  ['the skill in the folder a directory of plugins reads', [...FOLDER, ...SKILL]],
+])('%s', (_, at) => {
+  const { path, text, front, body, meta, flat } = skill(...at);
 
   test('its first lines fit the Agent Skills format: a name that is its folder, and what it does and when to use it', () => {
     expect(Object.keys(meta).sort()).toEqual(['compatibility', 'description', 'license', 'metadata', 'name']);
@@ -72,30 +96,14 @@ describe('the skill', () => {
     expect(body.split(/\s+/).length).toBeLessThan(3000);
   });
 
-  test('it names every tool the server offers, and the commands it gives are ones the command line has', () => {
+  test('it names every tool the server offers, and pairs each that needs no account with a command', () => {
     for (const tool of [...LOCAL, ...HOSTED]) expect(body, tool).toContain(`\`${tool}\``);
     // The table that pairs each tool with its command lists the tools that need no account, and no other.
-    const start = body.indexOf('\n## Two ways to drive it');
-    const table = body.slice(start, body.indexOf('\n## ', start + 1));
+    const table = section(body, '## Two ways to drive it');
     const paired = [...table.matchAll(/^\| [^|]+\| ([^|]+)\|/gm)].flatMap((row) =>
       [...(row[1] ?? '').matchAll(/`([a-z_]+)`/g)].map((match) => match[1] ?? ''),
     );
     expect(paired).toEqual(LOCAL);
-    const given = [...body.matchAll(/npx -y agentrypoint(?:@[\w.]+)? ([a-z]+)/g)].map(
-      (match) => match[1] ?? '',
-    );
-    expect(given.length).toBeGreaterThan(5);
-    for (const command of given) expect(COMMANDS, command).toContain(command);
-    // The one version it names anywhere is the engine's own.
-    for (const match of body.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1]).toBe(ENGINE_VERSION);
-  });
-
-  test('the command that installs Chromium names the Playwright version the engine runs on', () => {
-    const runner = json('packages', 'runner', 'package.json') as { dependencies: Record<string, string> };
-    expect(body).toContain(`npx playwright@${runner.dependencies.playwright} install chromium`);
-    for (const match of body.matchAll(/npx playwright@\d[^\s`]* install chromium/g)) {
-      expect(match[0]).toBe(`npx playwright@${runner.dependencies.playwright} install chromium`);
-    }
   });
 
   test('every cause a failed run can be filed under is listed with its label and its usual fix, and no other', () => {
@@ -137,6 +145,142 @@ describe('the skill', () => {
     // The hosted tools are named with the one setting that offers them and the one address it goes to.
     expect(flat).toContain(`\`${TOKEN_NAME}\``);
     expect(flat).toContain(HOSTED_ORIGIN);
+  });
+});
+
+describe('the skill, where a shell may fetch the command', () => {
+  const { body } = skill(...SKILL);
+
+  test('the commands it gives are ones the command line has, at no version but the engine’s own', () => {
+    const given = [...body.matchAll(/npx -y agentrypoint(?:@[\w.]+)? ([a-z]+)/g)].map(
+      (match) => match[1] ?? '',
+    );
+    expect(given.length).toBeGreaterThan(5);
+    for (const command of given) expect(COMMANDS, command).toContain(command);
+    for (const match of body.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1]).toBe(ENGINE_VERSION);
+  });
+
+  test('the command that installs Chromium names the Playwright version the engine runs on', () => {
+    const runner = json('packages', 'runner', 'package.json') as { dependencies: Record<string, string> };
+    expect(body).toContain(`npx playwright@${runner.dependencies.playwright} install chromium`);
+    for (const match of body.matchAll(/npx playwright@\d[^\s`]* install chromium/g)) {
+      expect(match[0]).toBe(`npx playwright@${runner.dependencies.playwright} install chromium`);
+    }
+  });
+});
+
+describe('the folder a directory of plugins reads', () => {
+  const at = join(ROOT, ...FOLDER);
+  const given = skill(...SKILL);
+  const here = skill(...FOLDER, ...SKILL);
+  const page = read(...FOLDER, 'README.md');
+
+  test('holds a manifest, an icon, a licence, a page about itself and the skill, and nothing else', () => {
+    const entries = readdirSync(at, { recursive: true, withFileTypes: true });
+    // A directory reads files as they are: a link would be refused, and so would anything a program could be.
+    expect(entries.filter((entry) => entry.isSymbolicLink())).toEqual([]);
+    const files = entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(at, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+    expect(files.sort()).toEqual([
+      '.claude-plugin/icon.png',
+      '.claude-plugin/plugin.json',
+      'LICENSE',
+      'README.md',
+      'skills/agentrypoint/SKILL.md',
+    ]);
+  });
+
+  test('its manifest names the plugin and the engine it describes, and starts no program', () => {
+    const plugin = json(...FOLDER, '.claude-plugin', 'plugin.json') as Record<string, unknown>;
+    expect(Object.keys(plugin).sort()).toEqual([
+      'author',
+      'description',
+      'displayName',
+      'homepage',
+      'keywords',
+      'license',
+      'name',
+      'repository',
+      'version',
+    ]);
+    expect(plugin.name).toBe('agentrypoint');
+    expect(plugin.displayName).toBe('AgentryPoint');
+    expect(plugin.license).toBe('Apache-2.0');
+    // The first two numbers are the engine's, so a release of the engine cannot leave this behind.
+    // The third is the folder's own: its words can be put right between two releases.
+    expect(String(plugin.version)).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(String(plugin.version).split('.').slice(0, 2)).toEqual(ENGINE_VERSION.split('.').slice(0, 2));
+    expect(String(plugin.description)).not.toMatch(/MCP server/);
+  });
+
+  test('its icon is a square PNG of a size a directory takes', () => {
+    const icon = readFileSync(join(at, '.claude-plugin', 'icon.png'));
+    expect([...icon.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(icon.subarray(12, 16).toString('latin1')).toBe('IHDR');
+    const [width, height] = [icon.readUInt32BE(16), icon.readUInt32BE(20)];
+    expect(width).toBe(height);
+    expect(width).toBeGreaterThanOrEqual(512);
+    expect(width).toBeLessThanOrEqual(2048);
+    expect(icon.length).toBeLessThan(2 * 1024 * 1024);
+  });
+
+  test('its licence is the repository’s, letter for letter', () => {
+    expect(read(...FOLDER, 'LICENSE')).toBe(read('LICENSE'));
+  });
+
+  test('its page says what the plugin is in enough words, and gives no line that fetches a program', () => {
+    const words = page
+      .replace(/```[\s\S]*?```/g, '')
+      .split(/\s+/)
+      .filter((word) => /\w/.test(word));
+    expect(words.length).toBeGreaterThanOrEqual(40);
+    expect(page).not.toMatch(FETCHES);
+    expect(page.replace(/\s+/g, ' ')).toContain('It installs nothing');
+    expect(page).toContain('https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md#install');
+  });
+
+  test('its skill fetches nothing: every command runs the copy already installed, and it stops when there is none', () => {
+    expect(here.text).not.toMatch(FETCHES);
+    const commands = [...here.body.matchAll(/npx --no-install agentrypoint (--?[a-z]+|[a-z]+)/g)].map(
+      (match) => match[1] ?? '',
+    );
+    expect(commands.length).toBeGreaterThan(5);
+    for (const command of commands) expect([...COMMANDS, '--version'], command).toContain(command);
+    expect(here.flat).toContain('installs nothing and fetches nothing');
+    expect(here.flat).toContain('If neither is there, stop.');
+    expect(here.flat).toContain(
+      'https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md#install',
+    );
+    expect(String(here.meta.compatibility)).not.toMatch(FETCHES);
+  });
+
+  test('everything else in its skill is the skill as given out, word for word', () => {
+    expect(here.meta.name).toBe(given.meta.name);
+    expect(here.meta.description).toBe(given.meta.description);
+    expect(here.meta.metadata).toEqual(given.meta.metadata);
+    // What comes before the first section: the heading and what the engine is.
+    expect(here.body.slice(0, here.body.indexOf('\n## '))).toBe(
+      given.body.slice(0, given.body.indexOf('\n## ')),
+    );
+    for (const heading of [
+      '## Writing a journey that tests what was meant',
+      '## A check takes minutes',
+      '## Reading a result',
+      '## Rules',
+      '## The hosted service',
+      '## Where to read more',
+    ]) {
+      expect(section(given.body, heading), heading).not.toBe('');
+      expect(section(here.body, heading), heading).toBe(section(given.body, heading));
+    }
+    // The steps differ in one: this copy shows the line that installs Chromium to the user, and does not run it.
+    const steps = (body: string) => section(body, '## The steps').split(/\n(?=\d+\. )/);
+    const [ours, theirs] = [steps(here.body), steps(given.body)];
+    expect(ours.length).toBe(theirs.length);
+    expect(ours.filter((step, index) => step !== theirs[index]).map((step) => step.slice(0, 26))).toEqual([
+      '2. **Check the machine.** ',
+    ]);
   });
 });
 
