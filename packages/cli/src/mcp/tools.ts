@@ -87,7 +87,7 @@ export function localTools(context: ToolsContext): Tool[] {
       name: 'doctor',
       title: 'Check this machine',
       description:
-        'Check that this machine can run a test: Node.js, Chromium, and each model provider with the names of the settings it reads. A key is never printed. Call it when a run cannot start, and before the first run on a real store.',
+        'Check that this machine can run a test: Node.js, Chromium, and each model provider with the names of the settings it reads. Call it before the first run_journey on a real store, and when a run cannot start. To check a journey file, use validate_journey instead. The answer is a short list with a line for each item, ok or a problem with the command that puts it right. A key is never printed, and nothing is installed or changed.',
       input: z.strictObject({}),
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: () => collected(io, (own) => doctorCommand(own, deps, context.nodeVersion)),
@@ -126,18 +126,22 @@ export function localTools(context: ToolsContext): Tool[] {
       name: 'init_journey',
       title: 'Write a starter journey file',
       description:
-        'Write a starter journey file: one task an AI agent should be able to finish on a store, as a short YAML file with a goal and the checks that decide success. Then set its goal and its success checks for the store, and check it with validate_journey. It never replaces a file that is there.',
+        'Write a starter journey file in YAML: the store to test, one shopping task as a goal, and the checks that decide success. Call it once for each new journey, then edit the goal and the success checks to fit the store, and call validate_journey. To change a journey that exists, edit the file instead. If the file is already there, nothing is written and the answer is an error that says so.',
       input: z.strictObject({
         file: z
           .string()
           .min(1)
           .optional()
-          .describe('The file to write, inside the working folder. Left out: journey.yaml.'),
+          .describe(
+            'The file to write, as a path inside the working folder, such as journeys/checkout.yaml. The folder it goes in must exist. Left out: journey.yaml.',
+          ),
         site: z
           .string()
           .min(1)
           .optional()
-          .describe('The https address of the store to test, such as https://your-store.example.'),
+          .describe(
+            'The https address of the store to test, such as https://your-store.example. Left out: a placeholder, to be replaced in the file before a run.',
+          ),
       }),
       annotations: {
         readOnlyHint: false,
@@ -154,7 +158,7 @@ export function localTools(context: ToolsContext): Tool[] {
       name: 'validate_journey',
       title: 'Check a journey file',
       description:
-        'Check a journey file, and list every problem with the path of the value at fault, such as agents.0.harness. A field the format does not have is a problem too. Call it after each change to a journey file and before run_journey.',
+        'Check a journey file, and list every problem with the path of the value at fault, such as agents.0.harness. A field the format does not have is a problem too. For a valid file the answer sums it up in a line: its name, store, agents, runs and stop point. Call it after each change to a journey file and before run_journey. It reads the file only: it does not open the store, and doctor is what checks the machine and the model.',
       input: z.strictObject({
         file: z.string().min(1).describe('The journey file, inside the working folder.'),
       }),
@@ -230,7 +234,7 @@ export function localTools(context: ToolsContext): Tool[] {
       name: 'stop_check',
       title: 'End the running check',
       description:
-        'End the check that is running. The run in progress is closed, its browser with it, and the runs that had finished are still reported.',
+        'End the check that run_journey started and that is still running. The run in progress is closed, its browser with it, and the answer reports the runs that had finished. Call it when the check is no longer wanted, or to make room for another, since one runs at a time. To see how far a check has got without ending it, use check_status. With no check running it does nothing and says so.',
       input: z.strictObject({}),
       annotations: {
         readOnlyHint: false,
@@ -251,13 +255,13 @@ export function localTools(context: ToolsContext): Tool[] {
       name: 'count_agent_traffic',
       title: 'Count the AI agents in an access log',
       description:
-        "Count the requests in a web server's access log that name an AI agent, for each agent, and how many of them the store turned away. The file is read on this machine and nothing is sent anywhere. A gzip file is unpacked as it is read. It answers whether agents are visiting a store already.",
+        "Count the requests in a web server's access log that name an AI agent: for each agent, its requests, visits and days, and how many were answered, turned away (401, 403 or 429) or failed. Call it to learn whether agents already visit a store and whether a firewall blocks them. To learn whether an agent can finish a purchase, use run_journey instead. Lines in a layout it does not read are left out and counted. The file is read on this machine and nothing is sent anywhere.",
       input: z.strictObject({
         file: z
           .string()
           .min(1)
           .describe(
-            'The access log: a file on this machine, as a path from the working folder or a whole path.',
+            'The access log: a file on this machine, as a path from the working folder or a whole path. In the combined log format or one JSON object a line, plain or gzip. A zip archive must be unpacked first.',
           ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
