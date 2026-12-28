@@ -347,7 +347,8 @@ describe('renderMarkdownSummary', () => {
     expect(lines.slice(0, 9)).toEqual([
       '## Agent check: Buy a medium T-shirt',
       '',
-      'Site: `https://shop.example`',
+      // The address as a browser reads it, so a site with no path has the path of its home page.
+      'Site: `https://shop.example/`',
       '',
       'Goal: Add a medium T-shirt to the basket',
       '',
@@ -476,6 +477,20 @@ describe('renderMarkdownSummary', () => {
     expect(text).not.toMatch(/^## and more/m);
     // A star that would have made italics is written as a star.
     expect(plain).toContain('\\*one\\*');
+  });
+
+  it('gives the site as far as its path: no name, no password, and nothing that follows a ?', () => {
+    // A journey for a copy of a store kept for testing can hold the way in: a name and a password
+    // before the host, or a key after a ?. The summary is for a job's page, which more people can
+    // read than the journey file.
+    const keyed = { ...journey, site: 'https://someone:A-PASSWORD@staging.shop.example/shop/?key=A-KEY#top' };
+    const text = renderMarkdownSummary(summarise(keyed, [makeRun()]));
+    expect(text).toContain('\nSite: `https://staging.shop.example/shop/`\n');
+    for (const secret of ['someone', 'A-PASSWORD', 'A-KEY', '#top'])
+      expect(text, secret).not.toContain(secret);
+    // The JUnit file, which a build system shows too, names no site at all.
+    const xml = renderJUnit(summarise(keyed, [makeRun(), failedAt('consent_banner')]));
+    for (const secret of ['someone', 'A-PASSWORD', 'A-KEY']) expect(xml, secret).not.toContain(secret);
   });
 
   it('is still a summary when no run was made', () => {

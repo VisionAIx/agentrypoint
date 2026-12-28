@@ -279,7 +279,8 @@ export function renderMarkdownSummary(summary: CheckSummary): string {
   const lines = [
     `## Agent check: ${text(summary.journey)}`,
     '',
-    `Site: ${code(summary.site)}`,
+    // As far as its path: a journey's site can hold a name and a password, or a key after a `?`.
+    `Site: ${code(pageOf(summary.site))}`,
     '',
     `Goal: ${text(summary.goal)}`,
     '',
