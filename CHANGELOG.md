@@ -7,6 +7,16 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Added
+
+- **A folder for a directory of plugins that takes no program: `plugins/agentrypoint`.** It holds
+  the skill alone, with an icon and a page about itself. This copy of the skill installs nothing
+  and fetches nothing. Its commands run the copy of the command that is already installed
+  (`npx --no-install agentrypoint doctor`), and when there is none it tells the agent to stop and
+  give the person the install page. Everything else in it is the skill as given out, word for word,
+  and a test holds the two together. The plugin at the top of the repository, which brings the MCP
+  server, is as it was.
+
 ## 0.3.0 - 2026-12-27
 
 ### Added

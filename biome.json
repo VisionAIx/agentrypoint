@@ -38,7 +38,7 @@
   },
   "overrides": [
     {
-      "includes": ["skills/**/SKILL.md"],
+      "includes": ["**/skills/**/SKILL.md"],
       "formatter": {
         "enabled": false
       }

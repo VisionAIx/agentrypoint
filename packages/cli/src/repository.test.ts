@@ -32,6 +32,8 @@ const DOCUMENTS = [
   'docs/sandbox.md',
   'docs/security.md',
   'packages/cli/README.md',
+  'plugins/agentrypoint/README.md',
+  'plugins/agentrypoint/skills/agentrypoint/SKILL.md',
   'skills/agentrypoint/SKILL.md',
 ];
 
