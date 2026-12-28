@@ -1,7 +1,10 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { INTERFACE_FAULT_IDS, type InterfaceFaultId } from '@agentrypoint/demo-store';
 import { type DemoStoreServer, serveDemoStore } from '@agentrypoint/demo-store/serve';
 import { isOnSite, sitePolicy } from '@agentrypoint/harness';
 import { checkProtocols, guardedAsk, type ProtocolReport, type RowStatus } from '@agentrypoint/protocols';
+import { markdownCode } from '@agentrypoint/report';
 import { brief, type CliIo, EXIT } from '../io.ts';
 import { commandName, lineWidth, type Paint, painter, printable, wrap } from '../terminal.ts';
 
@@ -12,6 +15,7 @@ export interface ProtocolsFlags {
   demo?: boolean;
   fault?: string;
   json?: boolean;
+  out?: string;
 }
 
 /** The demo store's product that every one of its interfaces gives. */
@@ -58,6 +62,44 @@ function safeJson(value: unknown): string {
     /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029]/gu,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
+}
+
+/** What the check came to, in a sentence or two: the last thing printed, and the last line of the Markdown. */
+function verdictOf(report: ProtocolReport, problems: number): string {
+  if (!report.reached) {
+    return 'The site could not be read, so nothing was checked. This is not a result about the store.';
+  }
+  const found =
+    problems > 0
+      ? `${problems} ${problems === 1 ? 'problem' : 'problems'} found.`
+      : 'Nothing wrong was found in what the store serves.';
+  return `${found} ${report.requests} ${report.requests === 1 ? 'request was' : 'requests were'} sent, each under this tool's own name, and no browser was used.`;
+}
+
+/** The most of a store's own words that one line of the Markdown holds. A job's page has a size limit. */
+const LONGEST_IN_MARKDOWN = 600;
+
+/**
+ * The result as Markdown, for a page that shows it, such as a job's page in a build system. The
+ * words of a row can be the store's own, so each is written as code, on one line: nothing in it is
+ * read as a link, a mention, a heading or a tag. Only this file's own words are outside code.
+ */
+export function protocolsMarkdown(report: ProtocolReport, verdict: string): string {
+  const words = (value: string): string => {
+    // As on a terminal: no escape sequence, no control character, no mark that turns the text round.
+    const plain = printable(value);
+    return markdownCode(
+      plain.length > LONGEST_IN_MARKDOWN ? `${plain.slice(0, LONGEST_IN_MARKDOWN - 1)}…` : plain,
+    );
+  };
+  const lines = [`## Protocol check: ${words(report.site)}`, ''];
+  if (report.product) lines.push(`Product page: ${words(report.product)}`, '');
+  for (const row of report.reached ? report.rows : report.rows.slice(0, 1)) {
+    lines.push(`- **${STATUS_WORDS[row.status]}** ${row.title}: ${words(row.summary)}`);
+    for (const detail of row.details) lines.push(`  - ${words(detail)}`);
+  }
+  lines.push('', verdict, '');
+  return lines.join('\n');
 }
 
 function reportLines(io: CliIo, paint: Paint, report: ProtocolReport): string[] {
@@ -179,37 +221,43 @@ export async function protocolsCommand(
     });
     const problems = report.rows.filter((row) => row.status === 'problem').length;
     const failed = !report.reached || problems > 0;
+    const verdict = verdictOf(report, problems);
+
     if (!text) {
       io.out(safeJson({ ...report, problems }));
-      return failed ? EXIT.FAILED : EXIT.OK;
-    }
-
-    for (const line of reportLines(io, paint, report)) io.out(line);
-    io.out('');
-    if (!report.reached) {
-      io.out('The site could not be read, so nothing was checked. This is not a result about the store.');
+    } else {
+      for (const line of reportLines(io, paint, report)) io.out(line);
+      io.out('');
+      if (placeholder && report.reached) {
+        io.out(
+          'The demo store does not read the profile of who calls its catalogue, so a placeholder address was given.',
+        );
+        io.out('');
+      }
+      for (const line of wrap(verdict, lineWidth(io))) io.out(line);
       if (
+        !report.reached &&
         !flags.allowLocalhost &&
         /^(localhost|.*\.localhost|127(\.\d+){3}|\[::1\])$/.test((given as URL).hostname)
       ) {
         io.out('A site on this machine is read only with --allow-localhost.');
       }
-      return EXIT.FAILED;
+      if (!failed) {
+        io.out(`Whether an agent can complete a purchase there is another test: ${commandName(io)} run`);
+      }
     }
-    if (placeholder) {
-      io.out(
-        'The demo store does not read the profile of who calls its catalogue, so a placeholder address was given.',
-      );
-      io.out('');
-    }
-    const sentWords = `${report.requests} ${report.requests === 1 ? 'request was' : 'requests were'} sent, each under this tool's own name, and no browser was used.`;
-    const verdict =
-      problems > 0
-        ? `${problems} ${problems === 1 ? 'problem' : 'problems'} found.`
-        : 'Nothing wrong was found in what the store serves.';
-    for (const line of wrap(`${verdict} ${sentWords}`, lineWidth(io))) io.out(line);
-    if (problems === 0) {
-      io.out(`Whether an agent can complete a purchase there is another test: ${commandName(io)} run`);
+
+    if (flags.out !== undefined) {
+      const folder = resolve(io.cwd, flags.out);
+      try {
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, 'protocols.json'), `${safeJson({ ...report, problems })}\n`, 'utf8');
+        await writeFile(join(folder, 'protocols.md'), protocolsMarkdown(report, verdict), 'utf8');
+      } catch (error) {
+        io.err(`The result could not be written to ${printable(flags.out)}: ${brief(error)}`);
+        return EXIT.FAILED;
+      }
+      if (text) io.out(`Written to ${printable(flags.out)}: protocols.md and protocols.json`);
     }
     return failed ? EXIT.FAILED : EXIT.OK;
   } catch (error) {

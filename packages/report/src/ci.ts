@@ -259,7 +259,7 @@ function text(value: string): string {
  * Words from a page, as code: nothing inside a code span is read as markup, and an address in one
  * is not made into a link. The span is fenced by more backticks than the words hold in a row.
  */
-function code(value: string): string {
+export function code(value: string): string {
   const words = flat(value);
   if (words === '') return '(nothing)';
   const longest = Math.max(0, ...(words.match(/`+/g) ?? []).map((run) => run.length));

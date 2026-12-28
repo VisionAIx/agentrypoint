@@ -348,8 +348,8 @@ The folder must hold the `summary.json` that `run` wrote.
 ## protocols
 
 ```
-agentrypoint protocols <site> [--product <address>] [--agent-profile <address>] [--allow-localhost] [--json]
-agentrypoint protocols --demo [--fault <id>] [--json]
+agentrypoint protocols <site> [--product <address>] [--agent-profile <address>] [--allow-localhost] [--json] [--out <dir>]
+agentrypoint protocols --demo [--fault <id>] [--json] [--out <dir>]
 ```
 
 An AI assistant does not always open a store in a browser. It may fetch a page as text, read the
@@ -484,6 +484,7 @@ protocol. So a store without the file is `not known`, never `not offered`.
 | `--demo`                    | Check the built-in demo store, which is started on this machine and stopped when the command ends.                              |
 | `--fault <id>`              | With `--demo`: `interface-mismatch`, a shop whose interfaces disagree on purpose. The default is `none`.                        |
 | `--json`                    | Print the result as JSON, and nothing else.                                                                                     |
+| `--out <dir>`               | Also write the result to this folder, as `protocols.json` and `protocols.md`.                                                   |
 
 A site written without `https://` is read as an https address. The check sends at most 40 requests
 and waits 15 seconds for each. A redirect is followed up to 5 times and only within the site: a
@@ -495,6 +496,10 @@ With `--demo --fault interface-mismatch` the demo shop's UCP catalogue gives an 
 blue cotton t-shirt, and the structured data on its page says size M is out of stock. The check
 finds each of those and nothing else. The demo store never reads the profile of who calls its
 catalogue, so `--demo` gives it a placeholder address.
+
+`--out` writes two files. `protocols.json` holds what `--json` prints. `protocols.md` is the result
+in short as Markdown, which a build system can show on a job's page: in it every word a store wrote
+is shown as code, so none of it is read as a link, a mention or a tag.
 
 `--json` prints one object: `site`, `product`, `reached` (false when the home page could not be
 read), `requests`, `problems`, `rows` and `differences`. Each row has an `id`, a `title`, a

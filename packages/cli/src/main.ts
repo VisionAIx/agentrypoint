@@ -193,6 +193,7 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps = DEFAULT_DE
       'with --demo: interface-mismatch, a shop whose interfaces disagree (default: none)',
     )
     .option('--json', 'print the result as JSON')
+    .option('--out <dir>', 'also write the result to this folder, as protocols.json and protocols.md')
     .addHelpText('after', PROTOCOLS_HELP)
     .action(async (site: string | undefined, flags: ProtocolsFlags) => {
       code = await protocolsCommand(io, site, flags);

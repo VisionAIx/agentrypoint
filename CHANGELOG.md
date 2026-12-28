@@ -18,7 +18,8 @@ the journey file format or the command's options; this page will say so.
   Universal Commerce Protocol and, when you give the address of a profile of your own, its
   catalogue. It says where two of those give a different price, currency or stock level for one
   offer. Each row says `ok`, `problem`, `not offered`, `not known` or `not checked`, and there is
-  no score. `--json` prints the result for a program, and `--demo` checks the demo store, with
+  no score. `--json` prints the result for a program, `--out` writes it to a folder as JSON and as
+  Markdown for a job's page, and `--demo` checks the demo store, with
   `--fault interface-mismatch` for a shop whose interfaces disagree on purpose. The command exits
   with 1 when a row is a problem. It is in the command line only: the MCP server and the skill are
   as they were.
