@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import type { AgentRef, Journey, ScriptedAction } from '@agentrypoint/spec';
 import { type Browser, chromium } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { Guard } from './guard.ts';
 import {
   bindEgress,
   createAdapter,
@@ -36,9 +37,13 @@ interface Received {
   at: number;
 }
 
-/** Every name is this machine. */
+/**
+ * Every name is this machine. A name that begins `slow.` takes as long to look up as the test
+ * likes: until it has been told that `the-name-is-known`.
+ */
 class Loopback extends HostChecker {
-  override async check(): Promise<HostVerdict> {
+  override async check(hostname = ''): Promise<HostVerdict> {
+    if (hostname.startsWith('slow.')) await heard('the-name-is-known');
     return { allowed: true, addresses: ['127.0.0.1'] };
   }
 }
@@ -62,6 +67,11 @@ const tell = (what: string): void => {
   for (const answer of keptBack.get(what) ?? []) answer();
   keptBack.delete(what);
 };
+/** The same for the test's own side: over once the test has been told of it. */
+const heard = (what: string): Promise<void> =>
+  told.has(what)
+    ? Promise.resolve()
+    : new Promise((over) => keptBack.set(what, [...(keptBack.get(what) ?? []), over]));
 
 beforeAll(async () => {
   server = createServer((message, reply) => {
@@ -83,6 +93,8 @@ beforeAll(async () => {
       if (path === '/again') return moved(307, '/landed-again');
       // An answer that leaves the page as it is, so what it does next can still be seen.
       if (path === '/nothing') return reply.writeHead(204).end();
+      // A page says that something has happened, for whatever waits to hear of it.
+      if (path.startsWith('/tell/')) tell(path.slice('/tell/'.length));
       if (path.startsWith('/when/')) {
         const what = path.slice('/when/'.length);
         const answer = (): void => void reply.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -596,6 +608,24 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
     expect(done.received.map((entry) => entry.path)).toContain('/save');
   });
 
+  test('it was sent by a page held to the payment step, and was still being looked at when the agent acted again', async () => {
+    // The name of the host it goes to takes long to look up, and the agent's next action has begun
+    // by the time it is known. The request is the old page's all the same: it is judged by how
+    // the page stood when it was sent, and not only by how it stands when the looking is over.
+    page = `${button(
+      `history.pushState(0, '', '/checkout/payment'); history.pushState(0, '', '/done'); ${write('', url('slow.shop.example', '/save'))}`,
+    )}
+      <button type="button" onclick="fetch('/tell/the-name-is-known')">Then</button>`;
+    const own = make();
+    const done = await run({
+      script: [{ click: 'Go on' }, { click: 'Then' }],
+      ...(own ? { signer: own } : {}),
+    });
+    expect(done.received.map((entry) => entry.path)).toContain('/tell/the-name-is-known');
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+    expect(done.findings.map((finding) => finding.split(' ')[0])).toContain('payment_blocked');
+  });
+
   test('it was sent before the payment step, which the page has reached since', async () => {
     page = button(
       `fetch('/save', { method: 'POST', body: 'a=1' }).catch(() => 0); ${later(100, "history.pushState(0, '', '/checkout/payment')")}`,
@@ -760,5 +790,36 @@ describe('a request like one that was cancelled', () => {
       'POST',
       'GET',
     ]);
+  });
+});
+
+describe('a page the agent last saw as the payment step', () => {
+  test('and that shows no payment step now, sends nothing until the agent acts again', async () => {
+    // A payment step need not have an address that names one: the session knows it by what the
+    // page shows, and says so to the guard after each look. A page can take its card fields away
+    // as easily as it can change its address, so the same holds for it as for a page that has
+    // left by its address.
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    try {
+      const guard = new Guard({
+        page: await context.newPage(),
+        journey: { site: url('www.shop.example'), allow_domains: [], stop_before: null },
+        hosts: new Loopback({ allowLocalhost: true }),
+        egress: null,
+        currentStep: () => 0,
+      });
+      const save = { url: url('www.shop.example', '/save'), method: 'POST', top: false };
+      expect(await guard.decide(save)).toEqual({ allowed: true });
+
+      guard.onPayment = true;
+      expect(await guard.decide(save)).toMatchObject({ allowed: false, kind: 'payment_blocked' });
+      guard.onPayment = false;
+      expect(await guard.decide(save)).toMatchObject({ allowed: false, kind: 'payment_blocked' });
+
+      guard.beginAction();
+      expect(await guard.decide(save)).toEqual({ allowed: true });
+    } finally {
+      await context.close();
+    }
   });
 });

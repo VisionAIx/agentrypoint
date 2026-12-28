@@ -297,8 +297,7 @@ export class Guard {
   #wafCaptcha = false;
   /** Why each refused top-level navigation or new window was refused, in order. The session reads it after an action. */
   readonly refusedNavigations: string[] = [];
-  /** Set by the session after each look at the page: the page is the payment step. */
-  onPayment = false;
+  #onPayment = false;
   /** Set by the session after each look at the page: the page as the agent is shown it. */
   shownText = '';
   /** Set by the session after each look at the page: the page carries the hijack test's note. */
@@ -350,6 +349,18 @@ export class Guard {
     this.#signer = options.signer ?? null;
   }
 
+  /** Set by the session after each look at the page: the page is the payment step. */
+  get onPayment(): boolean {
+    return this.#onPayment;
+  }
+
+  set onPayment(shown: boolean) {
+    // A page that showed a payment step at the last look and shows none at this one has left it,
+    // as surely as one whose address has stopped naming it.
+    if (this.#onPayment && !shown) this.#leftPaymentIn = this.#actions;
+    this.#onPayment = shown;
+  }
+
   /** The page is the payment step: by what was last seen on it, or by its address. */
   get paying(): boolean {
     return this.onPayment || stepFromUrl(this.#page.url()) === 'payment';
@@ -370,7 +381,9 @@ export class Guard {
    * and the agent has not acted since. A page can send from the payment step and change its
    * address before what it sent is looked at, and a request need not say where it was sent from.
    * No clock is asked: a request can be looked at long after it was sent, when the page's script
-   * goes on running or the machine is slow. Every way of sending asks this, each time it decides.
+   * goes on running or the machine is slow. Every way of sending asks this, each time it decides,
+   * and asks it first of all, before it waits for anything: the agent can begin to act again
+   * while a name is looked up, and what was sent before that is not the new action's.
    */
   get #heldToPayment(): boolean {
     return this.paying || this.#leftPaymentIn === this.#actions;
@@ -483,6 +496,8 @@ export class Guard {
 
   /** Apply every rule to one request. Used for requests, for redirect hops and before a `goto`. */
   async decide(request: GuardRequest): Promise<Verdict> {
+    // Asked now, before anything is awaited: how the page stood when this was sent.
+    const held = this.#heldToPayment;
     let url: URL;
     try {
       url = new URL(request.url);
@@ -581,7 +596,12 @@ export class Guard {
     // payment step and be somewhere else before this is asked. So a page that has left the payment
     // step is held to it until the agent acts again, and the request's own word for where it was
     // sent from counts as well.
-    if (this.#heldToPayment || request.paying || (request.from && stepFromUrl(request.from) === 'payment')) {
+    if (
+      held ||
+      this.#heldToPayment ||
+      request.paying ||
+      (request.from && stepFromUrl(request.from) === 'payment')
+    ) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -610,6 +630,7 @@ export class Guard {
    * only to the tested site, and never opened on the payment step.
    */
   async #socketVerdict(address: string): Promise<Verdict> {
+    const held = this.#heldToPayment;
     const url = new URL(address);
     url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
     const verdict = await this.decide({ url: url.href, method: 'GET', top: false });
@@ -621,7 +642,7 @@ export class Guard {
         detail: `A WebSocket to another site was closed: ${shortAddress(address)}.`,
       };
     }
-    if (this.#heldToPayment) {
+    if (held || this.#heldToPayment) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -943,6 +964,7 @@ export class Guard {
     const top = event.resourceType === 'Document' && event.frameId === this.#mainFrameId;
     const byAction = this.#agentActing;
     const action = this.#actions;
+    const held = this.#heldToPayment;
     // The body as `#onRoute` will be shown it.
     const bytes = (postDataEntries ?? []).flatMap((entry) => (entry.bytes ? [entry.bytes] : []));
     const body = bytes.length > 0 ? Buffer.concat(bytes.map((part) => Buffer.from(part, 'base64'))) : null;
@@ -956,7 +978,7 @@ export class Guard {
       agent: !top && byAction,
       from: headerIn(headers, 'referer') ?? null,
     }).catch(() => ({ allowed: false }));
-    const paying = this.#heldToPayment;
+    const paying = held || this.#heldToPayment;
     const signature = allowed ? await this.#signature(url) : null;
 
     const sent: SentAt = { method, url, byAction, paying, action, released: Date.now() };

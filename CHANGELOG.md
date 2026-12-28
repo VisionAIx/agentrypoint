@@ -42,6 +42,14 @@ the journey file format or the command's options; this page will say so.
   still waiting to be signed when the page had been there and left is now stopped too.
   [The security page](docs/security.md) says so among its limits. It was found by a test on
   macOS, where a page's timers run late and several at once, and not on a store.
+- **A request is judged by how the page stood when it was sent, even if the agent has acted since.**
+  This is a safety fix, and follows from the one above. Before a request is allowed the name of its
+  host is looked up, which can take long. If the agent began its next action meanwhile, a request
+  from a page that had just left the payment step was let through. How the page stood is now taken
+  before anything is waited for. And a page the agent last saw as a payment step by what it showed
+  (card fields, with an address that names no payment step) is held in the same way once it shows
+  none, until the agent acts again. Both were found by a review of the fix above, and each has a
+  test that failed before the change.
 - **Four tests no longer go by a page's clock.** In headless Chromium on GitHub's macOS runners a
   page's timer fires up to 150 ms late, and timers set for different moments fire together. Tests
   that had a page do one thing after another by timers failed there about one run in three. They

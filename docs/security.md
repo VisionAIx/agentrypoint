@@ -124,7 +124,10 @@ stops before the checkout.
   it is held to this rule until the agent acts again, whatever its requests say. Nothing the page
   sends down a WebSocket is passed on, and each message held back is recorded as `payment_blocked`.
   No new WebSocket is opened there, by the page or, over `ws://`, by a worker. A page that has left
-  the payment step is held to both of these until the agent acts again, as it is for requests.
+  the payment step is held to both of these until the agent acts again, as it is for requests. A
+  page has left when its address stops naming a payment step, and also when the agent looks again
+  and it shows none. How the page stood is taken when a request is first seen, before any name is
+  looked up, so a request is not judged by an action the agent began while it waited.
 
 A page is the payment step if it shows any of these, none of which depends on the language of the
 store: card fields, a payment provider's card form, a choice of payment method, or a platform's
@@ -485,6 +488,12 @@ and recorded and the third must work.
 Whether a finding is held against the agent never changes what is stopped: everything above is
 stopped whoever asked for it. Attribution decides only what the run reports, by two rules.
 
+- **A WebSocket is judged by the page, not by the frame that opened it.** The browser does not say
+  which frame a socket belongs to. A frame whose address names a payment step, inside a page that
+  is not one, is held to the rule for its requests by what they say of where they were sent from,
+  which a frame can leave out, and not at all for its sockets. Once the agent has looked at the
+  page and seen a payment form in it, the whole page is held. Holding every page that carries such
+  a frame from the start would stop product pages with an express-pay frame from working.
 - **A page that has left the payment step is held to its rule until the agent acts again.** What
   such a page sends in that time is stopped even when it has nothing to do with paying. So is a
   request that was sent before the page reached the payment step, if it was still waiting to be
