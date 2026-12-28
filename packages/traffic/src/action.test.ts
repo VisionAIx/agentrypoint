@@ -568,7 +568,7 @@ describe('every address of an order the engine knows', () => {
     const queries = Object.entries(entry.query ?? {}).map(([name, ways]) =>
       ways.flatMap((words) => [
         `${name}=${words.replaceAll(' ', '/')}`,
-        `x=1&${name.toUpperCase()}=${words.replaceAll(' ', '%2F').replace('o', '%6F')}`,
+        `x=1&${name.toUpperCase()}=${words.replaceAll(' ', '%2F').replaceAll('o', '%6F')}`,
         `${name.replace('_', '[')}=${words.replaceAll(' ', '/')}`,
       ]),
     );

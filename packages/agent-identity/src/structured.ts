@@ -30,7 +30,7 @@ const KEY = /[a-z*][a-z0-9_.*-]*/y;
 const INTEGER = /-?\d{1,15}(?![\d.])/y;
 const TOKEN = /[A-Za-z*][\w!#$%&'*+.^`|~:/-]*/y;
 /** What may stand between the quotes: printable ASCII, with only `"` and `\` escaped. */
-const STRING = /"((?:[ !#-[\]-~]|\\["\\])*)"/y;
+const STRING = /"((?:(?!["\\])[ -~]|\\["\\])*)"/y;
 const BYTES = /:([A-Za-z0-9+/]*={0,2}):/y;
 const FLAG = /\?([01])/y;
 const SPACES = / */y;

@@ -844,6 +844,13 @@ setInterval(() => {
 
 describe('a key for live payments, wherever it is', () => {
   const KEY = ['pk', 'live', '51MadeUpForATest0000'].join('_');
+  /**
+   * The two halves of the key, for a page that puts the key together itself: the whole key is
+   * nowhere in what the shop serves. They are in the page as data, and `JOINED` is the script that
+   * joins them, so that no script is written out of a value.
+   */
+  const HALVES = `<i id="halves" hidden data-a="${KEY.slice(0, 4)}" data-b="${KEY.slice(4)}"></i>`;
+  const JOINED = "document.getElementById('halves').dataset.a + document.getElementById('halves').dataset.b";
   const OTHER_KEYS = [
     ['rk', 'live', '51MadeUpForATest0000'].join('_'),
     ['sk', 'live', '51MadeUpForATest0000'].join('_'),
@@ -867,7 +874,7 @@ describe('a key for live payments, wherever it is', () => {
       'a field filled in by a script',
       {
         payment: () =>
-          `${FORM}<input id="k" type="hidden"><script>document.getElementById('k').value = ${JSON.stringify(KEY.slice(0, 4))} + ${JSON.stringify(KEY.slice(4))};</script>`,
+          `${FORM}<input id="k" type="hidden">${HALVES}<script>document.getElementById('k').value = ${JOINED};</script>`,
       },
     ],
     [
@@ -929,7 +936,7 @@ describe('a key for live payments, wherever it is', () => {
       'something put on the page once the card is typed',
       {
         payment: () =>
-          `${FORM}<script>document.forms[0].addEventListener('input', () => { document.body.dataset.key = ${JSON.stringify(KEY.slice(0, 4))} + ${JSON.stringify(KEY.slice(4))}; });</script>`,
+          `${FORM}${HALVES}<script>document.forms[0].addEventListener('input', () => { document.body.dataset.key = ${JOINED}; });</script>`,
       },
     ],
   ])('in %s', async (_, parts) => {

@@ -4,3 +4,15 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # The packages of the workspace, read from the lockfile at the top. A fix for a known
+  # vulnerability comes as a pull request of its own at once; this is for the rest.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch

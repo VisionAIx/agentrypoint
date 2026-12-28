@@ -49,6 +49,10 @@ the journey file format or the command's options; this page will say so.
   been asked), or count the time itself. Each was seen to fail against an engine broken on
   purpose. What each one checks is unchanged but for one: of two requests alike, the one sent
   before the payment step is now stopped as well, by the fix above.
+- **Four findings of the code scan are closed, with nothing changed in what the engine does.** A
+  pattern for a quoted string in a signed header is written so that its range is plain to read and
+  matches what it did. Three were in tests: two wrote a script out of a value, and one encoded
+  only the first of a letter. Dependabot now watches the npm packages as well as the workflows.
 
 ## 0.3.1 - 2026-12-28
 
