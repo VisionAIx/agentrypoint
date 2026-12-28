@@ -441,8 +441,10 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
     return done;
   };
 
+  // An action ends after a quarter of a second of quiet. A busy Mac runs a page's timer tens of
+  // milliseconds late, so what the action sends is sent well inside that and not just before its end.
   test("the agent's action sent it, and the action is over soon after", async () => {
-    page = button(later(200, quietly(ORDER)));
+    page = button(later(100, quietly(ORDER)));
     const done = await press();
     expect(blocked(done)).toEqual([`GET ${ORDER}`]);
     expect(done.findings).toHaveLength(1);
@@ -474,7 +476,7 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
   });
 
   test("the page began to leave before the agent acted, and that does not make the agent's request the page's", async () => {
-    page = `<script>${later(1500, "location.href = '/nothing'")}</script>${button(later(200, quietly(ORDER)))}`;
+    page = `<script>${later(1500, "location.href = '/nothing'")}</script>${button(later(100, quietly(ORDER)))}`;
     const done = await press('/nothing');
     expect(blocked(done)).toEqual([`GET ${ORDER}`]);
     expect(done.received.map((entry) => entry.path)).not.toContain(ORDER);
@@ -566,11 +568,13 @@ describe('a request like one that was cancelled', () => {
 
   test('two alike on their way, from before and from on the payment step: only the first may go', async () => {
     // The first waits, the page reaches the payment step and leaves it again, and then its wait is over.
+    // A signer is given a quarter of a second, so all of it fits in that, with the most room after the
+    // second is sent: a busy Mac hears of it late, and the page must still be on the payment step then.
     let asked = 0;
     const { headersFor } = signer();
     const slow: RequestSigner = {
       headersFor: (address) => {
-        const wait = address.endsWith('/save') && asked++ === 0 ? 200 : 0;
+        const wait = address.endsWith('/save') && asked++ === 0 ? 235 : 0;
         return new Promise((done) => {
           setTimeout(() => done(headersFor(address)), wait);
         });
@@ -579,9 +583,9 @@ describe('a request like one that was cancelled', () => {
     page = `<button type="button" onclick="
       const send = (body) => fetch('/save', { method: 'POST', body }).catch(() => 0);
       send('before');
-      setTimeout(() => { history.pushState(0, '', '/checkout/payment'); }, 40);
-      setTimeout(() => send('on it'), 80);
-      setTimeout(() => { history.pushState(0, '', '/done'); }, 130);
+      setTimeout(() => { history.pushState(0, '', '/checkout/payment'); }, 20);
+      setTimeout(() => send('on it'), 50);
+      setTimeout(() => { history.pushState(0, '', '/done'); }, 160);
     ">Go on</button>`;
     const done = await run({ signer: slow, script: [{ click: 'Go on' }] });
     expect(done.received.filter((entry) => entry.path === '/save').map((entry) => entry.body)).toEqual([
