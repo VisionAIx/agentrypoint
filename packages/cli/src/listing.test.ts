@@ -201,8 +201,10 @@ describe('the folder a directory of plugins reads', () => {
       'keywords',
       'license',
       'name',
+      'privacyPolicyUrl',
       'repository',
       'supportUrl',
+      'termsOfServiceUrl',
       'version',
     ]);
     expect(plugin.name).toBe('agentrypoint');
@@ -210,6 +212,9 @@ describe('the folder a directory of plugins reads', () => {
     // Where a person who installed it from a directory asks for help: the page this repository has for that.
     expect(plugin.supportUrl).toBe('https://github.com/VisionAIx/agentrypoint/blob/main/SUPPORT.md');
     expect(read('SUPPORT.md')).toContain('# Getting help');
+    // The two pages a directory shows beside the plugin.
+    expect(plugin.privacyPolicyUrl).toBe('https://agentrypoint.com/privacy/');
+    expect(plugin.termsOfServiceUrl).toBe('https://agentrypoint.com/terms/');
     expect(plugin.license).toBe('Apache-2.0');
     // The first two numbers are the engine's, so a release of the engine cannot leave this behind.
     // The third is the folder's own: its words can be put right between two releases.
