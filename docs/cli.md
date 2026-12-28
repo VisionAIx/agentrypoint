@@ -282,6 +282,8 @@ one.
 <out>/
   report.html               the report: one file, no scripts, light or dark as your system is set
   summary.json              the pass rate for each agent, and every run's result
+  summary.md                the result in short, as Markdown: a build system can show it on a job's page
+  junit.xml                 the result as JUnit XML: a build system can show each run as a test
   <run id>/
     result.json             the run's result, and what the basket held where the store gave it
     trace.json              every step, the signals the diagnosis read, the findings,
@@ -291,6 +293,10 @@ one.
 ```
 
 The default folder, `.agentrypoint`, is one to keep out of version control.
+
+In `junit.xml` each agent is a suite and each run is a test. A failed run is a failure, filed under
+its cause, with where it stopped, why, and the fix. A run that could not be completed is an error,
+because it is not a result about the site.
 
 ### Stopping a run
 

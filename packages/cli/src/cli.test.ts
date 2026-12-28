@@ -497,6 +497,15 @@ describe('run', () => {
     for (const file of ['result.json', 'trace.json', 'video.webm', 'step-001.jpg']) {
       expect(existsSync(join(run, file)), file).toBe(true);
     }
+    // The same result in the two forms a build system reads: a summary a job can show, and test results.
+    const markdown = await readFile(join(dir, 'summary.md'), 'utf8');
+    expect(markdown.split('\n')[0]).toBe('## Agent check: demo-store-none');
+    expect(markdown).toMatch(/^\| scripted \| none \| [A-Za-z ]+ \| 1 of 1 passed \|$/m);
+    const junit = await readFile(join(dir, 'junit.xml'), 'utf8');
+    expect(junit).toMatch(
+      /^<testsuites name="AgentryPoint: demo-store-none" tests="1" failures="0" errors="0" time="[\d.]+">$/m,
+    );
+    expect(junit).toMatch(/^ {4}<testcase classname="demo-store-none" name="run 1 of 1" time="[\d.]+"\/>$/m);
   });
 
   test('--demo with a fault exits 1 and says where it stopped, the cause, why, and the fix', async () => {
@@ -546,6 +555,19 @@ describe('run', () => {
     expect(html).toContain('<h3 class="cause">Cookie or consent banner covers the page</h3>');
     expect(html.indexOf('<section class="why"')).toBeLessThan(html.indexOf('<section class="run"'));
     expect(html).toMatch(/<a class="mono" href="\.\/[0-9a-f-]+\/video\.webm">/);
+    // A build system is told the same: two failed tests, each filed under the cause.
+    const junit = await readFile(join(cwd, 'evidence', 'junit.xml'), 'utf8');
+    expect(junit).toContain('tests="2" failures="2" errors="0"');
+    expect(
+      junit.match(/<failure message="Cookie or consent banner covers the page" type="consent_banner">/g),
+    ).toHaveLength(2);
+    expect(junit).toContain(
+      'Why: A cookie or consent banner covered the page and the agent could not get past it.',
+    );
+    const markdown = await readFile(join(cwd, 'evidence', 'summary.md'), 'utf8');
+    expect(markdown).toContain('### scripted (no model): Cookie or consent banner covers the page');
+    expect(markdown).toContain('- Stopped at: step 1, `Click "Blue cotton t-shirt" (link)`: failed');
+    expect(markdown).toMatch(/^- Page: `http:\/\/127\.0\.0\.1:\d+\/f\/consent-banner\/`$/m);
   });
 
   test('--no-steps prints one line for each run, and so does a check that makes runs side by side', async () => {

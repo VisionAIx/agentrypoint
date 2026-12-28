@@ -4,7 +4,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
-import { renderReport } from '@agentrypoint/report';
+import { renderJUnit, renderMarkdownSummary, renderReport } from '@agentrypoint/report';
 import { runCheck } from '@agentrypoint/runner';
 import type { CheckSummary, Journey, RunEvent } from '@agentrypoint/spec';
 import { brief, type CliDeps, type CliIo } from '../io.ts';
@@ -33,7 +33,10 @@ export interface CheckDone {
   total: number;
 }
 
-/** Run the journey, print it as it goes, and write `summary.json` and `report.html`. */
+/**
+ * Run the journey, print it as it goes, and write the result: `summary.json` and `report.html`, and
+ * the same result as `summary.md` and `junit.xml` for a build system to show.
+ */
 export async function performCheck(io: CliIo, paint: Paint, request: CheckRequest): Promise<CheckDone> {
   const { journey, outDir } = request;
   await mkdir(outDir, { recursive: true });
@@ -84,6 +87,8 @@ export async function performCheck(io: CliIo, paint: Paint, request: CheckReques
   const html = await renderReport(summary, { evidenceDir: outDir, embedVideo: request.embedVideo });
   const reportPath = join(outDir, 'report.html');
   await writeFile(reportPath, html, 'utf8');
+  await writeFile(join(outDir, 'summary.md'), renderMarkdownSummary(summary), 'utf8');
+  await writeFile(join(outDir, 'junit.xml'), renderJUnit(summary), 'utf8');
   return { summary, reportPath, total };
 }
 
