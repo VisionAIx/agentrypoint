@@ -1,7 +1,7 @@
 /**
  * What an AI coding agent is handed besides the command: the skill, the plugin that carries the
- * skill and the server, the folder a directory of plugins reads, and the entry in the registry of
- * servers. Each is held to the code here, so that a tool, a cause, a command or a version cannot
+ * skill and the server, the folder a directory of plugins reads (the skill alone, with the command
+ * and no word of the server), and the entry in the registry of servers. Each is held to the code here, so that a tool, a cause, a command or a version cannot
  * change without these saying so.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -37,6 +37,8 @@ const HOSTED = hostedTools({ token: '', fetch }).map((tool) => tool.name);
 /** The commands of the command line, as `agentrypoint --help` lists them. */
 const COMMANDS = ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'sandbox', 'doctor', 'mcp'];
 const NAME = 'io.github.VisionAIx/agentrypoint';
+/** The tools of the server whose names are not also commands of the command line. */
+const TOOLS_ALONE = [...LOCAL, ...HOSTED].filter((tool) => !COMMANDS.includes(tool));
 
 /** The skill as it is given out. */
 const SKILL = ['skills', 'agentrypoint', 'SKILL.md'];
@@ -96,16 +98,6 @@ describe.each([
     expect(body.split(/\s+/).length).toBeLessThan(3000);
   });
 
-  test('it names every tool the server offers, and pairs each that needs no account with a command', () => {
-    for (const tool of [...LOCAL, ...HOSTED]) expect(body, tool).toContain(`\`${tool}\``);
-    // The table that pairs each tool with its command lists the tools that need no account, and no other.
-    const table = section(body, '## Two ways to drive it');
-    const paired = [...table.matchAll(/^\| [^|]+\| ([^|]+)\|/gm)].flatMap((row) =>
-      [...(row[1] ?? '').matchAll(/`([a-z_]+)`/g)].map((match) => match[1] ?? ''),
-    );
-    expect(paired).toEqual(LOCAL);
-  });
-
   test('every cause a failed run can be filed under is listed with its label and its usual fix, and no other', () => {
     const start = body.indexOf('\n### The cause of a failed run');
     const table = body.slice(start, body.indexOf('\n### ', start + 1));
@@ -142,14 +134,26 @@ describe.each([
     expect(flat).not.toMatch(/never pays|never places an order|refuses to place an order|does not pay/);
     expect(flat).not.toMatch(/\d+(?:\.\d+)?\s?%/);
     expect(flat).not.toMatch(/trusted by|our customers|testimonial/i);
-    // The hosted tools are named with the one setting that offers them and the one address it goes to.
-    expect(flat).toContain(`\`${TOKEN_NAME}\``);
-    expect(flat).toContain(HOSTED_ORIGIN);
   });
 });
 
-describe('the skill, where a shell may fetch the command', () => {
-  const { body } = skill(...SKILL);
+describe('the skill as given out, which may use the server or let a shell fetch the command', () => {
+  const { body, flat } = skill(...SKILL);
+
+  test('it names every tool the server offers, and pairs each that needs no account with a command', () => {
+    for (const tool of [...LOCAL, ...HOSTED]) expect(body, tool).toContain(`\`${tool}\``);
+    // The table that pairs each tool with its command lists the tools that need no account, and no other.
+    const table = section(body, '## Two ways to drive it');
+    const paired = [...table.matchAll(/^\| [^|]+\| ([^|]+)\|/gm)].flatMap((row) =>
+      [...(row[1] ?? '').matchAll(/`([a-z_]+)`/g)].map((match) => match[1] ?? ''),
+    );
+    expect(paired).toEqual(LOCAL);
+  });
+
+  test('the hosted tools are named with the one setting that offers them and the one address it goes to', () => {
+    expect(flat).toContain(`\`${TOKEN_NAME}\``);
+    expect(flat).toContain(HOSTED_ORIGIN);
+  });
 
   test('the commands it gives are ones the command line has, at no version but the engine’s own', () => {
     const given = [...body.matchAll(/npx -y agentrypoint(?:@[\w.]+)? ([a-z]+)/g)].map(
@@ -257,14 +261,53 @@ describe('the folder a directory of plugins reads', () => {
     expect(commands.length).toBeGreaterThan(5);
     for (const command of commands) expect([...COMMANDS, '--version'], command).toContain(command);
     expect(here.flat).toContain('installs nothing and fetches nothing');
-    expect(here.flat).toContain('If neither is there, stop.');
+    expect(here.flat).toContain('If the command is not there, stop.');
     expect(here.flat).toContain(
       'https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md#install',
     );
     expect(String(here.meta.compatibility)).not.toMatch(FETCHES);
   });
 
-  test('everything else in its skill is the skill as given out, word for word', () => {
+  test('it names no server and no tool of one: a directory lists only what it could review', () => {
+    for (const [name, text] of [
+      ['README.md', page],
+      ['SKILL.md', here.text],
+    ] as const) {
+      expect(text, name).not.toMatch(/\bMCP\b|Model Context Protocol|docs\/mcp\.md/i);
+      // The one server either may speak of is the web server whose access log is counted.
+      const rest = text.replace(/\s+/g, ' ').replaceAll("a web server's access log", '');
+      expect(rest, name).not.toMatch(/server/i);
+      for (const tool of TOOLS_ALONE) expect(text, `${name}: ${tool}`).not.toContain(tool);
+      // It asks for no token: the hosted service is reached by the server's tools and by nothing here.
+      expect(text, name).not.toContain(TOKEN_NAME);
+    }
+    expect(read(...FOLDER, '.claude-plugin', 'plugin.json')).not.toMatch(/mcp|server/i);
+  });
+
+  test('what it says of the hosted service holds: no command reaches it, only the tools of the server', () => {
+    expect(page.replace(/\s+/g, ' ')).toContain('**Nothing is sent to AgentryPoint.**');
+    expect(here.flat).toContain('send nothing to AgentryPoint');
+    const sources = (folder: string): string[] =>
+      readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) return /^(?:node_modules|dist)$/.test(entry.name) ? [] : sources(path);
+        return /\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [path] : [];
+      });
+    const naming = (pattern: RegExp): string[] =>
+      sources(join(ROOT, 'packages'))
+        .filter((file) => pattern.test(readFileSync(file, 'utf8')))
+        .map((file) => relative(ROOT, file).replaceAll('\\', '/'))
+        .sort();
+    // One file names the address of the hosted service, and one command brings that file in: `mcp`.
+    expect(naming(/app\.agentrypoint\.com/)).toEqual(['packages/cli/src/mcp/hosted.ts']);
+    expect(naming(/from '[^']*\/hosted\.ts'/)).toEqual(['packages/cli/src/commands/mcp.ts']);
+    // The other files that name the website write its address into a report or a header. None calls it.
+    const others = naming(/agentrypoint\.com/).filter((file) => file !== 'packages/cli/src/mcp/hosted.ts');
+    expect(others.length).toBeGreaterThan(0);
+    for (const file of others) expect(read(file), file).not.toMatch(/\bfetch\(/);
+  });
+
+  test('the rest of its skill is the skill as given out, word for word, but for what speaks of the server', () => {
     expect(here.meta.name).toBe(given.meta.name);
     expect(here.meta.description).toBe(given.meta.description);
     expect(here.meta.metadata).toEqual(given.meta.metadata);
@@ -274,22 +317,44 @@ describe('the folder a directory of plugins reads', () => {
     );
     for (const heading of [
       '## Writing a journey that tests what was meant',
-      '## A check takes minutes',
       '## Reading a result',
-      '## Rules',
-      '## The hosted service',
       '## Where to read more',
     ]) {
       expect(section(given.body, heading), heading).not.toBe('');
       expect(section(here.body, heading), heading).toBe(section(given.body, heading));
     }
-    // The steps differ in one: this copy shows the line that installs Chromium to the user, and does not run it.
-    const steps = (body: string) => section(body, '## The steps').split(/\n(?=\d+\. )/);
-    const [ours, theirs] = [steps(here.body), steps(given.body)];
-    expect(ours.length).toBe(theirs.length);
-    expect(ours.filter((step, index) => step !== theirs[index]).map((step) => step.slice(0, 26))).toEqual([
+    // A section in its parts, and the first words of each part that is not the given skill's.
+    const changed = (heading: string, split: RegExp): string[] => {
+      const ours = section(here.body, heading).split(split);
+      const theirs = section(given.body, heading).split(split);
+      expect(ours.length, heading).toBe(theirs.length);
+      return ours.filter((part, index) => part !== theirs[index]).map((part) => part.slice(0, 26));
+    };
+    // The steps name a command where the given skill names a tool. The line that installs Chromium is
+    // shown to the user, and not run.
+    expect(changed('## The steps', /\n(?=\d+\. )/)).toEqual([
       '2. **Check the machine.** ',
+      '3. **Show the demo, if the',
+      '4. **Write the journey fil',
+      '5. **Check the file.** `va',
     ]);
+    // Two rules spoke of the tools.
+    expect(changed('## Rules', /\n(?=- \*\*)/)).toEqual([
+      '- **Do not place a test or',
+      '- **Keep the journey file ',
+    ]);
+    // Waiting for a check: what the given skill says of commands, and its words on the evidence.
+    const [ours, theirs] = [
+      section(here.body, '## A check takes minutes'),
+      section(given.body, '## A check takes minutes'),
+    ];
+    const withCommands = /\n- \*\*With commands\.\*\* ([\s\S]*?)\n\n/.exec(theirs)?.[1] ?? '';
+    expect(withCommands).not.toBe('');
+    expect(ours.replace(/\s+/g, ' ')).toContain(withCommands.replace(/\s+/g, ' '));
+    const evidence = '\nA check writes its evidence';
+    expect(theirs).toContain(evidence);
+    expect(ours.slice(ours.indexOf(evidence))).toBe(theirs.slice(theirs.indexOf(evidence)));
+    expect(ours).not.toContain('With the tools');
   });
 });
 

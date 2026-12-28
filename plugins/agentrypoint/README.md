@@ -19,8 +19,8 @@ permission to test: each run makes real requests to it.
 
 ## What this plugin is
 
-One skill: a page of instructions for Claude. It has no MCP server, no hook and no script. It
-installs nothing and fetches nothing.
+One skill: a page of instructions for Claude. Nothing in it runs: it has no program, no hook and no
+script. It installs nothing and fetches nothing.
 
 The engine is a separate tool that you install yourself. The page that says how is
 https://github.com/VisionAIx/agentrypoint/blob/main/docs/quickstart.md#install. When the engine is
@@ -40,14 +40,8 @@ its address with nothing installed.
 - **The engine refuses every action it recognises that would pay or place an order.** Recognising a
   payment step has limits, which are listed at
   https://github.com/VisionAIx/agentrypoint/blob/main/docs/security.md#limits-you-should-know-about.
-- **Nothing is sent to AgentryPoint**, unless you choose its hosted service and set its token
-  yourself.
-
-## The MCP server
-
-The engine also has a Model Context Protocol server, which gives Claude the same steps as tools.
-It is not part of this plugin. The page that says how to connect it is
-https://github.com/VisionAIx/agentrypoint/blob/main/docs/mcp.md.
+- **Nothing is sent to AgentryPoint.** Its hosted service is a separate product, which this plugin
+  does not use.
 
 ## Licence
 

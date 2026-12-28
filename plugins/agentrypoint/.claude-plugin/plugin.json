@@ -1,7 +1,7 @@
 {
   "name": "agentrypoint",
   "displayName": "AgentryPoint",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Test whether an AI agent can complete a purchase journey on an online store, and if not, where it stops, why, and what to fix. A skill for the open-source AgentryPoint engine.",
   "author": {
     "name": "AgentryPoint",

@@ -15,6 +15,14 @@ the journey file format or the command's options; this page will say so.
   section of questions people ask, among them whether this is the WordPress plugin (it is not) and
   whether it is any vendor's own shopping agent (it is not). The npm package's description and
   keywords name Shopify and WooCommerce. Nothing in the command changes.
+- **The folder for a directory of plugins speaks of the command alone.** The copy of the skill in
+  `plugins/agentrypoint` no longer names the MCP server, its tools or the token of the hosted
+  service, and the folder's page no longer points to the page about connecting the server. A
+  directory lists only what it could review, and a server the plugin does not carry is not that.
+  The rest of that copy is still the skill as given out, word for word, and the test that holds the
+  two together now names each part that differs. The folder's own version is 0.3.2. The skill as
+  given out, and the plugin at the top of the repository, which brings the MCP server, are as they
+  were.
 
 ## 0.3.1 - 2026-12-28
 
