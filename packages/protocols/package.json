@@ -1,6 +1,6 @@
 {
   "name": "@agentrypoint/protocols",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "description": "Reads, without a browser, what a store offers an AI assistant: its robots.txt, its product data, and the commerce protocols it serves.",
   "license": "Apache-2.0",
   "type": "module",

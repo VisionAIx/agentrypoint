@@ -1416,7 +1416,7 @@ describe('doctor', () => {
 describe('the command itself', () => {
   test('prints the version and the help, and exits 0 for both', async () => {
     const version = await cli(['--version']);
-    expect(version).toMatchObject({ code: 0, out: '0.3.2' });
+    expect(version).toMatchObject({ code: 0, out: '0.3.4' });
     const help = await cli(['--help']);
     expect(help.code).toBe(0);
     for (const command of ['demo', 'init', 'validate', 'run', 'report', 'traffic', 'doctor']) {

@@ -1150,7 +1150,7 @@ describe('the documents', () => {
       expect(first, name).toBeGreaterThan(text.indexOf('npm install agentrypoint'));
       // Where a page pins a version (a CI job should), it is the released one, and no page installs
       // from a release file: the package is on npm.
-      for (const match of text.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1], name).toBe('0.3.2');
+      for (const match of text.matchAll(/agentrypoint@(\d[\d.]*)/g)) expect(match[1], name).toBe('0.3.4');
       expect(text, name).not.toMatch(/releases\/download\//);
     }
     // The release in the block has every command these pages show, so none is marked as missing

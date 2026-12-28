@@ -1,6 +1,6 @@
 {
   "name": "agentrypoint",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "description": "Test whether an AI agent can complete a purchase journey on an online store, and if not, where it stops, why, and what to fix. Brings the AgentryPoint MCP server and a skill that says how to use it.",
   "author": {
     "name": "AgentryPoint",
@@ -13,7 +13,7 @@
   "mcpServers": {
     "agentrypoint": {
       "command": "npx",
-      "args": ["-y", "agentrypoint@0.3.2", "mcp"]
+      "args": ["-y", "agentrypoint@0.3.4", "mcp"]
     }
   }
 }

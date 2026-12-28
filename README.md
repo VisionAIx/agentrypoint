@@ -164,7 +164,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         with:
           journey: journey.yaml
           site: https://your-store.example

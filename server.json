@@ -3,7 +3,7 @@
   "name": "io.github.VisionAIx/agentrypoint",
   "title": "AgentryPoint",
   "description": "Test whether an AI agent can complete a purchase on an online store, and what stops it.",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "websiteUrl": "https://agentrypoint.com",
   "repository": {
     "url": "https://github.com/VisionAIx/agentrypoint",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "agentrypoint",
-      "version": "0.3.2",
+      "version": "0.3.4",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

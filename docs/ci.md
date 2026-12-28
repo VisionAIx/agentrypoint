@@ -30,7 +30,7 @@ jobs:
   agent-check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         with:
           site: https://your-store.example
           product: /products/blue-t-shirt
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         with:
           journey: journey.yaml
           site: https://your-store.example
@@ -100,7 +100,7 @@ Every input is optional, but the step needs one of `journey`, `site` and `demo`.
 | `working-directory` | `.`                   | The folder the journey file is read from and the report folder is written in.                                                          |
 | `upload-report`     | `true`                | `false` keeps the report folder out of the build's artifacts. It holds a video and a screenshot of every step.                         |
 | `artifact-name`     | `agentrypoint-report` | The name of the artifact. Two uses of the action in one workflow run need a name each, and so does each job of a matrix.               |
-| `version`           | `0.3.2`               | The version of the `agentrypoint` package on npm to run. The default is the version the action was released with.                      |
+| `version`           | `0.3.4`               | The version of the `agentrypoint` package on npm to run. The default is the version the action was released with.                      |
 | `package`           |                       | What to install in place of that version, such as the path of a packed copy of the package. The project's own tests use it.            |
 
 ### Outputs
@@ -123,7 +123,7 @@ jobs:
   agent-check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         id: agents
         continue-on-error: true
         with:
@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./start-store.sh
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         with:
           journey: journey.yaml
           site: http://localhost:3000
@@ -168,7 +168,7 @@ jobs:
       matrix:
         store: [uk, us]
     steps:
-      - uses: VisionAIx/agentrypoint@v0.3.2
+      - uses: VisionAIx/agentrypoint@v0.3.4
         with:
           site: https://${{ matrix.store }}.your-store.example
           artifact-name: agentrypoint-report-${{ matrix.store }}
@@ -208,7 +208,7 @@ or later:
 
 ```
 npm init -y
-npm install agentrypoint@0.3.2
+npm install agentrypoint@0.3.4
 npx agentrypoint protocols https://your-store.example --product /products/blue-t-shirt --out agent-check/protocols
 npx playwright@1.65.2 install chromium
 npx agentrypoint run journey.yaml --out agent-check
@@ -247,7 +247,7 @@ agent-check:
   image: node:24
   script:
     - npm init -y
-    - npm install agentrypoint@0.3.2
+    - npm install agentrypoint@0.3.4
     - npx agentrypoint protocols https://your-store.example --product /products/blue-t-shirt --out agent-check/protocols
     - npx playwright@1.65.2 install --with-deps chromium
     - npx agentrypoint run journey.yaml --out agent-check

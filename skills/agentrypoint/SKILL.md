@@ -14,7 +14,7 @@ compatibility: >-
   Needs Node.js 24 or later, network access, and Chromium installed through Playwright. Works with
   the agentrypoint MCP server (npx -y agentrypoint mcp) or with any shell that can run npx.
 metadata:
-  version: "0.3.2"
+  version: "0.3.4"
   homepage: https://agentrypoint.com
   repository: https://github.com/VisionAIx/agentrypoint
 ---

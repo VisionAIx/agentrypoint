@@ -91,7 +91,7 @@ inputs:
       The version of the agentrypoint package on npm to run. The default is the version this action
       was released with.
     required: false
-    default: "0.3.2"
+    default: "0.3.4"
   package:
     description: >-
       What to install in place of that version, such as the path of a packed copy of the package.
