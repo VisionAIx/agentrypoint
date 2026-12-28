@@ -28,6 +28,28 @@ the journey file format or the command's options; this page will say so.
   instead, what the answer holds, and what happens in the cases an agent meets, such as a file that
   is already there or no check to stop. What the tools do is unchanged.
 
+### Fixed
+
+- **A request sent from the payment step is stopped even if the page has left that step before the
+  request is looked at.** This is a safety fix. On the payment step nothing but a plain read may
+  be sent. The engine judged that by the page's address at the moment it looked at the request,
+  so a page that reached the payment step, sent a request and moved to another address in the same
+  instant had the request let through. Now a page that has been on the payment step and left it
+  is held to that rule until the agent acts again, for requests and for WebSockets alike, and the
+  rule is asked each time anything is decided. The engine also reads where a request says it was
+  sent from (its `Referer`), which holds a payment step in a frame of its own to the rule as well.
+  This can only stop more, never less: a request that was sent before the payment step and was
+  still waiting to be signed when the page had been there and left is now stopped too.
+  [The security page](docs/security.md) says so among its limits. It was found by a test on
+  macOS, where a page's timers run late and several at once, and not on a store.
+- **Four tests no longer go by a page's clock.** In headless Chromium on GitHub's macOS runners a
+  page's timer fires up to 150 ms late, and timers set for different moments fire together. Tests
+  that had a page do one thing after another by timers failed there about one run in three. They
+  now have the page wait for what has happened (the shop has the first request, the signer has
+  been asked), or count the time itself. Each was seen to fail against an engine broken on
+  purpose. What each one checks is unchanged but for one: of two requests alike, the one sent
+  before the payment step is now stopped as well, by the fix above.
+
 ## 0.3.1 - 2026-12-28
 
 ### Added

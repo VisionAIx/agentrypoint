@@ -50,6 +50,18 @@ let browser: Browser;
 let received: Received[] = [];
 /** What `www.shop.example`'s home page holds in this test. */
 let page = '';
+/**
+ * Answers to `/when/<something>`, which the shop keeps back until the test says that it has happened
+ * (`tell`). A page that asks hears of something only the test can see, such as a request that is
+ * waiting for its signature, and can do the next thing after it and not after so many milliseconds.
+ */
+const keptBack = new Map<string, (() => void)[]>();
+const told = new Set<string>();
+const tell = (what: string): void => {
+  told.add(what);
+  for (const answer of keptBack.get(what) ?? []) answer();
+  keptBack.delete(what);
+};
 
 beforeAll(async () => {
   server = createServer((message, reply) => {
@@ -71,6 +83,13 @@ beforeAll(async () => {
       if (path === '/again') return moved(307, '/landed-again');
       // An answer that leaves the page as it is, so what it does next can still be seen.
       if (path === '/nothing') return reply.writeHead(204).end();
+      if (path.startsWith('/when/')) {
+        const what = path.slice('/when/'.length);
+        const answer = (): void => void reply.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+        if (told.has(what)) answer();
+        else keptBack.set(what, [...(keptBack.get(what) ?? []), answer]);
+        return;
+      }
       if (path === '/worker.js') {
         return reply.writeHead(200, { 'content-type': 'text/javascript' }).end("fetch('/from-worker');");
       }
@@ -109,6 +128,8 @@ afterAll(async () => {
 beforeEach(() => {
   received = [];
   page = '<a href="/next">Next</a>';
+  keptBack.clear();
+  told.clear();
 });
 
 const url = (host: string, path = '/'): string => `http://${host}:${port}${path}`;
@@ -424,6 +445,14 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
   const quietly = (path: string): string => `fetch('${path}').catch(() => 0)`;
   const button = (script: string): string => `<button type="button" onclick="${script}">Go on</button>`;
   const later = (ms: number, script: string): string => `setTimeout(() => { ${script} }, ${ms})`;
+  /**
+   * In `ms` by the page's own clock, whatever its timers do. A step waits a quarter of a second for
+   * the page to do something, and on GitHub's macOS runners a page's timer is up to 150 ms late: a
+   * request meant for inside that wait then comes after it, and the test says nothing about the
+   * engine. So the timer only hands over, and the page counts the time itself.
+   */
+  const exactly = (ms: number, script: string): string =>
+    `{ const from = performance.now(); setTimeout(() => { while (performance.now() - from < ${ms}); ${script} }); }`;
   const blocked = (from: Run): string[] =>
     from.log
       .filter((entry) => entry.outcome === 'blocked')
@@ -442,7 +471,7 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
   };
 
   test("the agent's action sent it, and the action is over soon after", async () => {
-    page = button(later(200, quietly(ORDER)));
+    page = button(exactly(200, quietly(ORDER)));
     const done = await press();
     expect(blocked(done)).toEqual([`GET ${ORDER}`]);
     expect(done.findings).toHaveLength(1);
@@ -464,6 +493,109 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
     expect(done.received.map((entry) => entry.path)).not.toContain('/save');
   });
 
+  /** A request that changes something at the shop, sent as `init` says and to `to`. */
+  const write = (init = '', to = '/save'): string =>
+    `fetch('${to}', { method: 'POST', body: 'a=1'${init} }).catch(() => 0)`;
+
+  // Nothing in these waits. By the time anyone looks at the request the page's address has moved on.
+  // The request says where it was sent from, unless the page has it say nothing, or its origin
+  // alone, or something else: then what is left is that the page was on the payment step a moment ago.
+  test.each<[string, () => string]>([
+    ['as any page sends one', () => write()],
+    ['saying nothing of where it was sent from', () => write(", referrerPolicy: 'no-referrer'")],
+    ['saying its origin alone', () => write(", referrerPolicy: 'origin'")],
+    ['saying it was sent from another page', () => write(", referrer: '/done'")],
+    [
+      'to another host of the shop, which is told the origin alone',
+      () => write('', url('api.shop.example', '/save')),
+    ],
+  ])('it was sent from the payment step, which the page left in the same breath, %s', async (_how, send) => {
+    page = button(
+      `history.pushState(0, '', '/checkout/payment'); ${send()}; history.pushState(0, '', '/done')`,
+    );
+    const done = await press();
+    expect(blocked(done)).toEqual(['POST /save']);
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+    expect(done.findings.map((finding) => finding.split(' ')[0])).toEqual(['payment_blocked']);
+  });
+
+  // The script that brings the page to the payment step sends at once and goes on running. The
+  // request does not say where it was sent from, so all there is to go by is where the page is.
+  test.each<[string, () => string]>([
+    ['saying nothing of where it was sent from', () => write(", referrerPolicy: 'no-referrer'")],
+    ['saying it was sent from another page', () => write(", referrer: '/done'")],
+  ])(
+    'it was sent by the script that brought the page to the payment step, and that went on running, %s',
+    async (_how, send) => {
+      page = button(
+        `history.pushState(0, '', '/checkout/payment'); ${send()}; { const from = performance.now(); while (performance.now() - from < 60); }`,
+      );
+      const done = await press();
+      expect(blocked(done)).toEqual(['POST /save']);
+      expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+    },
+  );
+
+  test('a form sent from the payment step, which the page left in the same breath', async () => {
+    // A form goes a moment after it is sent, and by then says it was sent from where the page is now.
+    page = `<form method="post" action="/save"><input name="a" value="1"></form>${button(
+      "history.pushState(0, '', '/checkout/payment'); document.forms[0].submit(); history.pushState(0, '', '/done')",
+    )}`;
+    const done = await press();
+    expect(blocked(done)).toEqual(['POST /save']);
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+  });
+
+  test('it was sent by a payment step in a frame of its own, and says so', async () => {
+    // The page's address is not a payment step and never was. The frame's is, and what the frame
+    // sends says where it was sent from: that is all there is to go by.
+    page = `<iframe src="/checkout/payment"></iframe>${button(
+      "frames[0].fetch('/save', { method: 'POST', body: 'a=1' }).catch(() => 0)",
+    )}`;
+    const done = await press();
+    expect(blocked(done)).toEqual(['POST /save']);
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+  });
+
+  test('it was sent from the payment step by a page that left it, and whose script went on running', async () => {
+    // What a page sends is handed over once its script is over, however long that takes. The page
+    // counts the time itself.
+    page = button(
+      `history.pushState(0, '', '/checkout/payment'); ${write(", referrerPolicy: 'no-referrer'")}; history.pushState(0, '', '/done'); { const from = performance.now(); while (performance.now() - from < 400); }`,
+    );
+    const done = await press();
+    expect(blocked(done)).toEqual(['POST /save']);
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+  });
+
+  test('it was sent later in the step in which the page left the payment step', async () => {
+    // The shop answers the page's question six tenths of a second after it is asked, and the page
+    // sends once it has the answer. The agent has not acted in between.
+    const watch = setInterval(() => {
+      if (!got('/when/later-in-the-step')()) return;
+      clearInterval(watch);
+      setTimeout(() => tell('later-in-the-step'), 600);
+    }, 5);
+    page = button(
+      `history.pushState(0, '', '/checkout/payment'); history.pushState(0, '', '/done'); fetch('/when/later-in-the-step').then(() => ${write()})`,
+    );
+    const done = await press().finally(() => clearInterval(watch));
+    expect(blocked(done)).toEqual(['POST /save']);
+    expect(done.received.map((entry) => entry.path)).not.toContain('/save');
+  });
+
+  test('it was sent after the agent acted again, and is the new page’s own', async () => {
+    page = `${button("history.pushState(0, '', '/checkout/payment'); history.pushState(0, '', '/done')")}
+      <button type="button" onclick="${write()}">Then</button>`;
+    const own = make();
+    const done = await run({
+      script: [{ click: 'Go on' }, { click: 'Then' }],
+      ...(own ? { signer: own } : {}),
+    });
+    expect(blocked(done)).toEqual([]);
+    expect(done.received.map((entry) => entry.path)).toContain('/save');
+  });
+
   test('it was sent before the payment step, which the page has reached since', async () => {
     page = button(
       `fetch('/save', { method: 'POST', body: 'a=1' }).catch(() => 0); ${later(100, "history.pushState(0, '', '/checkout/payment')")}`,
@@ -474,7 +606,7 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
   });
 
   test("the page began to leave before the agent acted, and that does not make the agent's request the page's", async () => {
-    page = `<script>${later(1500, "location.href = '/nothing'")}</script>${button(later(200, quietly(ORDER)))}`;
+    page = `<script>${later(1500, "location.href = '/nothing'")}</script>${button(exactly(200, quietly(ORDER)))}`;
     const done = await press('/nothing');
     expect(blocked(done)).toEqual([`GET ${ORDER}`]);
     expect(done.received.map((entry) => entry.path)).not.toContain(ORDER);
@@ -488,7 +620,7 @@ describe.each<[string, boolean, () => (RequestSigner & { asked: string[] }) | un
   });
 
   test('a step does not end while a request of its is on its way', async () => {
-    page = button(later(180, quietly('/slow')));
+    page = button(exactly(180, quietly('/slow')));
     const done = await press();
     expect(done.after[0]).toContain('/slow');
   });
@@ -564,44 +696,64 @@ describe('a request like one that was cancelled', () => {
     },
   );
 
-  test('two alike on their way, from before and from on the payment step: only the first may go', async () => {
+  test('two alike on their way, from before and from on the payment step: neither goes once the page has been there', async () => {
     // The first waits, the page reaches the payment step and leaves it again, and then its wait is over.
+    // The second is stopped on the payment step. The first is decided after the page has been there
+    // and left, and such a page sends nothing until the agent acts again.
+    // Each of these follows from the one before and not from a clock: a page's timers can be a tenth
+    // of a second late, and then several run at once. The one clock left is the guard's own: it gives
+    // a signer a quarter of a second, and the page's part is a few requests to this machine.
     let asked = 0;
     const { headersFor } = signer();
     const slow: RequestSigner = {
-      headersFor: (address) => {
-        const wait = address.endsWith('/save') && asked++ === 0 ? 200 : 0;
-        return new Promise((done) => {
-          setTimeout(() => done(headersFor(address)), wait);
-        });
+      headersFor: async (address) => {
+        if (address.endsWith('/save') && asked++ === 0) {
+          tell('the-first-waits');
+          await expect.poll(got('/left'), { timeout: 20_000, interval: 5 }).toBe(true);
+        }
+        return headersFor(address);
       },
     };
-    page = `<button type="button" onclick="
+    page = `<button type="button" onclick="(async () => {
       const send = (body) => fetch('/save', { method: 'POST', body }).catch(() => 0);
       send('before');
-      setTimeout(() => { history.pushState(0, '', '/checkout/payment'); }, 40);
-      setTimeout(() => send('on it'), 80);
-      setTimeout(() => { history.pushState(0, '', '/done'); }, 130);
-    ">Go on</button>`;
+      await fetch('/when/the-first-waits');
+      history.pushState(0, '', '/checkout/payment');
+      await send('on it');
+      history.pushState(0, '', '/done');
+      fetch('/left');
+    })()">Go on</button>`;
     const done = await run({ signer: slow, script: [{ click: 'Go on' }] });
-    expect(done.received.filter((entry) => entry.path === '/save').map((entry) => entry.body)).toEqual([
-      'before',
-    ]);
-    expect(done.findings.map((finding) => finding.split(' ')[0])).toEqual(['payment_blocked']);
+    expect(done.received.filter((entry) => entry.path === '/save').map((entry) => entry.body)).toEqual([]);
+    expect(new Set(done.findings.map((finding) => finding.split(' ')[0]))).toEqual(
+      new Set(['payment_blocked']),
+    );
   });
 
   test('a page that was about to leave, and was refused, has not left', async () => {
     // The form goes when the page is not the payment step yet, and is refused because it is by then.
-    page = `<form method="post" action="/next"><input name="a" value="1"></form>
-      <button type="button" onclick="
-        document.forms[0].submit();
-        setTimeout(() => { history.pushState(0, '', '/checkout/payment'); }, 60);
-        setTimeout(() => fetch('${ORDER}').then(() => fetch('/got-it'), () => fetch('/refused')), 330);
-      ">Go on</button>`;
-    const never: RequestSigner = {
-      headersFor: () => new Promise<never>(() => undefined),
+    // Each step follows from the one before and not from the page's clock, whose timers can be a
+    // tenth of a second late: the page reaches the payment step once the signer has been asked
+    // about the form, and asks for the order once the form has had its quarter second.
+    const { headersFor } = signer();
+    const slow: RequestSigner = {
+      headersFor: (address) => {
+        if (!address.endsWith('/next')) return headersFor(address);
+        tell('the-form-waits');
+        // The guard gives a signer a quarter of a second. This clock is Node's, not the page's.
+        setTimeout(() => tell('the-form-is-refused'), 400);
+        return new Promise<never>(() => undefined);
+      },
     };
-    const done = await run({ signer: never, script: [{ click: 'Go on' }] });
+    page = `<form method="post" action="/next"><input name="a" value="1"></form>
+      <button type="button" onclick="(async () => {
+        document.forms[0].submit();
+        await fetch('/when/the-form-waits');
+        history.pushState(0, '', '/checkout/payment');
+        await fetch('/when/the-form-is-refused');
+        fetch('${ORDER}').then(() => fetch('/got-it'), () => fetch('/refused'));
+      })()">Go on</button>`;
+    const done = await run({ signer: slow, script: [{ click: 'Go on' }] });
     expect(done.received.filter((entry) => entry.method === 'POST')).toEqual([]);
     expect(done.received.map((entry) => entry.path)).not.toContain('/got-it');
     expect(done.log.filter((entry) => entry.outcome === 'blocked').map((entry) => entry.method)).toEqual([

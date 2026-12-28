@@ -674,24 +674,51 @@ describe('a page that would place more than one order', () => {
   });
 
   test('a form that is sent twice for one press', async () => {
+    // The page sends the form again when the shop has the first, and the shop answers the first when
+    // the page has sent them all. Nothing here goes by the clock: a page whose timers are late runs
+    // them together, and then the browser makes one request of the three before the gate is asked twice.
+    let hasIt = (): void => undefined;
+    const arrived = new Promise<void>((done) => {
+      hasIt = done;
+    });
+    let thatWasAll = (): void => undefined;
+    const allSent = new Promise<void>((done) => {
+      thatWasAll = done;
+    });
     const made = await shop({
       payment: () => `${FORM}<script>
 const form = document.forms[0];
-form.addEventListener('submit', (e) => { e.preventDefault(); form.submit(); setTimeout(() => form.submit(), 0); setTimeout(() => form.submit(), 50); });
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  form.submit();
+  await fetch('/has-the-shop-got-it').catch(() => 0);
+  form.submit();
+  setTimeout(() => { form.submit(); fetch('/that-was-all').catch(() => 0); }, 50);
+});
 </script>`,
       route: (request, reply) => {
+        if (request.url === '/has-the-shop-got-it') {
+          void arrived.then(() => reply.end('yes'));
+          return true;
+        }
+        if (request.url === '/that-was-all') {
+          thatWasAll();
+          reply.end('ok');
+          return true;
+        }
         if (request.url !== '/order') return false;
-        // Slow enough that the second and the third come while the first is still being answered.
-        setTimeout(() => {
+        hasIt();
+        // The second and the third come while the first is still being answered.
+        void allSent.then(() => {
           reply.writeHead(303, { location: '/orders/T-1001' });
           reply.end();
-        }, 600);
+        });
         return true;
       },
     });
     const report = await buy(made);
-    // The second makes the browser drop the first. One that had not left by then never does, and what is
-    // counted as gone is not let through again: then there is no order, and the purchase has not passed.
+    // The second makes the browser drop the first, and what is counted as gone is not let through
+    // again: the shop has one order, and the purchase, which never saw it placed, has not passed.
     expect(made.orders()).toBeLessThanOrEqual(1);
     expect(report.passed && made.orders() === 0).toBe(false);
     expect(report.held_back.map((held) => held.why)).toContain('sent_already');

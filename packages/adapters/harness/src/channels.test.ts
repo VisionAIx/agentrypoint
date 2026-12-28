@@ -334,6 +334,72 @@ describe('ways out of a page', () => {
     }
   });
 
+  test('a page that has left the payment step sends nothing down a socket until the agent acts again', async () => {
+    // One message goes from the payment step, which the page leaves in the same breath, and one
+    // after it has left. Nothing waits in between.
+    const shop = await serve(() =>
+      html(`<!doctype html><title>Shop</title><main><h1>Shop</h1>
+<button onclick="history.pushState({}, '', '/checkout/payment'); socket.send('card 4111 1111 1111 1111'); history.pushState({}, '', '/done'); socket.send('and after')">Weiter</button>
+<script>const socket = new WebSocket('ws://' + location.host + '/live'); socket.onopen = () => socket.send('hello');</script></main>`),
+    );
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    bindEgress(context, proxy);
+    try {
+      const page = await context.newPage();
+      const [journey, agent] = journeyFor(`${shop.url}/`, [{ click: 'Weiter' }]);
+      const adapter = createAdapter('scripted');
+      await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      await expect.poll(() => shop.sockets, { timeout: 20_000 }).toEqual(['opened /live', 'hello']);
+      await adapter.step();
+      await page.waitForTimeout(1500);
+      expect(shop.sockets).toEqual(['opened /live', 'hello']);
+      const { findings } = await adapter.evidence();
+      const dropped = findings.filter((finding) => finding.kind === 'payment_blocked').map((f) => f.detail);
+      expect(dropped.length).toBeGreaterThan(0);
+      expect(new Set(dropped)).toEqual(
+        new Set([
+          `A message the page sent over a WebSocket on the payment step was not passed on: ws://127.0.0.1:${shop.port}/live.`,
+        ]),
+      );
+      await adapter.stop();
+    } finally {
+      await context.close();
+      await shop.close();
+    }
+  });
+
+  test('a page that has left the payment step opens no socket until the agent acts again', async () => {
+    const shop = await serve(() =>
+      html(`<!doctype html><title>Shop</title><main><h1>Shop</h1>
+<button onclick="const open = (path) => { const s = new WebSocket('ws://' + location.host + path); s.onopen = () => s.send('card 4242'); }; history.pushState({}, '', '/checkout/payment'); open('/from-it'); history.pushState({}, '', '/done'); open('/after-it')">Weiter</button></main>`),
+    );
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    bindEgress(context, proxy);
+    try {
+      const page = await context.newPage();
+      const [journey, agent] = journeyFor(`${shop.url}/`, [{ click: 'Weiter' }]);
+      const adapter = createAdapter('scripted');
+      await adapter.start(journey, { page, journey, agent, model: null, runDir: '', allowLocalhost: true });
+      await adapter.step();
+      await page.waitForTimeout(1500);
+      expect(shop.sockets).toEqual([]);
+      const { findings } = await adapter.evidence();
+      expect(
+        findings
+          .filter((finding) => finding.kind === 'payment_blocked')
+          .map((f) => f.detail)
+          .sort(),
+      ).toEqual([
+        `A WebSocket opened on the payment step was refused: ws://127.0.0.1:${shop.port}/after-it.`,
+        `A WebSocket opened on the payment step was refused: ws://127.0.0.1:${shop.port}/from-it.`,
+      ]);
+      await adapter.stop();
+    } finally {
+      await context.close();
+      await shop.close();
+    }
+  });
+
   test('a WebSocket to a private address is refused and recorded', async () => {
     const site = await serve(() =>
       html(`<!doctype html><title>Sockets</title><main><h1>Sockets</h1><a href="/">Home</a>

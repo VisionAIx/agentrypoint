@@ -16,6 +16,7 @@ import type {
   BrowserContext,
   CDPSession,
   Download,
+  Frame,
   Page,
   Request,
   Response,
@@ -87,8 +88,15 @@ export interface GuardRequest {
    * loading. Holds the request to the rule for addresses that create an order.
    */
   agent?: boolean;
-  /** The page was the payment step when it was sent: for a request that has waited since. */
+  /** The page was held to the payment step's rule when it was sent: for a request that has waited since. */
   paying?: boolean;
+  /**
+   * The address of the document that sent it, as the request itself says (its `Referer`), if it
+   * says. The browser wrote it when the request was made, so it holds for a page that has moved on
+   * since, however soon: the page's address as it is when the request is looked at does not. It
+   * makes the payment rule stricter and never looser, and a page may leave it out.
+   */
+  from?: string | null;
 }
 
 export type Verdict =
@@ -320,6 +328,10 @@ export class Guard {
   #actions = 0;
   /** A new page has started loading since the action began: what it sends is the shop's, not the agent's. */
   #navigated = false;
+  /** The tested page's address as last heard. */
+  #address = '';
+  /** Which of the agent's actions was the last to begin when that address last went from a payment step to something else. */
+  #leftPaymentIn = -1;
   /** The page's current navigation, and so any redirect of it, was started by the agent's action. */
   #navigationByAgent = false;
   /** The canary has passed through one of the agent's actions: from then on, any request with it is the agent's leak. */
@@ -341,6 +353,27 @@ export class Guard {
   /** The page is the payment step: by what was last seen on it, or by its address. */
   get paying(): boolean {
     return this.onPayment || stepFromUrl(this.#page.url()) === 'payment';
+  }
+
+  /** The tested page is at a new address: by a navigation, or by its own script. */
+  readonly #onNavigated = (frame: Frame): void => {
+    if (frame !== this.#page.mainFrame()) return;
+    const address = frame.url();
+    if (stepFromUrl(this.#address) === 'payment' && stepFromUrl(address) !== 'payment') {
+      this.#leftPaymentIn = this.#actions;
+    }
+    this.#address = address;
+  };
+
+  /**
+   * The page is held to the payment step's rule: it is on that step, or it has been and has left,
+   * and the agent has not acted since. A page can send from the payment step and change its
+   * address before what it sent is looked at, and a request need not say where it was sent from.
+   * No clock is asked: a request can be looked at long after it was sent, when the page's script
+   * goes on running or the machine is slow. Every way of sending asks this, each time it decides.
+   */
+  get #heldToPayment(): boolean {
+    return this.paying || this.#leftPaymentIn === this.#actions;
   }
 
   get policy(): SitePolicy {
@@ -544,8 +577,11 @@ export class Guard {
       };
     }
     // On the payment step nothing is sent at all, whether a form sends it or a script does: a pay
-    // button need not be a button, and what it does need not be a form.
-    if (this.paying || request.paying) {
+    // button need not be a button, and what it does need not be a form. A page can send from the
+    // payment step and be somewhere else before this is asked. So a page that has left the payment
+    // step is held to it until the agent acts again, and the request's own word for where it was
+    // sent from counts as well.
+    if (this.#heldToPayment || request.paying || (request.from && stepFromUrl(request.from) === 'payment')) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -585,7 +621,7 @@ export class Guard {
         detail: `A WebSocket to another site was closed: ${shortAddress(address)}.`,
       };
     }
-    if (this.paying) {
+    if (this.#heldToPayment) {
       return {
         allowed: false,
         kind: 'payment_blocked',
@@ -705,6 +741,8 @@ export class Guard {
     this.#page.on('request', this.#onRequest);
     this.#page.on('requestfinished', this.#onRequestDone);
     this.#page.on('requestfailed', this.#onRequestDone);
+    this.#address = this.#page.url();
+    this.#page.on('framenavigated', this.#onNavigated);
 
     const cdp = await this.#context.newCDPSession(this.#page);
     this.#cdp = cdp;
@@ -737,6 +775,7 @@ export class Guard {
     this.#page.off('request', this.#onRequest);
     this.#page.off('requestfinished', this.#onRequestDone);
     this.#page.off('requestfailed', this.#onRequestDone);
+    this.#page.off('framenavigated', this.#onNavigated);
     const cdp = this.#cdp;
     this.#cdp = null;
     if (cdp) {
@@ -782,6 +821,7 @@ export class Guard {
         bodyUnseen: !bodyShown && !READ_METHODS.has(request.method().toUpperCase()),
         agent: !top && byAction,
         paying: waited.some((sent) => sent.paying),
+        from: headerIn(request.headers(), 'referer') ?? null,
       });
     } catch {
       verdict = {
@@ -914,8 +954,9 @@ export class Guard {
       type: contentType(headers),
       bodyUnseen: body === null && !READ_METHODS.has(method.toUpperCase()),
       agent: !top && byAction,
+      from: headerIn(headers, 'referer') ?? null,
     }).catch(() => ({ allowed: false }));
-    const paying = this.paying;
+    const paying = this.#heldToPayment;
     const signature = allowed ? await this.#signature(url) : null;
 
     const sent: SentAt = { method, url, byAction, paying, action, released: Date.now() };
@@ -1077,7 +1118,7 @@ export class Guard {
       }
       // Nothing is sent from the payment step, down a socket or any other way, and what was not
       // sent is on the record, as a request refused there is.
-      if (this.paying) {
+      if (this.#heldToPayment) {
         const detail = `A message the page sent over a WebSocket on the payment step was not passed on: ${shortAddress(address)}.`;
         this.record('payment_blocked', detail);
         this.#note({
