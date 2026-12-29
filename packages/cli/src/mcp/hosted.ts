@@ -237,7 +237,12 @@ export function hostedTools(context: HostedContext): Tool[] {
       description:
         "List the journeys of the AgentryPoint workspace the API token belongs to: each one's name, its store, and the id that hosted_start_check takes. It reads from AgentryPoint's service and changes nothing.",
       input: z.strictObject({}),
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
       run: async (_args, call) => {
         const asked = await ask(context, call.signal, 'GET', '/api/v1/journeys');
         if (!asked.ok) return asked.result;
@@ -321,7 +326,12 @@ export function hostedTools(context: HostedContext): Tool[] {
             `How many seconds to wait for the check to end before answering with how far it has got. From 0 to ${MAX_WAIT_SECONDS}; ${DEFAULT_WAIT_SECONDS} when left out. Keep it below the time your client gives a tool call.`,
           ),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
       run: async ({ check_id, wait_seconds }, call) => {
         const until = Date.now() + (wait_seconds ?? DEFAULT_WAIT_SECONDS) * 1000;
         for (;;) {

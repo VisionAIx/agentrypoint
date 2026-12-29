@@ -25,11 +25,15 @@ export interface ToolCall {
   signal: AbortSignal;
 }
 
-/** What a client may be told about a tool before it decides to call it. Hints, not promises. */
+/**
+ * What a client may be told about a tool before it decides to call it. Hints, not promises. All four
+ * are given for every tool: a hint left out is read as its default, and the default of
+ * `destructiveHint` is true.
+ */
 export interface ToolAnnotations {
   readOnlyHint: boolean;
-  destructiveHint?: boolean;
-  idempotentHint?: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
   openWorldHint: boolean;
 }
 

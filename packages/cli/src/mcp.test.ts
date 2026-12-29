@@ -886,6 +886,25 @@ async function toolNames(session: Session): Promise<string[]> {
 }
 
 describe('mcp: the hosted service', () => {
+  test('every tool, the hosted ones too, gives all four hints, and they hold together', async () => {
+    const session = await open({ env: { AGENTRYPOINT_TOKEN: TOKEN } });
+    const answer = await session.request('tools/list');
+    const tools = (answer.result?.tools ?? []) as { name: string; annotations: Record<string, unknown> }[];
+    expect(tools).toHaveLength(11);
+    for (const { name, annotations } of tools) {
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        expect(annotations[hint], `${name}: ${hint}`).toBeTypeOf('boolean');
+      }
+      // No tool overwrites or deletes what it finds, and a tool that only reads can be asked twice.
+      expect(annotations.destructiveHint, name).toBe(false);
+      if (annotations.readOnlyHint) expect(annotations.idempotentHint, name).toBe(true);
+    }
+    // A second call of these is not the same as one: a new check, or a file that is already there.
+    const again = tools.filter((tool) => !tool.annotations.idempotentHint).map((tool) => tool.name);
+    expect(again).toEqual(['run_demo', 'init_journey', 'run_journey', 'hosted_start_check']);
+    await session.close();
+  });
+
   test('without a token its tools are not offered, and the instructions say what would offer them', async () => {
     const session = await open({ hello: false });
     const hello = await session.request('initialize', {

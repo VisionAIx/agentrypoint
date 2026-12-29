@@ -7,6 +7,12 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Changed
+
+- **Every MCP tool gives all four hints.** Eight of the eleven left out whether a call changes
+  anything that is there, or whether a second call does more than the first, and a client reads a
+  hint that is left out as the worse of the two. What the tools do has not changed.
+
 ## 0.3.2 - 2026-12-28
 
 ### Changed
