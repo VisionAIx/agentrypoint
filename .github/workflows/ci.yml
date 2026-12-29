@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS has its own workflow, macos.yml.
+        # macOS has its own workflow, macos.yml, which a person starts.
         os: [ubuntu-24.04, windows-2025]
         # The parts do not depend on each other, so they run side by side.
         part:

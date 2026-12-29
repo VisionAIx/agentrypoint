@@ -1,12 +1,10 @@
 name: Tests on macOS
 
 # The same tests as ci.yml, on a Mac. GitHub is often short of these machines, and a job that finds none
-# within 15 minutes counts as failed. Here that says nothing about the tests on Linux and Windows. It is
-# one job, and not one for each part, so that it needs one machine.
+# within 15 minutes counts as failed. So for now it runs only when a person starts it, from the Actions
+# tab. To run it on every change again, add back `push` (branches: [main]) and `pull_request`. It is one
+# job, and not one for each part, so that it needs one machine.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
