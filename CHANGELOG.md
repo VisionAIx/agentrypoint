@@ -5,7 +5,7 @@ What changed in each version of the engine and the `agentrypoint` command. The l
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0, a minor version can change
 the journey file format or the command's options; this page will say so.
 
-## 0.3.4 - 2026-12-28
+## 0.3.4 - 2026-12-29
 
 There is no 0.3.3. A directory that lists the MCP server built a release under that number from
 the code of 0.3.2, so the number is left unused: one number stands for one set of code.
