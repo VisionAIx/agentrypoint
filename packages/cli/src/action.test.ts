@@ -65,6 +65,12 @@ describe('the GitHub Action', () => {
     expect(String(node?.with?.['package-manager-cache'])).toBe('false');
   });
 
+  test('has a description GitHub Marketplace takes: one line of fewer than 125 characters', () => {
+    // Found by its release form, which refused a longer one for v0.3.4.
+    expect(action.description.length).toBeLessThan(125);
+    expect(action.description).not.toContain('\n');
+  });
+
   test('names every action it uses by its commit, the same commit the workflows use', () => {
     const used = [...raw.matchAll(/^\s*(?:- )?uses: (\S+)(.*)$/gm)].map((match) => ({
       action: match[1] ?? '',

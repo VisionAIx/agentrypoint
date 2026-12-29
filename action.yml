@@ -8,9 +8,7 @@
 #    that starts with two colons as a command. So the commands are stopped while the command
 #    prints, with a token nobody can guess, and started again after it.
 name: AgentryPoint agent check
-description: >-
-  Tests whether an AI agent can complete a purchase journey on your online store, and reads,
-  without a browser, what the store offers AI assistants. Writes a summary to the job's page.
+description: Test whether an AI agent can buy from your online store, in a real browser or by reading what the store serves.
 author: VisionAIx
 branding:
   icon: shopping-cart
