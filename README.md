@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/node-24_or_later-B94038?style=flat-square&labelColor=222B35" alt="Node.js 24 or later">
   <a href="https://glama.ai/mcp/servers/VisionAIx/agentrypoint"><img src="https://glama.ai/mcp/servers/VisionAIx/agentrypoint/badges/score.svg" alt="AgentryPoint MCP server: quality and maintenance score on Glama"></a>
   <a href="https://mcpservers.org/servers/visionaix/agentrypoint"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org"></a>
+  <a href="https://m8ven.ai/mcp/visionaix-agentrypoint-gstf3n?s=readme"><img src="https://m8ven.ai/badge/mcp/visionaix-agentrypoint-gstf3n?v=2d8c7b4dd08f671f89d8eba2f729f9b3" alt="M8ven Score"></a>
   <br>
   <a href="#try-it">Try it</a> ·
   <a href="#how-it-works">How it works</a> ·
