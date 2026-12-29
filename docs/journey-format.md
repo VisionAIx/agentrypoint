@@ -116,16 +116,25 @@ an agent says it succeeded and a check fails, the run is recorded as a false suc
 | `text_visible: "Order summary"`                        | The text is visible on the page. Upper and lower case are treated alike.              |
 | `judge: "Is a size M blue t-shirt in the basket?"`     | A model, shown the text of the final page, answers yes.                               |
 
-`basket_has` reads the store's own cart data where the platform offers it: `/cart.js` on Shopify and
-`/wp-json/wc/store/v1/cart` on WooCommerce. That makes it reliable on themes that add to the basket
-without changing the page.
+`basket_has` reads the store's own cart data where the platform offers it. That makes it reliable on
+themes that add to the basket without changing the page. The addresses are asked in this order, on the
+tested site, and are only read:
+
+| Platform    | Address                     |
+| ----------- | --------------------------- |
+| Shopify     | `/cart.js`                  |
+| WooCommerce | `/wp-json/wc/store/v1/cart` |
+| BigCommerce | `/api/storefront/carts`     |
+
+BigCommerce answers there on the storefronts it hosts. A headless BigCommerce store is read from the
+page. A product that is part of another in the basket, as in a pick list, is not counted beside it.
 
 - `text` matches text in a product's title or its options, whatever the case.
 - `size` matches a size option exactly, so `S` does not match "Men's shirt".
 - `quantity` is the least number of matching items. Left out, it is 1. Given on its own, it counts
   everything in the basket, so `basket_has: { quantity: 1 }` asks whether the basket holds anything.
 
-Where neither address answers, the check reads the basket the page shows, and only that. The page
+Where none of these addresses answers, the check reads the basket the page shows, and only that. The page
 must be at a basket address (a path such as `/cart`, `/basket` or `/warenkorb`), or show a visible
 heading or landmark whose whole text names the basket ("Your cart", "Basket", "Shopping bag (2)"),
 and only the region that heading or landmark belongs to is read. A product called "Canvas Tote Bag"

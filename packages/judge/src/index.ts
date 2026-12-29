@@ -5,9 +5,11 @@ import { type CartData, judgeBasket, readBasket } from './basket.ts';
 
 export {
   type CartData,
+  type CartSource,
   isBasketAddress,
   isBasketPhrase,
   judgeBasket,
+  parseBigCommerceCarts,
   parseShopifyCart,
   parseWooCart,
   sizeMatches,

@@ -138,8 +138,8 @@ success:
   - basket_has: { text: "t-shirt", size: "M" }
 ```
 
-`basket_has` reads the cart data that Shopify and WooCommerce stores publish, and the basket page
-anywhere else. A run on your own store needs a model to drive the browser, so name your model and
+`basket_has` reads the cart data that Shopify, WooCommerce and BigCommerce stores publish, and the
+basket page anywhere else. A run on your own store needs a model to drive the browser, so name your model and
 its key in a `.env` file. Then check the machine and the key, and run it:
 
 ```
@@ -382,9 +382,9 @@ and for a run that failed it gives the step it stopped at, one cause and a sugge
 ### Does it work with Shopify and WooCommerce?
 
 Yes, and with any other store a browser can open. It uses the storefront as a shopper does, so it
-needs no app, no plugin and no access to the store's admin. On Shopify and WooCommerce it reads the
-basket from the cart data those platforms publish, and anywhere else from the basket page. There
-are journey templates for both in [`journeys/`](journeys).
+needs no app, no plugin and no access to the store's admin. On Shopify, WooCommerce and
+BigCommerce it reads the basket from the cart data those platforms publish, and anywhere else from
+the basket page. There are journey templates for Shopify and WooCommerce in [`journeys/`](journeys).
 
 ### Is this the WordPress plugin?
 

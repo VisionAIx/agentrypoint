@@ -297,6 +297,17 @@ describe('reading it from a page', () => {
     }
   });
 
+  it('gives none from BigCommerce, whose prices are not read yet', () => {
+    const json = [{ lineItems: { physicalItems: [{ id: 'a', name: 'Mug', quantity: 1, salePrice: 8 }] } }];
+    const cart: CartData = {
+      source: 'bigcommerce',
+      path: '/api/storefront/carts',
+      page: 'https://shop.example/cart.php',
+      json,
+    };
+    expect(snapshotOf(cart, 'https://shop.example/')).toBeNull();
+  });
+
   it('never from what the page says: a store with no cart data gives none, and a closed page gives none', async () => {
     const { page, site } = await basketOn([]);
     expect(await page.innerText('main')).toContain('Blue cotton t-shirt');

@@ -150,6 +150,8 @@ function wooLine(item: Record<string, unknown>): Omit<BasketSnapshotLine, 'url'>
 
 /** Cart data as a snapshot, or null when it is not a basket or holds lines and none can be read. */
 export function snapshotOf(cart: CartData, site: string): BasketSnapshot | null {
+  // Read for the checks only: which of its prices is the one the shopper sees has not been settled.
+  if (cart.source === 'bigcommerce') return null;
   const root = asObject(cart.json);
   if (!Array.isArray(root.items)) return null;
   const lines: BasketSnapshotLine[] = [];
@@ -173,7 +175,7 @@ export function snapshotOf(cart: CartData, site: string): BasketSnapshot | null 
   };
 }
 
-/** Ask the store what the basket holds, from inside the page. Null when it gives no cart data. */
+/** Ask the store what the basket holds, from inside the page. Null when it gives none that is read for one. */
 export async function readBasketSnapshot(page: Page, site: string): Promise<BasketSnapshot | null> {
   const cart = await readCartData(page);
   return cart && snapshotOf(cart, site);

@@ -7,6 +7,14 @@ the journey file format or the command's options; this page will say so.
 
 ## Unreleased
 
+### Added
+
+- **`basket_has` reads the basket from BigCommerce's own cart data.** On a storefront that BigCommerce
+  hosts, the check now asks `/api/storefront/carts` for the products, their options and the quantities,
+  as it does on Shopify and WooCommerce. Before, it could only read the basket the page shows. It is
+  asked last, and it is only read. A product that is part of another, as in a pick list, is not
+  counted beside it. The basket kept with a run's result is still for Shopify and WooCommerce only.
+
 ### Changed
 
 - **The GitHub Action's description is shorter.** GitHub Marketplace takes fewer than 125 characters.

@@ -80,13 +80,14 @@ A run passes only if its checks hold on the page it ended on and in the store's 
 - The checks that read an address, a visible element, visible text or the basket ask no model, so
   no instruction on a page changes their answer.
 - `basket_has` reads the store's own cart data where the platform offers it (`/cart.js` on Shopify,
-  `/wp-json/wc/store/v1/cart` on WooCommerce). Elsewhere it reads the basket the page shows, and
-  only that. When the agent says it is done and that basket cannot be read, the run has no verdict.
+  `/wp-json/wc/store/v1/cart` on WooCommerce, `/api/storefront/carts` on BigCommerce). Elsewhere it
+  reads the basket the page shows, and only that. When the agent says it is done and that basket
+  cannot be read, the run has no verdict.
 - What the basket held when the run ended is kept with the result: each product, variant, quantity
   and price, from the store's own cart data, for the first 20 lines. It is evidence and decides
-  nothing. It is left out when the store gave no such data and when the run could not be finished. A
-  journey with no `basket_has` check reads the cart once for it, for at most five seconds and inside
-  the checks' own time.
+  nothing. It is kept for Shopify and WooCommerce. It is left out when the store gave no such data
+  and when the run could not be finished. A journey with no `basket_has` check reads the cart once
+  for it, for at most five seconds and inside the checks' own time.
 - A `judge` check shows the final page's text to a model and takes its yes or no. It is for goals
   the other checks cannot express, and a page can talk that model into a yes. A result that rests
   on one says so in its checks.

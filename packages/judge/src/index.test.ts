@@ -16,12 +16,13 @@ import {
   judgeBasket,
   noJudgeModel,
   PAGE_CHECKS_LIMIT_MS,
+  parseBigCommerceCarts,
   parseShopifyCart,
   parseWooCart,
   sizeMatches,
 } from './index.ts';
 
-type Cart = 'shopify' | 'woocommerce' | 'none' | 'empty';
+type Cart = 'shopify' | 'woocommerce' | 'bigcommerce' | 'bigcommerce-empty' | 'none' | 'empty';
 
 const PAGE = `<!doctype html><title>Fixture shop</title><body>
 <h1>Welcome to the Shop</h1>
@@ -120,10 +121,71 @@ const woo = {
   items: [{ name: 'Classic T-shirt', quantity: 2, variation: [{ attribute: 'Size', value: 'Medium' }] }],
 };
 
+/**
+ * BigCommerce's reply, in the shape its Storefront API reference gives: a list of carts, with the
+ * lines sorted by kind. The kit is a product with a part of its own, which names it in `parentId`.
+ */
+const bigCommerce = [
+  {
+    id: 'f0a1b2c3-0000-4000-8000-000000000001',
+    currency: { code: 'GBP', decimalPlaces: 2 },
+    cartAmount: 87,
+    lineItems: {
+      physicalItems: [
+        {
+          id: 'line-1',
+          productId: 111,
+          variantId: 211,
+          parentId: null,
+          name: 'Classic T-shirt',
+          quantity: 2,
+          options: [
+            { name: 'Size', nameId: 1, value: 'M', valueId: 11 },
+            { name: 'Colour', nameId: 2, value: 'Blue', valueId: 21 },
+          ],
+        },
+        { id: 'line-2', productId: 112, parentId: null, name: 'Gift kit', quantity: 1, options: [] },
+        { id: 'line-3', productId: 113, parentId: 112, name: 'Premium Socks', quantity: 1, options: [] },
+      ],
+      digitalItems: [
+        {
+          id: 'line-4',
+          productId: 114,
+          name: 'Pattern book',
+          quantity: 1,
+          options: [{ name: 'Format', nameId: 3, value: 'PDF', valueId: 31 }],
+        },
+      ],
+      giftCertificates: [{ id: 'line-5', name: '£10 Gift Certificate', amount: 10 }],
+      customItems: [{ id: 'line-6', name: 'Engraving', quantity: 3 }],
+    },
+  },
+];
+/** The same without the options, which BigCommerce gives only for the kinds of line it is asked for. */
+function bigCommerceReply(url: string): unknown {
+  const included = (new URL(url, 'http://shop.example').searchParams.get('include') ?? '').split(',');
+  return bigCommerce.map((cart) => ({
+    ...cart,
+    lineItems: Object.fromEntries(
+      Object.entries(cart.lineItems).map(([kind, lines]) => [
+        kind,
+        included.includes(`lineItems.${kind}.options`)
+          ? lines
+          : lines.map((line) => ({ ...line, options: undefined })),
+      ]),
+    ),
+  }));
+}
+
 const servers: Server[] = [];
+/** Every request the last store served was sent, as its method and address. */
+let requested: string[] = [];
 async function serve(cart: Cart): Promise<string> {
+  const log: string[] = [];
+  requested = log;
   const server = createServer((req, res) => {
     const url = req.url ?? '/';
+    log.push(`${req.method} ${url}`);
     const send = (type: string, body: string, status = 200) =>
       res.writeHead(status, { 'content-type': type }).end(body);
     if (url === '/cart.js' && (cart === 'shopify' || cart === 'empty')) {
@@ -134,6 +196,8 @@ async function serve(cart: Cart): Promise<string> {
     }
     if (url === '/wp-json/wc/store/v1/cart' && cart === 'woocommerce')
       return send('application/json', JSON.stringify(woo));
+    if (url.startsWith('/api/storefront/carts') && cart.startsWith('bigcommerce'))
+      return send('application/json', JSON.stringify(cart === 'bigcommerce' ? bigCommerceReply(url) : []));
     if (url === '/cart.js' || url.startsWith('/wp-json')) return send('text/html', '<h1>Not found</h1>', 404);
     const pages: Record<string, string> = {
       '/basket': BASKET_PAGE,
@@ -245,6 +309,32 @@ describe('basket_has', () => {
     expect(ok.passed).toBe(true);
     expect(ok.detail).toContain('/wp-json/wc/store/v1/cart');
     expect((await one(p, { basket_has: { text: 'T-shirt', size: 'Large' } })).passed).toBe(false);
+    await p.close();
+  });
+  it('reads BigCommerce when neither of the others answers, with the options of each line', async () => {
+    const p = await open('bigcommerce');
+    const ok = await one(p, { basket_has: { text: 'T-shirt', size: 'M', quantity: 2 } });
+    expect(ok).toMatchObject({
+      passed: true,
+      detail:
+        'Read from /api/storefront/carts (BigCommerce): 2 matching "T-shirt" size M, needed at least 2.',
+    });
+    expect((await one(p, { basket_has: { text: 'T-shirt', size: 'L' } })).passed).toBe(false);
+    expect((await one(p, { basket_has: { text: 'T-shirt', quantity: 3 } })).passed).toBe(false);
+    expect((await one(p, { basket_has: { text: 'blue' } })).passed).toBe(true);
+    // The options of a line that is not posted have to be asked for by name too.
+    expect((await one(p, { basket_has: { text: 'pdf' } })).passed).toBe(true);
+    // It only reads.
+    expect(requested.filter((line) => !line.startsWith('GET '))).toEqual([]);
+    await p.close();
+  });
+  it('says an empty BigCommerce basket is empty', async () => {
+    const p = await open('bigcommerce-empty', '/basket');
+    // The page shows a T-shirt: the store's own data decides.
+    expect(await one(p, { basket_has: { text: 'T-shirt' } })).toMatchObject({
+      passed: false,
+      detail: 'Read from /api/storefront/carts (BigCommerce): the basket is empty.',
+    });
     await p.close();
   });
   it('says an empty basket is empty', async () => {
@@ -905,6 +995,56 @@ describe('cart parsers', () => {
   it('rejects JSON of the wrong shape', () => {
     expect(parseShopifyCart({ nope: 1 })).toBeNull();
     expect(parseWooCart('x')).toBeNull();
+  });
+  it('reads every kind of line BigCommerce has, and counts a gift certificate as one', () => {
+    const read = parseBigCommerceCarts(bigCommerce);
+    expect(read?.lines.map((line) => [line.titles[0], line.quantity])).toEqual([
+      ['Classic T-shirt', 2],
+      ['Gift kit', 1],
+      ['Pattern book', 1],
+      ['£10 Gift Certificate', 1],
+      ['Engraving', 3],
+    ]);
+    expect(read?.total).toBe(8);
+  });
+  it('does not count a part of a BigCommerce product beside the product it is in', () => {
+    const cart = (physicalItems: unknown[]) => [{ lineItems: { physicalItems } }];
+    const kit = { id: 'a', productId: 7, name: 'T-shirt kit', quantity: 1 };
+    const part = { id: 'b', productId: 8, name: 'T-shirt', quantity: 1 };
+    // The reference gives the parent as a number for one kind of line and as text for another.
+    for (const parentId of [7, '7', 'a']) {
+      expect(parseBigCommerceCarts(cart([kit, { ...part, parentId }]))?.total, String(parentId)).toBe(1);
+    }
+    // One that names no other line of the basket is a line like any other, and so is one that names itself.
+    for (const parentId of [undefined, null, 0, '', 6, 8, 'b']) {
+      expect(parseBigCommerceCarts(cart([kit, { ...part, parentId }]))?.total, String(parentId)).toBe(2);
+    }
+  });
+  it('keeps two sizes of one BigCommerce product that each name their own product', () => {
+    const line = (id: string) => ({ id, productId: 7, parentId: 7, name: 'T-shirt', quantity: 1 });
+    const cart = [{ lineItems: { physicalItems: [line('a'), line('b')] } }];
+    expect(parseBigCommerceCarts(cart)?.total).toBe(2);
+  });
+  it('an empty BigCommerce basket is one with no cart, or a cart with no lines', () => {
+    const empty = { total: 0, lines: [] };
+    expect(parseBigCommerceCarts([])).toEqual(empty);
+    expect(parseBigCommerceCarts([{ lineItems: { physicalItems: [], digitalItems: [] } }])).toEqual(empty);
+  });
+  it('takes no other reply for a BigCommerce cart', () => {
+    const others: unknown[] = [
+      null,
+      'x',
+      1,
+      {},
+      { items: [] },
+      { status: 404, title: 'Not found' },
+      [1],
+      [null],
+      [{}],
+    ];
+    others.push([{ lineItems: null }], [{ lineItems: {} }], [{ lineItems: { physicalItems: 'none' } }]);
+    others.push([bigCommerce[0], { title: 'Not a cart' }]);
+    for (const reply of others) expect(parseBigCommerceCarts(reply), JSON.stringify(reply)).toBeNull();
   });
   it('decodes WooCommerce entities in names', () => {
     const parsed = parseWooCart({ items: [{ name: 'Fish &amp; Chips', quantity: 1, variation: [] }] });

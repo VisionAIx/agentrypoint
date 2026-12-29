@@ -27,8 +27,11 @@ export interface BasketRegion {
   empty?: boolean;
 }
 
+/** A platform whose own cart data can be read. */
+export type CartSource = 'shopify' | 'woocommerce' | 'bigcommerce';
+
 export type BasketRead =
-  | { source: 'shopify' | 'woocommerce'; path: string; total: number; lines: BasketLine[] }
+  | { source: CartSource; path: string; total: number; lines: BasketLine[] }
   /**
    * Read from the page. `context` says what showed the basket: the page's address, or a heading or
    * landmark on it whose whole text names the basket. With neither, `regions` is empty.
@@ -62,14 +65,27 @@ export function isBasketAddress(path: string): boolean {
   return BASKET_ADDRESS.test(path);
 }
 
-const CART_PATHS = [
+/** Where each platform gives its cart, in the order they are asked. `query` is what is asked for there. */
+const CART_PATHS: readonly { source: CartSource; path: string; query?: string }[] = [
   { source: 'shopify', path: '/cart.js' },
   { source: 'woocommerce', path: '/wp-json/wc/store/v1/cart' },
-] as const;
+  {
+    source: 'bigcommerce',
+    path: '/api/storefront/carts',
+    // Without this the lines come with no options, and a size could never be matched.
+    query: '?include=lineItems.physicalItems.options,lineItems.digitalItems.options',
+  },
+];
+
+const CART_LABELS: Record<CartSource, string> = {
+  shopify: 'Shopify',
+  woocommerce: 'WooCommerce',
+  bigcommerce: 'BigCommerce',
+};
 
 /** The store's own cart data, as it answered. The checks and the snapshot are both read from it. */
 export interface CartData {
-  source: 'shopify' | 'woocommerce';
+  source: CartSource;
   path: string;
   /** The address of the page it was asked from, which its relative addresses belong to. */
   page: string;
@@ -149,15 +165,66 @@ export function parseWooCart(json: unknown): { total: number; lines: BasketLine[
   return { total, lines };
 }
 
-const parseCart = ({ source, json }: Pick<CartData, 'source' | 'json'>) =>
-  source === 'shopify' ? parseShopifyCart(json) : parseWooCart(json);
+/** The kinds of line a BigCommerce cart has, each a list of its own. */
+const BIGCOMMERCE_KINDS = ['physicalItems', 'digitalItems', 'giftCertificates', 'customItems'] as const;
+
+/** An id as text, since BigCommerce gives some as numbers. Null for none, which it may give as 0. */
+function lineId(value: unknown): string | null {
+  return (typeof value === 'string' || typeof value === 'number') && value !== '' && value !== 0
+    ? String(value)
+    : null;
+}
+
+/**
+ * BigCommerce Storefront API `/api/storefront/carts`: a list of carts, `[{ lineItems: { physicalItems:
+ * [{ id, productId, parentId, name, quantity, options: [{ name, value }] }], digitalItems,
+ * giftCertificates, customItems } }]`. An empty list is an empty basket.
+ *
+ * A product that comes inside another, as in a pick list, has a line of its own whose `parentId` names
+ * the other. The shopper put one thing in the basket, so the part is not a line here.
+ */
+export function parseBigCommerceCarts(json: unknown): { total: number; lines: BasketLine[] } | null {
+  if (!Array.isArray(json)) return null;
+  const lines: BasketLine[] = [];
+  for (const cart of json) {
+    const kinds = asObject(asObject(cart).lineItems);
+    if (!BIGCOMMERCE_KINDS.some((kind) => Array.isArray(kinds[kind]))) return null;
+    const items = BIGCOMMERCE_KINDS.flatMap((kind) => {
+      const list = kinds[kind];
+      return (Array.isArray(list) ? list : []).map((raw) => ({ kind, item: asObject(raw) }));
+    });
+    const idsOf = (item: Record<string, unknown>) => [lineId(item.id), lineId(item.productId)];
+    const named = new Set(items.flatMap(({ item }) => idsOf(item)));
+    for (const { kind, item } of items) {
+      const parent = lineId(item.parentId);
+      // A parent that is no other line, or is the line itself, makes it no part of anything here.
+      if (parent !== null && named.has(parent) && !idsOf(item).includes(parent)) continue;
+      const options = Array.isArray(item.options) ? item.options : [];
+      lines.push({
+        titles: strings([item.name]),
+        options: strings(options.map((option) => asObject(option).value)),
+        // A gift certificate has no quantity: each is a line of its own.
+        quantity: kind === 'giftCertificates' ? 1 : qty(item.quantity),
+      });
+    }
+  }
+  return { total: lines.reduce((n, l) => n + l.quantity, 0), lines };
+}
+
+const PARSERS: Record<CartSource, (json: unknown) => { total: number; lines: BasketLine[] } | null> = {
+  shopify: parseShopifyCart,
+  woocommerce: parseWooCart,
+  bigcommerce: parseBigCommerceCarts,
+};
+
+const parseCart = ({ source, json }: Pick<CartData, 'source' | 'json'>) => PARSERS[source](json);
 
 /**
  * Ask the store for its own cart from inside the page (same-origin, so the cart cookie applies),
- * Shopify first, then WooCommerce. Null when neither answers with a cart.
+ * Shopify first, then WooCommerce, then BigCommerce. Null when none answers with a cart.
  */
 export async function readCartData(page: Page): Promise<CartData | null> {
-  for (const { source, path } of CART_PATHS) {
+  for (const { source, path, query = '' } of CART_PATHS) {
     const json: unknown = await page
       .evaluate(async (p: string) => {
         try {
@@ -167,7 +234,7 @@ export async function readCartData(page: Page): Promise<CartData | null> {
         } catch {
           return null;
         }
-      }, path)
+      }, path + query)
       .catch(() => null);
     if (json === null || json === undefined) continue;
     if (parseCart({ source, json })) return { source, path, page: page.url(), json };
@@ -484,8 +551,7 @@ export function judgeBasket(read: BasketRead, want: BasketWant): BasketVerdict {
   const asked = [want.text && `"${want.text}"`, want.size && `size ${want.size}`].filter(Boolean).join(' ');
 
   if (read.source !== 'text') {
-    const label = read.source === 'shopify' ? 'Shopify' : 'WooCommerce';
-    const via = `Read from ${read.path} (${label})`;
+    const via = `Read from ${read.path} (${CART_LABELS[read.source]})`;
     const filtered = !want.text && !want.size;
     const matching = read.lines.filter(
       (l) => (!want.text || textMatches(l, want.text)) && (!want.size || sizeMatches(l, want.size)),
