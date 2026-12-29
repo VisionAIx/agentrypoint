@@ -89,7 +89,12 @@ export function localTools(context: ToolsContext): Tool[] {
       description:
         'Check that this machine can run a test: Node.js, Chromium, and each model provider with the names of the settings it reads. Call it before the first run_journey on a real store, and when a run cannot start. To check a journey file, use validate_journey instead. The answer marks Node.js and Chromium ok or problem, with the command that installs Chromium when it is missing, and lists each provider as configured or not, the default model, and the agent profiles that can run now. A key is never printed, and nothing is installed or changed.',
       input: z.strictObject({}),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       run: () => collected(io, (own) => doctorCommand(own, deps, context.nodeVersion)),
     }),
 
@@ -104,7 +109,12 @@ export function localTools(context: ToolsContext): Tool[] {
           .optional()
           .describe('The fault the demo shop should have. Left out, or "none": the shop as it should be.'),
       }),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       run: async ({ fault = 'none' }, call) => {
         const running = desk.running();
         if (running) return busy(running);
@@ -162,7 +172,12 @@ export function localTools(context: ToolsContext): Tool[] {
       input: z.strictObject({
         file: z.string().min(1).describe('The journey file, inside the working folder.'),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       run: async ({ file }) =>
         refused(journeyFile(io.cwd, file)) ?? collected(io, (own) => validateCommand(own, file)),
     }),
@@ -191,7 +206,12 @@ export function localTools(context: ToolsContext): Tool[] {
           .describe('Allow a site on this machine (localhost and 127.0.0.1), as --allow-localhost does.'),
         wait_seconds: waitSeconds,
       }),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
       run: async ({ file, runs, concurrency, allow_localhost, wait_seconds }, call) => {
         const outside = refused(journeyFile(io.cwd, file));
         if (outside) return outside;
@@ -221,7 +241,12 @@ export function localTools(context: ToolsContext): Tool[] {
       title: 'Read the check that was started last',
       description: `The check this server started last: its whole result if it has ended, or what it has printed so far if it is still running. It waits up to wait_seconds for a running check to end. Call it after run_journey has said that a check is still running. ${QUOTES_THE_STORE}`,
       input: z.strictObject({ wait_seconds: waitSeconds }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       run: async ({ wait_seconds }, call) => {
         const check = desk.last();
         if (!check) return { text: 'No check has been started by this server.', isError: false };
@@ -264,7 +289,12 @@ export function localTools(context: ToolsContext): Tool[] {
             'The access log: a file on this machine, as a path from the working folder or a whole path. In the combined log format or one JSON object a line, plain or gzip. A zip archive must be unpacked first.',
           ),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       run: async ({ file }) =>
         refused(logFile(io.cwd, file)) ?? collected(io, (own) => trafficCommand(own, file, {})),
     }),
