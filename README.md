@@ -14,6 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-B94038?style=flat-square&labelColor=222B35" alt="Licence: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-24_or_later-B94038?style=flat-square&labelColor=222B35" alt="Node.js 24 or later">
   <a href="https://glama.ai/mcp/servers/VisionAIx/agentrypoint"><img src="https://glama.ai/mcp/servers/VisionAIx/agentrypoint/badges/score.svg" alt="AgentryPoint MCP server: quality and maintenance score on Glama"></a>
+  <a href="https://mcpservers.org/servers/visionaix/agentrypoint"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org"></a>
   <br>
   <a href="#try-it">Try it</a> ·
   <a href="#how-it-works">How it works</a> ·
