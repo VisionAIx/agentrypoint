@@ -33,6 +33,9 @@ to fix.** It works on a Shopify store, a WooCommerce store or any other store a 
 It sends an agent through a real browser to do a task you describe, and judges the result from the
 page and the store's own cart data, never from the agent's word.
 
+Use it to get a store ready for agentic commerce, where an AI shopping agent does the buying for a
+person.
+
 <p align="center">
   <img src="docs/assets/demo.svg" width="789" alt="The terminal during agentrypoint demo. An agent shops on the demo shop and reaches the payment page in ten steps, so the run passes. On the same shop with a cookie banner over the page, it fails at its first step. The command then gives the step the run stopped at, the cause, the reason and the fix, says where the two reports are, and lists the commands that test a store of your own.">
 </p>
@@ -117,7 +120,9 @@ wrong.
   <img src="docs/assets/demo.gif" width="820" alt="A recorded run on the demo shop, as the browser shows it. The model gpt-oss-120b opens the store, picks a blue t-shirt, chooses size M, adds it to the basket, fills in the checkout form and reaches the payment page. The run stops there and passes: the basket is read from the store's cart data.">
 </p>
 
-## Test your own store
+<a id="test-your-own-store"></a>
+
+## Test your Shopify or WooCommerce store with an AI agent
 
 ```
 npx agentrypoint init --site https://your-store.example
@@ -211,7 +216,9 @@ npx agentrypoint sandbox order.yaml
 The copy of the store has to say that it is a test store. [Sandbox purchase](docs/sandbox.md) shows
 how.
 
-### Are agents visiting already?
+<a id="are-agents-visiting-already"></a>
+
+### Are AI agents visiting your store already?
 
 ```
 npx agentrypoint traffic access.log
