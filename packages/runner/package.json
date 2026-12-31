@@ -47,7 +47,7 @@
     "@agentrypoint/demo-store": "workspace:*",
     "@types/node": "^24.0.0",
     "tsx": "4.23.15",
-    "typescript": "6.0.3",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }
