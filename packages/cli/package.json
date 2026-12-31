@@ -69,7 +69,7 @@
     "@agentrypoint/spec": "workspace:*",
     "@agentrypoint/traffic": "workspace:*",
     "@modelcontextprotocol/client": "2.6.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "esbuild": "0.28.2",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
