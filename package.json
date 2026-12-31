@@ -17,10 +17,10 @@
     "selftest": "pnpm --filter @agentrypoint/runner selftest"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "^24.0.0",
-    "playwright": "1.65.2",
-    "tsx": "4.23.15",
+    "playwright": "1.66.1",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   },

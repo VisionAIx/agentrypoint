@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@agentrypoint/spec": "workspace:*",
-    "@anthropic-ai/sdk": "1.17.0"
+    "@anthropic-ai/sdk": "1.25.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

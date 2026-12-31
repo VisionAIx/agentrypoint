@@ -50,11 +50,11 @@
     "prepack": "node scripts/build.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.17.0",
+    "@anthropic-ai/sdk": "1.25.0",
     "@modelcontextprotocol/server": "2.6.0",
     "commander": "15.1.0",
-    "playwright": "1.65.2",
-    "tldts": "7.6.6",
+    "playwright": "1.66.1",
+    "tldts": "7.6.10",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
